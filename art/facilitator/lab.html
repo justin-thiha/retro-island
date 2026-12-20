@@ -1,0 +1,1245 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Facilitator look lab</title>
+<meta name="claude:search" content="A look-dev page for the facilitator controls of a 3D walk-through team retrospective: the chosen command bar on the island and the second-screen console, shown together and apart, with the rejected run sheet rail kept for comparison. Switch view, phase, room state, the More drawer and each confirm, drawn at game scale over real screenshots of the island.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600&family=Figtree:wght@400;500;600;700&display=swap">
+<style>
+/* The game's own UI system (src/board/board.css): ink borders, paper panels, sun primary, chunky drop shadow. */
+:root {
+  color-scheme: light;
+  --ink: #1d2433; --paper: #fffdf6; --sun: #f5b800; --ask: #2459b8; --muted: #414b5e;
+  --well: #2f9e5b; --improve: #e0603f; --line: #d9d4c4; --ok: #2f9e5b; --warn: #b7791f;
+  --bg: #e9e4d6; --rail: #fffdf6;
+  --display: 'Fredoka', 'Trebuchet MS', sans-serif;
+  --body: 'Figtree', 'Segoe UI', system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg: #171b24; --rail: #222836; --line: #3a4256; color-scheme: dark } }
+:root[data-theme="dark"] { --bg: #171b24; --rail: #222836; --line: #3a4256; color-scheme: dark }
+* { box-sizing: border-box; min-width: 0 }
+html, body { margin: 0 }
+body { background: var(--bg); color: light-dark(var(--ink), #e8e6df); font: 16px/1.5 var(--body); overflow-x: clip }
+button { font: inherit; color: inherit; cursor: pointer }
+:focus-visible { outline: 3px solid var(--ask); outline-offset: 2px }
+
+/* Lab chrome */
+.top { padding: 20px max(16px, 3vw) 12px; display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: end }
+.top h1 { font: 600 34px/1.05 var(--display); margin: 0 }
+.top p { margin: 4px 0 0; max-width: 72ch; color: light-dark(var(--muted), #b9bccb) }
+.bar { padding: 0 max(16px, 3vw) 12px; display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center }
+.seg { display: inline-flex; flex-wrap: wrap; gap: 2px; background: var(--rail); border: 2px solid var(--ink); border-radius: 14px; padding: 3px }
+.seg button { border: 0; background: transparent; border-radius: 10px; padding: 8px 12px; min-height: 40px; font-weight: 600; font-size: 14px }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--paper) }
+.seg button[disabled] { opacity: .35; cursor: not-allowed }
+.seg-label { font-size: 13px; font-weight: 600; color: light-dark(var(--muted), #b9bccb); margin-right: 4px }
+.grp { display: flex; align-items: center; gap: 6px; flex-wrap: wrap }
+.grp[hidden] { display: none }
+
+.frames { margin: 0 max(16px, 3vw); display: grid; gap: 16px }
+.frames.two { grid-template-columns: 1fr 1fr }
+@media (max-width: 1100px) { .frames.two { grid-template-columns: 1fr } }
+.pane { margin: 0; display: flex; flex-direction: column; gap: 6px }
+.pane[hidden] { display: none }
+.pane figcaption { font: 600 14px var(--body); color: light-dark(var(--muted), #b9bccb) }
+.pane figcaption:empty { display: none }
+.frame { border: 3px solid var(--ink); border-radius: 18px; overflow: hidden; box-shadow: 0 6px 0 var(--ink); background: #9fd3ee; aspect-ratio: 16 / 10; position: relative }
+.stage { position: absolute; left: 0; top: 0; width: 1280px; height: 800px; transform-origin: 0 0; background-size: cover; background-position: center; color: var(--ink); font: 15px/1.4 var(--body) }
+
+.notes { margin: 20px max(16px, 3vw) 48px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 16px }
+.note { background: var(--rail); border: 2px solid var(--ink); border-radius: 16px; padding: 16px 18px }
+.note h2 { font: 600 20px/1.1 var(--display); margin: 0 0 8px }
+.note ul { margin: 0; padding-left: 18px }
+.note li { margin: 4px 0 }
+.note.pick { border-width: 3px; box-shadow: 0 4px 0 var(--ink) }
+
+/* In-game pieces, drawn at the game's 1280x800 scale */
+.chip { background: var(--paper); border: 3px solid var(--ink); border-radius: 14px; box-shadow: 0 4px 0 var(--ink) }
+.btn { min-height: 40px; padding: 0 14px; border: 3px solid var(--ink); border-radius: 12px; background: #fff; font-weight: 600; font-size: 14px; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap }
+.btn.primary { background: var(--sun) }
+.btn.big { min-height: 50px; font-size: 16px; padding: 0 18px; width: 100%; justify-content: center }
+.btn.sm { min-height: 34px; padding: 0 10px; font-size: 13px }
+.btn.ghost { border-color: transparent; background: transparent; text-decoration: underline; padding: 0 6px }
+.btn.danger { background: #fff; border-style: dashed }
+.btn[disabled] { opacity: .45; cursor: not-allowed }
+.kbd { font: 600 12px var(--body); background: var(--ink); color: var(--paper); border-radius: 6px; padding: 2px 6px }
+/* An irreversible action's line, always directly under its button. */
+.line { display: block; font-size: 12px; line-height: 1.3; color: var(--muted); font-weight: 500 }
+.line.why { color: var(--ink); font-weight: 600 }
+.seg.pick { align-self: flex-start }
+.irr { display: flex; flex-direction: column; gap: 3px; align-items: stretch }
+.irr .btn { align-self: flex-start }
+.irr .btn.big { align-self: stretch }
+
+.hud { position: absolute; left: 16px; top: 14px; display: flex; gap: 10px; align-items: center }
+.hud .steps { display: flex; gap: 5px; padding: 6px 8px }
+.hud .step { width: 28px; height: 28px; border-radius: 50%; border: 2px solid var(--ink); display: grid; place-items: center; font: 600 13px var(--body); background: #fff }
+.hud .step.past { background: var(--ink); color: var(--paper) }
+.hud .step.now { width: auto; padding: 0 10px; border-radius: 14px; background: var(--sun) }
+.hud .clock { padding: 4px 12px; font: 600 26px/1.2 var(--display); font-variant-numeric: tabular-nums }
+.goal { position: absolute; left: 50%; top: 82px; transform: translateX(-50%); background: rgba(29,36,51,.86); color: #fff; font-weight: 600; font-size: 14px; padding: 5px 12px; border-radius: 10px; white-space: nowrap }
+
+.check { display: grid; grid-template-columns: 22px 1fr; gap: 8px; align-items: start; font-size: 14px }
+.tick { width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--ink); display: grid; place-items: center; font-size: 12px; font-weight: 700; background: #fff }
+.tick.on { background: var(--ok); border-color: var(--ok); color: #fff }
+.check small { display: block; color: var(--muted); font-size: 12.5px }
+.say { background: #f4efe0; border-radius: 10px; padding: 8px 10px; font-size: 13.5px; color: var(--ink) }
+.meter { height: 8px; border-radius: 99px; background: #e8e2d0; overflow: hidden; border: 2px solid var(--ink) }
+.meter i { display: block; height: 100%; background: var(--ok) }
+.warnline { font-size: 13.5px; color: var(--warn); font-weight: 600 }
+.eyebrow { font: 600 13px var(--body); color: var(--muted) }
+.ph-title { font: 600 24px/1.1 var(--display); margin: 2px 0 0 }
+.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center }
+.hands { display: flex; flex-direction: column; gap: 6px }
+.hand { display: flex; align-items: center; gap: 8px; font-size: 14px; background: #fff; border: 2px solid var(--ink); border-radius: 10px; padding: 4px 6px 4px 8px }
+.hand .dot { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--ink) }
+.hand .n { font-weight: 700; width: 16px }
+.hand .btn { min-height: 28px; padding: 0 8px; font-size: 12.5px; border-width: 2px; margin-left: auto }
+.toast { background: var(--paper); border: 3px solid var(--ink); border-radius: 14px; box-shadow: 0 4px 0 var(--ink); padding: 8px 12px; font-size: 14px; display: flex; gap: 10px; align-items: center }
+.handsbox { position: absolute; right: 16px; top: 96px; flex-direction: column; align-items: stretch; width: 220px }
+
+/* Variant A: run sheet rail (not chosen) */
+.rail { position: absolute; right: 14px; top: 14px; bottom: 14px; width: 340px; display: flex; flex-direction: column; gap: 10px }
+.rail .card { padding: 14px; display: flex; flex-direction: column; gap: 12px }
+.rail .now { flex: 1; overflow: hidden }
+.rail .head { display: flex; justify-content: space-between; align-items: start; gap: 8px }
+.rail .tabs { display: flex; gap: 6px; padding: 8px }
+.rail .tabs .btn { flex: 1; justify-content: center; min-height: 36px; font-size: 13px }
+.timerline { display: flex; align-items: center; gap: 6px }
+.timerline .t { font: 600 22px var(--display); font-variant-numeric: tabular-nums; margin-right: auto }
+.timerline .btn { min-height: 34px; padding: 0 10px; font-size: 13px }
+
+/* B: the command bar. The dock stacks, bottom up: the bar, the drawer, then a toast or confirm. */
+.dock { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 12px; width: max-content; max-width: 1180px }
+.cmd { display: flex; align-items: stretch; overflow: hidden; max-width: 1180px }
+.cmd > div { padding: 8px 12px; display: flex; align-items: center; gap: 8px; border-right: 2px solid var(--ink) }
+.cmd > div:last-child { border-right: 0 }
+.cmd > div.irr { flex-direction: column; align-items: flex-start; justify-content: center; gap: 3px; max-width: 250px }
+.cmd .ph { font: 600 17px var(--display); white-space: nowrap }
+.cmd .pulse { font-size: 13.5px; white-space: nowrap }
+.cmd .pulse b { font-size: 16px }
+.cmd .t { font: 600 22px var(--display); font-variant-numeric: tabular-nums }
+.drawer { width: 860px; padding: 16px; display: grid; grid-template-columns: 1fr 1fr; gap: 18px }
+.drawer > div { display: flex; flex-direction: column; gap: 10px }
+.drawer h3, .cpane h3 { font: 600 16px var(--display); margin: 0 }
+.confirm { width: 600px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; font-size: 15px }
+.confirm p { margin: 0; font-weight: 600 }
+.confirm p small { display: block; font-weight: 500; color: var(--muted); font-size: 13.5px; margin-top: 4px }
+.confirm label { display: flex; flex-direction: column; gap: 4px; font-weight: 600; font-size: 14px }
+.confirm input { font: 15px var(--body); border: 3px solid var(--ink); border-radius: 12px; padding: 7px 10px; background: #fff; color: var(--ink) }
+.confirm .hint { font-size: 12.5px; color: var(--muted); font-weight: 500 }
+.pill { display: flex; gap: 12px; align-items: center; padding: 8px 10px 8px 14px; font-size: 14px }
+.pill .t { font: 600 20px var(--display); font-variant-numeric: tabular-nums }
+
+/* C: the console in a second tab or screen */
+.console { position: absolute; inset: 0; background: #f6f2e7; display: grid; grid-template-rows: 44px 1fr }
+.console .chrome { background: #d9d3c2; display: flex; align-items: center; gap: 10px; padding: 0 12px; border-bottom: 3px solid var(--ink); font-size: 13px }
+.console .chrome .tab { background: #f6f2e7; border: 2px solid var(--ink); border-bottom: 0; border-radius: 10px 10px 0 0; padding: 6px 14px; margin-top: 10px; font-weight: 600 }
+.console .chrome .tab.off { background: transparent; border-color: transparent; color: var(--muted); font-weight: 500 }
+.console .cols { display: grid; grid-template-columns: 270px 1fr 310px; gap: 16px; padding: 16px; min-height: 0 }
+.cpane { padding: 14px; display: flex; flex-direction: column; gap: 10px; overflow: hidden }
+.agenda { display: flex; flex-direction: column; gap: 4px }
+.ag { display: grid; grid-template-columns: 26px 1fr auto; gap: 8px; align-items: center; padding: 6px 8px; border-radius: 10px; font-size: 14px; border: 2px solid transparent }
+.ag.now { background: var(--sun); border-color: var(--ink) }
+.ag .n { width: 24px; height: 24px; border-radius: 50%; border: 2px solid var(--ink); display: grid; place-items: center; font-size: 12px; font-weight: 700; background: #fff }
+.ag.past .n { background: var(--ink); color: var(--paper) }
+.ag .m { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 13px }
+.feed { font-size: 13.5px; display: flex; flex-direction: column; gap: 4px; color: var(--muted); border-top: 2px solid var(--line); padding-top: 8px }
+.feed span b { color: var(--ink); font-variant-numeric: tabular-nums }
+.thumb { border: 3px solid var(--ink); border-radius: 12px; aspect-ratio: 16/10; background-size: cover; background-position: center; position: relative }
+.thumb span { position: absolute; left: 8px; bottom: 8px; background: var(--paper); border: 2px solid var(--ink); border-radius: 8px; padding: 2px 8px; font-size: 12.5px; font-weight: 600 }
+.ctools { margin-top: auto; display: flex; flex-direction: column; gap: 8px }
+.ctools .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px }
+.ctools .grid .btn, .ctools > .btn { justify-content: center }
+.ctools .irr .btn { align-self: stretch; justify-content: center }
+.cscrim { position: absolute; inset: 0; background: rgba(29,36,51,.35) }
+.cdialog { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%) }
+
+/* Shared setup */
+.scrim { position: absolute; inset: 0; background: rgba(29,36,51,.35) }
+.setup { position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%); width: 900px; height: 600px; display: grid; grid-template-columns: 250px 1fr; overflow: hidden; padding: 0 }
+.setup nav { background: #f4efe0; border-right: 3px solid var(--ink); padding: 18px 14px; display: flex; flex-direction: column; gap: 6px }
+.setup nav h2 { font: 600 22px/1.1 var(--display); margin: 0 0 10px }
+.setup nav button { text-align: left; border: 2px solid transparent; background: transparent; border-radius: 10px; padding: 8px 10px; display: grid; grid-template-columns: 22px 1fr; gap: 8px; align-items: center; font-size: 14.5px }
+.setup nav button[aria-current="step"] { border-color: var(--ink); background: #fff; font-weight: 600 }
+.setup .body { padding: 22px 24px; display: flex; flex-direction: column; gap: 14px; overflow: hidden }
+.setup label { font-weight: 600; font-size: 14px; display: flex; flex-direction: column; gap: 6px }
+.setup input, .setup textarea, .setup select { font: 15px var(--body); border: 3px solid var(--ink); border-radius: 12px; padding: 8px 10px; background: #fff; color: var(--ink) }
+.setup textarea { min-height: 110px; resize: none; font-size: 14px }
+.setup .hint { font-size: 13px; color: var(--muted); font-weight: 400 }
+.setup .foot { margin-top: auto; display: flex; justify-content: space-between; align-items: center; gap: 10px }
+.timeline { display: flex; height: 34px; border: 3px solid var(--ink); border-radius: 12px; overflow: hidden }
+.timeline div { display: grid; place-items: center; font-size: 12px; font-weight: 600; border-right: 2px solid var(--ink); white-space: nowrap; overflow: hidden }
+.timeline div:last-child { border-right: 0 }
+.toggles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px }
+.tog { border: 2px solid var(--ink); border-radius: 12px; padding: 8px 10px; background: #fff; display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; font-size: 14px }
+.tog small { color: var(--muted); font-size: 12.5px; grid-column: 1 }
+.sw { grid-row: 1 / 3; grid-column: 2; align-self: center; width: 40px; height: 24px; border-radius: 99px; border: 2px solid var(--ink); background: #e8e2d0; position: relative }
+.sw.on { background: var(--ok) }
+.sw::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; border: 2px solid var(--ink); box-sizing: border-box }
+.sw.on::after { left: 18px }
+.linkbox { border: 2px dashed var(--ink); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; font-size: 13.5px }
+.linkbox code { font-size: 12.5px; background: #f4efe0; border-radius: 6px; padding: 4px 6px; overflow-wrap: anywhere }
+
+@media (prefers-reduced-motion: no-preference) { .btn { transition: transform .08s } .btn:active { transform: translateY(2px) } }
+@media (max-width: 600px) { .top h1 { font-size: 28px } }
+</style>
+</head>
+<body>
+<header class="top">
+  <div>
+    <h1>Facilitator look lab</h1>
+    <p><b>Chosen on 15 December: B and C together.</b> The command bar (B) runs the retro on the island. More, then Open console, moves it to a second tab or screen (C), and while the console is open the bar collapses to a pill. B + C together shows both tabs side by side. A, the run sheet rail, is kept for comparison and was not chosen. Every line of facilitator copy here comes from <code>spec.json</code>, inlined below; sample numbers fill its placeholders. Step through the phases, flip the room state, open More, and raise each confirm.</p>
+  </div>
+</header>
+<div class="bar">
+  <div class="grp"><span class="seg-label">View</span><div class="seg" id="views"></div></div>
+  <div class="grp"><span class="seg-label">Phase</span><div class="seg" id="phases"></div></div>
+  <div class="grp" id="stategrp"><span class="seg-label">Room</span><div class="seg" id="states"></div></div>
+  <div class="grp" id="drawergrp"><span class="seg-label">More</span><div class="seg" id="drawer"></div></div>
+  <div class="grp" id="confirmgrp"><span class="seg-label">Confirm</span><div class="seg" id="confirms"></div></div>
+</div>
+<div class="frames" id="frames">
+  <figure class="pane" id="pane1"><figcaption id="cap1"></figcaption><div class="frame" id="frame1"><div class="stage" id="stage1"></div></div></figure>
+  <figure class="pane" id="pane2" hidden><figcaption id="cap2"></figcaption><div class="frame" id="frame2"><div class="stage" id="stage2"></div></div></figure>
+</div>
+<section class="notes" id="notes"></section>
+
+<script>
+{
+/* SPEC:BEGIN */
+const SPEC = {
+  "version": 1,
+  "chosen": "2026-12-15",
+  "layouts_chosen": [
+    "commandBar",
+    "console"
+  ],
+  "rejected": {
+    "runSheetRail": "Variant A covers a quarter of the island, and the console gives the same room to a facilitator who wants it (D16)."
+  },
+  "source": "art/facilitator/lab.html is the page these layouts were set in. Its layout wins where this file and the lab disagree. The copy below is inlined in the lab between SPEC:BEGIN and SPEC:END, and render.mjs refuses to render when the two differ.",
+  "placeholders": {
+    "syntax": "{name} is filled at render time. Numbers that are rules come from LIMITS in src/retro/rules.ts, never a literal.",
+    "limits": {
+      "revealMinCards": "LIMITS.revealMinCards",
+      "revealMinAuthors": "LIMITS.revealMinAuthors",
+      "moodHistogramMin": "LIMITS.moodHistogramMin",
+      "pebbles": "rules.pebbles in the view, the room's vote rules set at setup (T63), 3 by default",
+      "pendingStepSeconds": "LIMITS.pendingStepMs / 1000"
+    },
+    "view": {
+      "present": "players with present true",
+      "everyone": "players not removed, the ones who stepped away included: a mood stays counted after its player leaves",
+      "gatherTime": "plan.minutes.gather in words, 1 minute or {n} minutes",
+      "logged": "mood.logged while the mood check is open",
+      "signposts": "previous.length",
+      "decided": "previous entries whose status is not open",
+      "undecided": "signposts minus decided",
+      "written": "pending counts summed plus the facilitator's own drafts in myCards (stepped, see feed)",
+      "revealed": "cards.length",
+      "themed": "cards with a theme",
+      "loose": "cards with no theme",
+      "themes": "themes.length",
+      "spent": "votes.spent: players not removed who have spent all rules.pebbles pebbles",
+      "voters": "players not removed",
+      "unvoted": "voters minus spent",
+      "topic": "the running topic's theme name",
+      "agendaLeft": "agenda topics not yet discussed and not running",
+      "discussed": "discussed topics, without one that is running again",
+      "agendaLength": "votes.agenda length once voting is closed",
+      "nextTopic": "the first agenda theme not yet discussed",
+      "planted": "actions whose stage is planted",
+      "blocked": "finishBlockers(view).length",
+      "phaseLabel": "phases.<id>.label of the current phase",
+      "nextLabel": "phases.<id>.label of nextPhase",
+      "prevLabel": "phases.<id>.label of the phase before",
+      "stop": "phases.<id>.stop of the current phase",
+      "name": "a player's name",
+      "count": "a count named by the line it is in",
+      "undiscussed": "agenda topics not yet discussed, the running one included"
+    },
+    "plurals": "No line puts a bare count before a plural noun. Counts follow a label (\"Cards written: {written}\") or sit in \"{n} of {m}\" form, so a count of 1 reads correctly without plural rules."
+  },
+  "rules": {
+    "oneTimer": "With the command bar or the console the facilitator sees one timer: the bar's (or the pill's) timer, never the island HUD clock as well. Other players keep the HUD clock.",
+    "onePrimary": "At most one sun (primary) button at a time: the run sheet's primary while it is not soft and still to do, otherwise Next once the room is ready. In done, with no Next, Download notes takes the sun. While a confirm is open its yes button is the only sun, and the strip's primary drops to plain until the confirm closes. Each screen counts on its own: the pill on the island and the console in its own tab each have their sun.",
+    "neverAuto": "A phase never moves on by itself. Next works before the room is ready after one confirm that names what is not done.",
+    "roomTotals": "Every count is a room total. No control, check or feed line shows who has or has not written a card, logged a mood or spent a pebble (D5).",
+    "irreversibleLine": "Every irreversible action carries its line from irreversible, directly under its button, wherever the button appears.",
+    "phaseNamesLead": "Phase labels lead everywhere. An island name (stop) only follows a phase label, never replaces it.",
+    "handsOnlyInTopic": "The hands-up queue shows only while a topic is being discussed. Its data is T69's; render its slot only once T69 has merged.",
+    "mountOnce": "The controls mount once, outside the board, so nothing typed is lost when the board opens or closes.",
+    "topicTimer": "While a topic runs, the bar's, pill's and console's timer is the topic's timebox, and +1 extends the topic (topic/extend). Otherwise it is the phase timer."
+  },
+  "layouts": {
+    "commandBar": {
+      "where": "A single chip centred along the bottom of the island, 16 px above the edge, at most 1180 px wide at the game's 1280 by 800 scale.",
+      "strip": [
+        "phase",
+        "timer",
+        "pulse",
+        "primary",
+        "next",
+        "more"
+      ],
+      "stripCopy": {
+        "phase": "{n}. {phaseLabel}",
+        "timer": [
+          "Pause",
+          "+1"
+        ],
+        "next": "Next →",
+        "finishInsteadOfNext": "In actions the Next slot holds Finish retro in every state (the run sheet's finish), disabled with its reason while drafts block, never a disabled last phase. Spin for next facilitator is the soft primary beside it until someone is chosen.",
+        "more": "More ▴",
+        "less": "Less ▾"
+      },
+      "drawer": [
+        "say",
+        "checks",
+        "hands",
+        "roomTools"
+      ],
+      "drawerCopy": {
+        "sayHeading": "What to do now",
+        "handsHeading": "Hands up",
+        "roomHeading": "Room"
+      },
+      "toast": {
+        "ready": "✓ {readyLine}",
+        "readyButton": "Go to {nextLabel}",
+        "notReady": "{notReady}",
+        "notReadyButtons": [
+          "Move on anyway",
+          "Stay"
+        ],
+        "when": "The ready toast shows above the bar while the run sheet says the room is ready, its primary is null or soft, the drawer is shut and there is a next phase. The not-ready toast replaces it after Next is pressed before the room is ready."
+      },
+      "pill": [
+        "phase",
+        "timer",
+        "consoleOpen",
+        "expand",
+        "goToConsole"
+      ],
+      "pillCopy": {
+        "consoleOpen": "Console open in another tab",
+        "expand": "Expand",
+        "goToConsole": "Go to console"
+      },
+      "pillRule": "While a console is open the bar collapses to the pill. Expand, or the console closing without a goodbye, brings the bar back."
+    },
+    "console": {
+      "where": "A full page in a second tab or screen.",
+      "chrome": {
+        "tab": "Retro console",
+        "islandTab": "Retro Island",
+        "hint": "Second tab or screen. The island runs in the other tab."
+      },
+      "columns": [
+        "agenda",
+        "runSheet",
+        "room"
+      ],
+      "agendaColumn": {
+        "heading": "Agenda, {minutes} min",
+        "row": [
+          "step",
+          "label",
+          "plannedStart"
+        ],
+        "over": "Running {minutes} min over. Started {time}.",
+        "under": "Running {minutes} min under. Started {time}.",
+        "onTime": "On time. Started {time}.",
+        "islandThumb": "Island: you are at the {stop}"
+      },
+      "runSheetColumn": {
+        "order": [
+          "stepOf",
+          "phaseLabel",
+          "timer",
+          "say",
+          "checks",
+          "primary",
+          "next",
+          "feed"
+        ],
+        "stepOf": "Step {n} of {of}",
+        "timer": [
+          "Pause",
+          "+1",
+          "+5"
+        ],
+        "next": {
+          "label": "Next →",
+          "under": "{notReady} or {readyLine}, whichever the run sheet holds"
+        }
+      },
+      "roomColumn": [
+        "people",
+        "hands",
+        "tools"
+      ],
+      "roomCopy": {
+        "heading": "Room, {present} here",
+        "more": "and {count} more",
+        "personMenu": "⋯"
+      },
+      "feed": {
+        "holds": "Room totals, joins and leaves only.",
+        "lines": {
+          "joined": "{name} joined",
+          "left": "{name} left",
+          "moods": "{logged} of {everyone} moods logged",
+          "cards": "Cards written: {written}"
+        },
+        "stepped": "Card counts are the stepped pending counts every client gets (each reveal, then every {pendingStepSeconds} seconds, D5 amendment). The feed adds a cards line only when the stepped count changes, never from a live count."
+      }
+    }
+  },
+  "more": [
+    "back",
+    "people",
+    "timerLength",
+    "gather",
+    "editSetup",
+    "extras",
+    "revealAuthors",
+    "closeRoom",
+    "openConsole"
+  ],
+  "roomTools": {
+    "openConsole": {
+      "label": "Open console",
+      "where": [
+        "commandBar"
+      ]
+    },
+    "back": {
+      "label": "Back to {prevLabel}",
+      "confirm": "back",
+      "where": [
+        "commandBar",
+        "console"
+      ]
+    },
+    "people": {
+      "label": "People {present}",
+      "menu": [
+        "Hand over facilitator",
+        "Remove…"
+      ],
+      "where": [
+        "commandBar",
+        "console"
+      ],
+      "menuNote": "Hand over facilitator needs no confirm: the secret facilitator link reclaims the role (T07, T65). Remove… takes confirm.removePlayer."
+    },
+    "timerLength": {
+      "label": "Set timer",
+      "where": [
+        "commandBar",
+        "console"
+      ]
+    },
+    "gather": {
+      "label": "Gather everyone",
+      "consoleLabel": "Gather everyone at the {stop}",
+      "where": [
+        "commandBar",
+        "console"
+      ]
+    },
+    "editSetup": {
+      "label": "Edit setup",
+      "note": "Reopens the setup screen on the purpose, icebreaker and last retro's actions, showing their current values.",
+      "where": [
+        "commandBar",
+        "console"
+      ]
+    },
+    "extras": {
+      "label": "Extras",
+      "note": "Switches each extra on or off for the room (T67).",
+      "where": [
+        "commandBar",
+        "console"
+      ]
+    },
+    "revealAuthors": {
+      "label": "Reveal authors…",
+      "danger": true,
+      "irreversible": "authors/reveal",
+      "confirm": "revealAuthors",
+      "enabledAfter": "the first reveal",
+      "where": [
+        "commandBar",
+        "console"
+      ]
+    },
+    "closeRoom": {
+      "label": "Close room…",
+      "danger": true,
+      "irreversible": "room/close",
+      "confirm": "closeRoom",
+      "where": [
+        "commandBar",
+        "console"
+      ]
+    },
+    "downloadNotes": {
+      "label": "Download notes",
+      "where": [
+        "commandBar",
+        "console"
+      ],
+      "phases": [
+        "done"
+      ],
+      "note": "Local to the facilitator's browser, not a reducer event."
+    }
+  },
+  "irreversible": {
+    "moods/close": "Cannot be undone. The fire shows the spread once {moodHistogramMin} or more have logged.",
+    "cards/reveal": "Cannot be undone. Cards turn face up, shuffled and unattributed.",
+    "voting/close": "Cannot be undone. Tallies become visible to everyone.",
+    "authors/reveal": "Cannot be undone. Every revealed card shows its writer's initials and colour, and so does every card revealed after.",
+    "retro/finish": "Cannot be undone. The board turns read-only and the notes print at the summit.",
+    "room/close": "Cannot be undone. The room and everything in it is wiped for everyone.",
+    "player/remove": "Cannot be undone. They cannot rejoin this room."
+  },
+  "confirm": {
+    "advanceNotReady": {
+      "text": "{notReady} Move on anyway?",
+      "yes": "Move on anyway",
+      "no": "Stay"
+    },
+    "back": {
+      "text": "Go back to {prevLabel}? This phase's timer starts again.",
+      "topicRunning": "The topic on now ends and counts as discussed.",
+      "yes": "Go back",
+      "no": "Stay",
+      "when": "Only while a topic runs or this phase's timer has started. Otherwise Back goes back at once."
+    },
+    "finish": {
+      "text": "Finish the retro? Cannot be undone. The board turns read-only for everyone and the notes print at the summit.",
+      "field": "Notes header",
+      "fieldHint": "Printed at the top of the notes, for example the team and the date.",
+      "yes": "Finish retro",
+      "no": "Not yet"
+    },
+    "replaceSignposts": {
+      "text": "Replace the {count} signposts on the trail? Their done, carry forward and re-scope marks are lost.",
+      "yes": "Replace",
+      "no": "Keep them"
+    },
+    "revealAuthors": {
+      "text": "Reveal authors? Cannot be undone. Everyone sees initials and colours on every revealed card, including cards revealed later.",
+      "yes": "Reveal authors",
+      "no": "Cancel"
+    },
+    "closeRoom": {
+      "text": "Close the room? Cannot be undone. It ends the retro for everyone and wipes the room. Download the notes first.",
+      "yes": "Close room",
+      "no": "Cancel"
+    },
+    "removePlayer": {
+      "text": "Remove {name}? Cannot be undone: they leave the island and cannot rejoin this room. Their cards, mood and pebbles stay, so what they already gave still counts.",
+      "yes": "Remove",
+      "no": "Cancel"
+    },
+    "revealAnyway": {
+      "text": "A reveal normally needs {revealMinCards} cards from {revealMinAuthors} people. A smaller one is easier to trace to its writer. Reveal anyway?",
+      "yes": "Reveal anyway",
+      "no": "Wait for more",
+      "when": "Only after the room refuses an unforced reveal with batch-too-small. The facilitator cannot see who is writing (D5), so the run sheet always offers the unforced reveal first."
+    }
+  },
+  "setup": {
+    "heading": "Set up your retro",
+    "steps": [
+      "Purpose and icebreaker",
+      "Last retro’s actions",
+      "Agenda and timings",
+      "Extras",
+      "Invite the team"
+    ],
+    "foot": "Takes about 3 minutes. Do it before the team joins, or while they wander.",
+    "start": "Open the island",
+    "waiting": "Waiting for the team · {present} here",
+    "owner": "T63 builds the setup screen. The lab's setup panels are its starting layout; T63 settles its copy."
+  },
+  "phases": {
+    "context": {
+      "label": "Set the context",
+      "short": "1",
+      "stop": "campfire",
+      "goal": "Agree why we are here and share how the last stretch felt.",
+      "say": "Read the purpose out, ask the icebreaker, then ask everyone to toss a log on the fire for how the last stretch felt.",
+      "checks": [
+        {
+          "id": "purpose",
+          "label": "Purpose is on the board"
+        },
+        {
+          "id": "moods",
+          "label": "{logged} of {everyone} logged a mood",
+          "sub": "The fire shows the spread once {moodHistogramMin} or more have logged; nobody is singled out."
+        }
+      ],
+      "primary": {
+        "type": "moods/close",
+        "label": "Close mood check",
+        "doneLabel": "Mood check closed"
+      },
+      "pulse": "{logged}/{everyone} moods",
+      "readyLine": "Everyone has logged a mood.",
+      "closedReadyLine": "Mood check closed.",
+      "notReady": "Not everyone has logged a mood ({count} to go). Moving on closes the mood check."
+    },
+    "review": {
+      "label": "Review previous actions",
+      "short": "2",
+      "stop": "signposts",
+      "goal": "Knock down what is done, carry forward what still matters.",
+      "say": "Walk the signposts together. For each one ask: done, carry it forward, or re-scope?",
+      "empty": "Nothing to review: no actions were pasted at setup.",
+      "checks": [
+        {
+          "id": "signposts",
+          "label": "Signposts up: {signposts}",
+          "sub": "From the list you pasted during setup."
+        },
+        {
+          "id": "decided",
+          "label": "{decided} of {signposts} decided"
+        }
+      ],
+      "primary": null,
+      "pulse": "{decided}/{signposts} decided",
+      "readyLine": "Every signpost is decided.",
+      "notReady": "Signposts still open: {undecided}."
+    },
+    "gather": {
+      "label": "Gather reflections",
+      "short": "3",
+      "stop": "monoliths",
+      "goal": "Write cards at the three monoliths. They stay face down until the reveal.",
+      "say": "{gatherTime} of quiet writing. One idea per card. Nobody sees text until I reveal.",
+      "checks": [
+        {
+          "id": "written",
+          "label": "Cards written: {written}",
+          "sub": "Updates every {pendingStepSeconds} seconds. A reveal needs {revealMinCards} cards from {revealMinAuthors} people so no card points at its writer.",
+          "afterRevealLabel": "Face down: {written}",
+          "when": "Before the first reveal the check reads label and holds once {revealMinCards} are written. After a reveal it reads afterRevealLabel and holds while nothing waits face down."
+        },
+        {
+          "id": "revealed",
+          "label": "Cards revealed"
+        }
+      ],
+      "primary": {
+        "type": "cards/reveal",
+        "label": "Reveal cards",
+        "doneLabel": "Cards revealed: {revealed}"
+      },
+      "pulse": {
+        "faceDown": "Face down: {written}",
+        "revealed": "Revealed: {revealed}"
+      },
+      "readyLine": "Cards are revealed.",
+      "notReady": "Cards are still face down."
+    },
+    "cluster": {
+      "label": "Cluster and clarify",
+      "short": "4",
+      "stop": "stacking ground",
+      "goal": "Group the cards into themes and name each one.",
+      "say": "Drag cards together on the board. If a card is unclear, use Clarify: the writer gets a private nudge.",
+      "checks": [
+        {
+          "id": "themed",
+          "label": "In a theme: {themed} of {revealed} cards",
+          "sub": "Loose cards cannot get pebbles."
+        },
+        {
+          "id": "themes",
+          "label": "Themes named: {themes}"
+        }
+      ],
+      "primary": null,
+      "pulse": "{loose} loose",
+      "readyLine": "Every card is in a theme.",
+      "notReady": "Cards not in a theme: {loose}."
+    },
+    "vote": {
+      "label": "Vote and discuss",
+      "short": "5",
+      "stop": "ridge",
+      "goal": "{pebbles} pebbles each on the themes worth talking about, then discuss the top ones.",
+      "say": "Spend your {pebbles} pebbles. Tallies stay hidden until I close voting. Then we take the top themes one at a time.",
+      "checks": {
+        "open": [
+          {
+            "id": "spent",
+            "label": "{spent} of {voters} have spent all {pebbles} pebbles"
+          }
+        ],
+        "closed": [
+          {
+            "id": "closed",
+            "label": "Voting closed"
+          },
+          {
+            "id": "topic",
+            "label": "Now discussing: {topic}",
+            "sub": "More on the agenda: {agendaLeft}.",
+            "when": "a topic is running"
+          },
+          {
+            "id": "discussed",
+            "label": "Topics discussed: {discussed} of {agendaLength}",
+            "when": "no topic is running"
+          }
+        ]
+      },
+      "primary": {
+        "open": {
+          "type": "voting/close",
+          "label": "Close voting"
+        },
+        "closedIdle": {
+          "type": "topic/start",
+          "label": "Start topic: {nextTopic}"
+        },
+        "topicRunning": {
+          "type": "topic/end",
+          "label": "End this topic"
+        },
+        "closedPick": {
+          "type": "topic/start",
+          "label": "Pick a tied topic",
+          "local": [
+            "theme"
+          ],
+          "when": "The sure topics are done and tied themes share the open slots (agenda kind pick). The facilitator chooses which tied theme to start; the layout adds it to the event.",
+          "chooser": "Tied for the last place. Pick one:"
+        }
+      },
+      "pulse": {
+        "open": "{spent}/{voters} voted",
+        "topicRunning": "Topic on now",
+        "closedIdle": "{discussed}/{agendaLength} topics"
+      },
+      "readyLine": "Every topic is discussed.",
+      "notReady": {
+        "open": "Not everyone has spent their pebbles ({unvoted} to go).",
+        "allSpent": "Voting is still open.",
+        "closed": "Topics still to discuss: {undiscussed}."
+      },
+      "hands": true
+    },
+    "actions": {
+      "label": "Agree actions",
+      "short": "6",
+      "stop": "summit",
+      "goal": "Plant one flag per action: a clear outcome, one owner, a date.",
+      "say": "What will we do differently? Each flag needs an outcome, exactly one owner and a date.",
+      "checks": [
+        {
+          "id": "planted",
+          "label": "Flags planted: {planted}"
+        },
+        {
+          "id": "drafts",
+          "label": "No drafts left",
+          "blockedLabel": "Drafts not ready to plant: {blocked}",
+          "sub": "Finishing waits until every draft is planted or removed."
+        },
+        {
+          "id": "next",
+          "label": "Next facilitator chosen"
+        }
+      ],
+      "primary": {
+        "noNext": {
+          "type": "next/spin",
+          "label": "Spin for next facilitator",
+          "soft": true
+        },
+        "ready": {
+          "type": "retro/finish",
+          "label": "Finish retro",
+          "confirm": "finish",
+          "local": [
+            "header"
+          ]
+        }
+      },
+      "pulse": "{planted} flags",
+      "readyLine": "Every flag is planted.",
+      "notReady": "Drafts not ready to plant: {blocked}."
+    },
+    "done": {
+      "label": "Finished",
+      "short": "7",
+      "stop": "summit",
+      "goal": "The notes are printed at the summit.",
+      "say": "Thank everyone. Download the notes before you close the room: nothing else is kept.",
+      "checks": [],
+      "primary": null,
+      "pulse": "notes ready",
+      "tools": [
+        "downloadNotes",
+        "closeRoom"
+      ],
+      "note": "Notes downloaded is local to the facilitator's browser and not in the view, so the run sheet has no check for it. Only Download notes and Close room are offered: every other room tool is refused in done."
+    }
+  }
+};
+/* SPEC:END */
+
+/* Mirrors LIMITS in src/retro/rules.ts. Copy never carries these numbers; fill() reads them from here. */
+const LIMITS = { revealMinCards: 3, revealMinAuthors: 2, moodHistogramMin: 3, pebbles: 3, pendingStepSeconds: 30 };
+
+/* Sample room: lab data only, never copy. */
+const PRESENT = 8;
+const SIGNPOSTS = 4;
+const NAMES = [['Ana', '#f6a5b6'], ['Ben', '#a7e3c1'], ['Cleo', '#c9b6ec'], ['Dev', '#ffc48f'], ['Eli', '#a9d6f2'], ['Fay', '#f2a3a0'], ['Gus', '#bfe3a3'], ['You', '#f7dd8a']];
+const HANDS = [['Cleo', '#c9b6ec'], ['Ben', '#a7e3c1'], ['Fay', '#f2a3a0']];
+const MINUTES = { context: 5, review: 5, gather: 10, cluster: 10, vote: 20, actions: 10, done: 0 };
+const BACK = { campfire: 'backdrops/fire.jpg', signposts: 'backdrops/signs.jpg', monoliths: 'backdrops/meadow.jpg', 'stacking ground': 'backdrops/stack.jpg', ridge: 'backdrops/ridge.jpg', summit: 'backdrops/summit.jpg' };
+
+const PHASES = Object.keys(SPEC.phases);
+/* Each phase's room states. The vote has five shapes: voting open, a topic running, between topics with a sure topic next,
+   a pick among tied topics, and ready (every agenda topic discussed, none running). */
+const STATES = Object.fromEntries(PHASES.map(id => [id, id === 'vote' ? ['in-progress', 'topic-running', 'between-topics', 'pick', 'ready'] : id === 'done' ? ['ready'] : ['in-progress', 'ready']]));
+const STATE_LABEL = { 'in-progress': 'In progress', ready: 'Ready' };
+const VOTE_LABEL = { 'in-progress': 'Voting open', 'topic-running': 'Topic running', 'between-topics': 'Between topics', pick: 'Tied pick', ready: 'Ready' };
+const SAMPLE = {
+  context: { 'in-progress': { logged: 5, count: 3 }, ready: { logged: 8, primaryDone: true } },
+  review: { 'in-progress': { signposts: SIGNPOSTS, decided: 2, undecided: 2 }, ready: { signposts: SIGNPOSTS, decided: 4, undecided: 0 } },
+  gather: { 'in-progress': { written: 9, revealed: 0 }, ready: { written: 0, revealed: 19, primaryDone: true } },
+  cluster: { 'in-progress': { revealed: 19, themed: 12, loose: 7, themes: 3 }, ready: { revealed: 19, themed: 19, loose: 0, themes: 5 } },
+  vote: {
+    'in-progress': { stage: 'open', spent: 6 },
+    'topic-running': { stage: 'topicRunning', topic: 'Flaky deploys', topicClock: '4:12', agendaLeft: 2, discussed: 0, agendaLength: 3 },
+    'between-topics': { stage: 'closedIdle', nextTopic: 'Slow reviews', agendaLeft: 2, discussed: 1, agendaLength: 3 },
+    pick: { stage: 'closedPick', tied: ['Unclear priorities', 'Too many meetings'], agendaLeft: 1, discussed: 2, agendaLength: 3 },
+    ready: { stage: 'closedIdle', agendaLeft: 0, discussed: 3, agendaLength: 3 },
+  },
+  actions: { 'in-progress': { planted: 2, blocked: 2, nextChosen: false }, ready: { planted: 3, blocked: 0, nextChosen: true } },
+  done: { ready: {} },
+};
+
+/* Fills {name} from the sample, then from LIMITS. A placeholder with no value is a console error, so render.mjs fails on it. */
+function fill(t, s) {
+  return t.replace(/\{(\w+)\}/g, (m, k) => {
+    const v = k in s ? s[k] : LIMITS[k];
+    if (v === undefined) { console.error(`fill: no value for {${k}} in "${t}"`); return m; }
+    return String(v);
+  });
+}
+
+const CHECK = {
+  purpose: () => true, moods: s => s.logged === s.everyone,
+  signposts: s => s.signposts > 0, decided: s => s.decided === s.signposts,
+  written: s => s.revealed > 0 ? s.written === 0 : s.written >= LIMITS.revealMinCards, revealed: s => s.revealed > 0,
+  themed: s => s.loose === 0, themes: s => s.themes > 0,
+  spent: s => s.spent === s.voters, closed: () => true, topic: () => false, discussed: s => s.discussed === s.agendaLength,
+  planted: s => s.planted > 0, drafts: s => s.blocked === 0, next: s => s.nextChosen,
+};
+const METER = { moods: s => s.logged / s.everyone, decided: s => s.decided / s.signposts, themed: s => s.themed / s.revealed, spent: s => s.spent / s.voters, discussed: s => s.discussed / s.agendaLength };
+
+/* The run sheet for one phase in one room state. Every view renders this one object. */
+function sheet(id, st) {
+  const P = SPEC.phases[id], i = PHASES.indexOf(id);
+  const s = { present: PRESENT, everyone: PRESENT, voters: PRESENT, gatherTime: `${MINUTES.gather} minutes`, n: i + 1, of: PHASES.length, phaseLabel: P.label, stop: P.stop, ...SAMPLE[id][st] };
+  if (i > 0 && id !== 'done') s.prevLabel = SPEC.phases[PHASES[i - 1]].label;
+  const nextId = PHASES[i + 1];
+  if (nextId) s.nextLabel = SPEC.phases[nextId].label;
+  if (s.spent !== undefined) s.unvoted = s.voters - s.spent;
+  if (s.agendaLeft !== undefined) s.undiscussed = s.agendaLeft + (s.stage === 'topicRunning' ? 1 : 0);
+  const f = t => fill(t, s);
+  const stage = s.stage;
+  const raw = Array.isArray(P.checks) ? P.checks
+    : stage === 'open' ? P.checks.open
+    : P.checks.closed.filter(c => !c.when || (c.id === 'topic') === (stage === 'topicRunning'));
+  const checks = raw.map(c => {
+    const on = CHECK[c.id](s);
+    const blocked = c.blockedLabel && !on;
+    return { t: f(blocked ? c.blockedLabel : c.afterRevealLabel && s.revealed > 0 ? c.afterRevealLabel : c.label), sub: c.sub && (c.id !== 'drafts' || blocked) ? f(c.sub) : '', on, meter: METER[c.id] && !on ? METER[c.id](s) : undefined };
+  });
+  let primary = null;
+  if (id === 'vote') primary = stage === 'closedIdle' && s.discussed === s.agendaLength ? null : { ...P.primary[stage] };
+  else if (id === 'actions') primary = s.nextChosen ? null : { ...P.primary.noNext };
+  else if (P.primary) primary = s.primaryDone ? { label: P.primary.doneLabel, done: true } : { ...P.primary };
+  if (primary) {
+    primary.label = f(primary.label);
+    primary.line = primary.type && SPEC.irreversible[primary.type] ? f(SPEC.irreversible[primary.type]) : '';
+    primary.sun = !primary.done && !primary.soft;
+    if (stage === 'closedPick') primary.choices = s.tied;
+  }
+  const ready = checks.every(c => c.on) && !(primary && primary.sun);
+  const notReady = ready || !P.notReady ? '' : f(typeof P.notReady === 'string' ? P.notReady : P.notReady[stage === 'open' ? 'open' : 'closed']);
+  /* In actions the Next slot always holds Finish retro: disabled with its reason while drafts block, never a disabled last phase. */
+  const finish = id === 'actions' ? { label: f(P.primary.ready.label), type: P.primary.ready.type, line: f(SPEC.irreversible[P.primary.ready.type]), disabled: s.blocked > 0, why: s.blocked > 0 ? notReady : '', sun: ready } : null;
+  const next = nextId && id !== 'actions' ? { label: SPEC.layouts.commandBar.stripCopy.next, sun: ready && !(primary && primary.sun) } : null;
+  const revealedYet = i > PHASES.indexOf('gather') || s.revealed > 0;
+  return {
+    id, i, P, s, f, checks, primary, finish, next, ready, notReady, revealedYet,
+    goal: f(P.goal), say: f(P.say),
+    pulse: f(typeof P.pulse === 'string' ? P.pulse : id === 'gather' ? P.pulse[s.revealed > 0 ? 'revealed' : 'faceDown'] : P.pulse[stage === 'closedPick' ? 'closedIdle' : stage]),
+    readyLine: P.readyLine ? f(P.readyLine) : '',
+    hands: !!P.hands && stage === 'topicRunning',
+    clock: id === 'done' ? '' : stage === 'topicRunning' ? s.topicClock : `${MINUTES[id] - (st === 'in-progress' ? 3 : 1)}:${st === 'in-progress' ? '40' : '05'}`,
+    phaseTools: (P.tools || []).map(k => ({ ...tool(k, s, 'commandBar', revealedYet), sun: k === 'downloadNotes' })),
+  };
+}
+
+/* One room tool from SPEC.roomTools, labelled for where it is drawn. */
+function tool(k, s, where, revealedYet) {
+  const t = SPEC.roomTools[k];
+  return { key: k, label: fill(where === 'console' && t.consoleLabel ? t.consoleLabel : t.label, s), danger: !!t.danger, line: t.irreversible ? fill(SPEC.irreversible[t.irreversible], s) : '', disabled: k === 'revealAuthors' && !revealedYet, confirm: t.confirm };
+}
+function roomTools(sh, where) {
+  /* In done every room tool but the phase's own (Download notes, Close room) is refused, and those sit in the strip. */
+  const keys = sh.id === 'done' ? [] : SPEC.more;
+  return keys.filter(k => SPEC.roomTools[k].where.includes(where) && !(k === 'back' && !sh.s.prevLabel)).map(k => tool(k, sh.s, where, sh.revealedYet));
+}
+
+/* Which confirms can show in a phase, and the one state render.mjs draws each in. */
+const CONFIRM_OK = {
+  advanceNotReady: sh => !sh.ready && !!sh.next,
+  back: sh => !!sh.s.prevLabel,
+  finish: sh => !!sh.finish && !sh.finish.disabled,
+  replaceSignposts: sh => sh.id === 'context' || sh.id === 'review',
+  revealAuthors: sh => sh.revealedYet && sh.id !== 'done',
+  closeRoom: () => true,
+  removePlayer: sh => sh.id !== 'done',
+  revealAnyway: sh => sh.id === 'gather' && !sh.revealedYet,
+};
+const CONFIRM_AT = {
+  advanceNotReady: { phase: 'context', state: 'in-progress' },
+  back: { phase: 'vote', state: 'topic-running' },
+  finish: { phase: 'actions', state: 'ready' },
+  replaceSignposts: { phase: 'review', state: 'in-progress' },
+  revealAuthors: { phase: 'cluster', state: 'in-progress' },
+  closeRoom: { phase: 'done', state: 'ready' },
+  removePlayer: { phase: 'cluster', state: 'in-progress' },
+  revealAnyway: { phase: 'gather', state: 'in-progress' },
+};
+/* Confirms whose yes is itself an irreversible action carry its line under the yes button. */
+const CONFIRM_IRR = { removePlayer: 'player/remove', revealAnyway: 'cards/reveal' };
+const CONFIRMS = Object.keys(SPEC.confirm);
+for (const c of CONFIRMS) if (!CONFIRM_OK[c] || !CONFIRM_AT[c]) console.error(`lab: confirm ${c} in spec.json has no place in the lab`);
+
+const VIEWS = ['BC', 'B', 'C', 'A'];
+const VIEW_LABEL = { BC: 'B + C together', B: 'B. Command bar', C: 'C. Console', A: 'A. Run sheet rail (not chosen)' };
+
+const state = { view: 'BC', phase: 'context', st: 'in-progress', drawer: false, confirm: null, setupStep: 0, toolsTab: null };
+try {
+  const saved = JSON.parse(localStorage.getItem('fac-lab-2') || '{}');
+  if (VIEWS.includes(saved.view)) state.view = saved.view;
+  if (saved.phase === 'setup' || PHASES.includes(saved.phase)) state.phase = saved.phase;
+  if (state.phase !== 'setup' && STATES[state.phase].includes(saved.st)) state.st = saved.st; else if (state.phase !== 'setup') state.st = STATES[state.phase][0];
+  if (Number.isInteger(saved.setupStep) && saved.setupStep >= 0 && saved.setupStep < SPEC.setup.steps.length) state.setupStep = saved.setupStep;
+} catch {}
+const save = () => { try { localStorage.setItem('fac-lab-2', JSON.stringify({ view: state.view, phase: state.phase, st: state.st, setupStep: state.setupStep })); } catch {} };
+
+const $ = s => document.querySelector(s);
+const CB = SPEC.layouts.commandBar, CN = SPEC.layouts.console;
+
+/* Pieces shared by every view */
+const bold = t => t.replace(/^([\d:/]+)/, '<b>$1</b>');
+const ticks = c => `<div class="check"><span class="tick ${c.on ? 'on' : ''}">${c.on ? '✓' : ''}</span><span>${c.t}${c.sub ? `<small>${c.sub}</small>` : ''}${c.meter !== undefined ? `<div class="meter" style="margin-top:6px"><i style="width:${Math.round(c.meter * 100)}%"></i></div>` : ''}</span></div>`;
+/* The tied-topic chooser: closedPick's local theme input, drawn where the layout has room (drawer, console). */
+const chooser = sh => sh.primary && sh.primary.choices ? `<span class="eyebrow">${SPEC.phases.vote.primary.closedPick.chooser}</span><div class="seg pick">${sh.primary.choices.map(n => `<button aria-pressed="false">${n}</button>`).join('')}</div>` : '';
+/* rules.onePrimary: while a confirm is open its yes is the only sun, so every other button drops to plain. */
+function plainUnderConfirm(sh) {
+  if (!state.confirm) return sh;
+  const plain = a => a && { ...a, sun: false };
+  return { ...sh, primary: plain(sh.primary), next: plain(sh.next), finish: plain(sh.finish), phaseTools: sh.phaseTools.map(plain) };
+}
+const hands = () => `<div class="hands">${HANDS.map(([n, c], i) => `<div class="hand"><span class="n">${i + 1}</span><span class="dot" style="background:${c}"></span>${n}<button class="btn" data-act="lower">Lower</button></div>`).join('')}</div>`;
+const irr = (button, line, cls = 'irr') => line ? `<div class="${cls}">${button}<span class="line">${line}</span></div>` : button;
+function actButton(a, cls) {
+  const b = `<button class="btn ${cls} ${a.sun ? 'primary' : ''}" data-act="primary" ${a.done || a.disabled ? 'disabled' : ''}>${a.done ? '✓ ' : ''}${a.label}</button>`;
+  return irr(b, a.done ? '' : a.line);
+}
+function finishButton(sh, cls) {
+  const a = sh.finish;
+  return irr(`<button class="btn ${cls} ${a.sun ? 'primary' : ''}" data-act="finish" ${a.disabled ? 'disabled' : ''}>${a.label}</button>${a.why ? `<span class="line why">${a.why}</span>` : ''}`, a.line);
+}
+const toolButton = (t, cls = '') => irr(`<button class="btn ${cls} ${t.sun ? 'primary' : ''} ${t.danger ? 'danger' : ''}" data-tool="${t.key}" ${t.disabled ? 'disabled' : ''}>${t.label}</button>`, t.line);
+
+function hud(sh, ownClock) {
+  const steps = PHASES.map((id, j) => { const p = SPEC.phases[id]; return `<span class="step ${j < sh.i ? 'past' : ''} ${j === sh.i ? 'now' : ''}">${j === sh.i ? `${p.short} ${p.label}` : p.short}</span>`; }).join('');
+  return `<div class="hud"><div class="chip" style="padding:6px 10px;font-weight:600"><span class="kbd">Tab</span> Board</div><div class="chip steps">${steps}</div>${ownClock && sh.clock ? `<div class="chip clock">${sh.clock}</div>` : ''}</div><div class="goal">${sh.goal}</div>`;
+}
+
+function confirmBox(name, sh) {
+  const c = SPEC.confirm[name];
+  const s = { ...sh.s, notReady: sh.notReady, count: SIGNPOSTS, name: 'Dev' };
+  const extra = name === 'back' && sh.s.stage === 'topicRunning' ? `<small>${fill(c.topicRunning, s)}</small>` : '';
+  const field = c.field ? `<label>${c.field}<input value=""><span class="hint">${c.fieldHint}</span></label>` : '';
+  const line = CONFIRM_IRR[name] ? `<span class="line">${fill(SPEC.irreversible[CONFIRM_IRR[name]], s)}</span>` : '';
+  return `<div class="chip confirm" role="alertdialog" data-confirm="${name}"><p>${fill(c.text, s)}${extra}</p>${field}<div class="row"><button class="btn primary" data-act="yes">${fill(c.yes, s)}</button><button class="btn" data-act="no">${fill(c.no, s)}</button></div>${line}</div>`;
+}
+
+/* B: the command bar. One strip; the drawer, the ready toast and confirms stack above it. */
+function strip(sh) {
+  const C = CB.stripCopy;
+  const cells = [`<div><span class="ph">${fill(C.phase, sh.s)}</span></div>`];
+  if (sh.clock) cells.push(`<div><span class="t">${sh.clock}</span>${C.timer.map(l => `<button class="btn sm">${l}</button>`).join('')}</div>`);
+  cells.push(`<div class="pulse">${bold(sh.pulse)}</div>`);
+  if (sh.primary) cells.push(sh.primary.line && !sh.primary.done ? actButton(sh.primary, '') : `<div>${actButton(sh.primary, '')}</div>`);
+  for (const t of sh.phaseTools) cells.push(t.line ? toolButton(t) : `<div>${toolButton(t)}</div>`);
+  if (sh.finish) cells.push(finishButton(sh, ''));
+  else if (sh.next) cells.push(`<div><button class="btn ${sh.next.sun ? 'primary' : ''}" data-act="next">${sh.next.label}</button></div>`);
+  cells.push(`<div><button class="btn" data-act="drawer" aria-expanded="${state.drawer}">${state.drawer ? C.less : C.more}</button></div>`);
+  return `<div class="chip cmd">${cells.join('')}</div>`;
+}
+function drawer(sh) {
+  const D = CB.drawerCopy;
+  const tools = roomTools(sh, 'commandBar');
+  const plain = tools.filter(t => !t.line), risky = tools.filter(t => t.line);
+  return `<div class="chip drawer">
+    <div><h3>${D.sayHeading}</h3><div class="say">${sh.say}</div>${sh.checks.map(ticks).join('')}${chooser(sh)}</div>
+    <div>${sh.hands ? `<h3>${D.handsHeading}</h3>${hands()}` : ''}${tools.length ? `<h3>${D.roomHeading}</h3><div class="row">${plain.map(t => toolButton(t)).join('')}</div>${risky.map(t => toolButton(t)).join('')}` : ''}</div>
+  </div>`;
+}
+function islandB(sh) {
+  sh = plainUnderConfirm(sh);
+  /* layouts.commandBar.toast.when: ready, primary null or soft (a done primary counts as null), drawer shut, a next phase. */
+  const toast = sh.ready && sh.next && !state.drawer && (!sh.primary || sh.primary.soft || sh.primary.done);
+  const top = state.confirm ? confirmBox(state.confirm, sh)
+    : toast ? `<div class="toast">${fill(CB.toast.ready, { readyLine: sh.readyLine })}<button class="btn sm" data-act="advance">${fill(CB.toast.readyButton, sh.s)}</button></div>` : '';
+  const handsBox = sh.hands && !state.drawer ? `<div class="toast handsbox"><span class="eyebrow">${CB.drawerCopy.handsHeading}</span>${hands()}</div>` : '';
+  return hud(sh, false) + handsBox + `<div class="dock">${top}${state.drawer && !state.confirm ? drawer(sh) : ''}${strip(sh)}</div>`;
+}
+/* The bar collapsed to its pill while a console is open. Still one timer: the pill's. */
+function islandPill(sh) {
+  const C = CB.pillCopy;
+  return hud(sh, false) + `<div class="dock"><div class="chip pill"><b>${fill(CB.stripCopy.phase, sh.s)}</b>${sh.clock ? `<span class="t">${sh.clock}</span>` : ''}<span class="eyebrow">${C.consoleOpen}</span><button class="btn sm" data-act="expand">${C.expand}</button><button class="btn sm primary" data-act="toconsole">${C.goToConsole}</button></div></div>`;
+}
+
+/* C: the console */
+const FEED = {
+  context: [['10:14', 'joined', { name: 'Gus' }], ['10:14', 'moods', {}], ['10:12', 'left', { name: 'Eli' }]],
+  /* The cards line is the stepped face-down count at the time; after the reveal the last one read 19. */
+  gather: [['10:24', 'cards', s => ({ written: s.revealed || s.written })], ['10:23', 'joined', { name: 'Gus' }]],
+};
+function consoleView(sh) {
+  sh = plainUnderConfirm(sh);
+  let t = 0;
+  const clockAt = m => `10:${String(m).padStart(2, '0')}`;
+  const agenda = PHASES.filter(id => MINUTES[id]).map((id, j) => { const at = t; t += MINUTES[id]; return `<div class="ag ${j < sh.i ? 'past' : ''} ${j === sh.i ? 'now' : ''}"><span class="n">${j < sh.i ? '✓' : j + 1}</span><span>${SPEC.phases[id].label}</span><span class="m">${clockAt(at)}</span></div>`; }).join('');
+  const A = CN.agendaColumn, R = CN.runSheetColumn, M = CN.roomCopy;
+  const feed = (FEED[sh.id] || [['10:14', 'joined', { name: 'Gus' }]]).map(([at, k, x]) => `<span><b>${at}</b> ${fill(CN.feed.lines[k], { ...sh.s, ...(typeof x === 'function' ? x(sh.s) : x) })}</span>`).join('');
+  const actions = [];
+  if (sh.primary) actions.push(sh.primary.choices ? `<div class="irr">${chooser(sh)}${actButton(sh.primary, 'big')}</div>` : actButton(sh.primary, 'big'));
+  for (const tl of sh.phaseTools) actions.push(toolButton(tl, 'big'));
+  if (sh.finish) actions.push(finishButton(sh, 'big'));
+  else if (sh.next) actions.push(`<div class="irr"><button class="btn big ${sh.next.sun ? 'primary' : ''}" data-act="next">${sh.next.label}</button><span class="line">${sh.ready ? sh.readyLine : sh.notReady}</span></div>`);
+  const shown = sh.hands ? 2 : 5;
+  const tools = roomTools(sh, 'console');
+  const plain = tools.filter(x => !x.line), risky = tools.filter(x => x.line);
+  const wide = plain.filter(x => x.key === 'back' || x.key === 'gather'), small = plain.filter(x => x.key !== 'back' && x.key !== 'gather' && x.key !== 'people');
+  const dialog = state.confirm ? `<div class="cscrim"></div><div class="cdialog">${confirmBox(state.confirm, sh)}</div>` : '';
+  return `<div class="console">
+    <div class="chrome"><button class="tab off" data-act="toisland" style="font:inherit">${CN.chrome.islandTab}</button><span class="tab">${CN.chrome.tab}</span><span style="margin-left:auto;color:var(--muted)">${CN.chrome.hint}</span></div>
+    <div class="cols">
+      <div class="chip cpane"><h3>${fill(A.heading, { minutes: t })}</h3><div class="agenda">${agenda}</div><div class="eyebrow" style="margin-top:4px">${fill(A.over, { minutes: 2, time: '10:02' })}</div><div class="thumb" style="margin-top:auto;background-image:url('${BACK[sh.s.stop]}')"><span>${fill(A.islandThumb, sh.s)}</span></div></div>
+      <div class="chip cpane" style="gap:14px">
+        <div style="display:flex;justify-content:space-between;align-items:end;gap:12px"><div><div class="eyebrow">${fill(R.stepOf, sh.s)}</div><div class="ph-title" style="font-size:30px">${sh.s.phaseLabel}</div></div>${sh.clock ? `<div class="timerline" style="gap:8px"><span class="t" style="font-size:34px">${sh.clock}</span>${R.timer.map(l => `<button class="btn">${l}</button>`).join('')}</div>` : ''}</div>
+        <div class="say" style="font-size:15px">${sh.say}</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">${sh.checks.map(ticks).join('')}</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:auto;align-items:start">${actions.join('') || '<span></span>'}</div>
+        <div class="feed">${feed}</div>
+      </div>
+      <div class="chip cpane"><h3>${fill(M.heading, sh.s)}</h3>${NAMES.slice(0, shown).map(([nm, c]) => `<div class="hand"><span class="dot" style="background:${c}"></span>${nm}${sh.id === 'done' ? '' : `<button class="btn" data-act="remove">${M.personMenu}</button>`}</div>`).join('')}<span class="eyebrow">${fill(M.more, { count: PRESENT - shown })}</span>${sh.hands ? `<h3>${CB.drawerCopy.handsHeading}</h3>${hands()}` : ''}
+        <div class="ctools">${wide.map(x => toolButton(x, 'sm')).join('')}${small.length ? `<div class="grid">${small.map(x => toolButton(x, 'sm')).join('')}</div>` : ''}${risky.map(x => toolButton(x, 'sm')).join('')}</div></div>
+    </div>${dialog}
+  </div>`;
+}
+
+/* A: the run sheet rail, not chosen. Kept for comparison. */
+function variantA(sh) {
+  const tab = state.toolsTab;
+  const tools = roomTools(sh, 'commandBar').filter(t => t.key !== 'openConsole');
+  const panel = tab === 'people' ? NAMES.slice(0, 4).map(([n, c]) => `<div class="hand"><span class="dot" style="background:${c}"></span>${n}<button class="btn">⋯</button></div>`).join('')
+    : tab === 'room' ? tools.map(t => toolButton(t, 'sm')).join('') : '';
+  const confirm = state.confirm === 'advanceNotReady' ? `<span class="warnline">${fill(SPEC.confirm.advanceNotReady.text, { notReady: sh.notReady })}</span><div class="row"><button class="btn primary" data-act="yes">${SPEC.confirm.advanceNotReady.yes}</button><button class="btn" data-act="no">${SPEC.confirm.advanceNotReady.no}</button></div>` : '';
+  return hud(sh, true) + `
+  <aside class="rail">
+    <div class="chip card now">
+      <div class="head"><div><div class="eyebrow">${fill(CN.runSheetColumn.stepOf, sh.s)}</div><div class="ph-title">${sh.s.phaseLabel}</div></div></div>
+      ${sh.clock ? `<div class="timerline"><span class="t">${sh.clock}</span>${CN.runSheetColumn.timer.map(l => `<button class="btn">${l}</button>`).join('')}</div>` : ''}
+      <div class="say">${sh.say}</div>
+      ${sh.checks.map(ticks).join('')}
+      ${sh.hands ? `<div class="eyebrow">${CB.drawerCopy.handsHeading}</div>${hands()}` : ''}
+      ${panel ? `<div style="border-top:2px solid var(--ink);padding-top:10px;display:flex;flex-direction:column;gap:6px">${panel}</div>` : ''}
+      <div style="margin-top:auto;display:flex;flex-direction:column;gap:10px">${sh.primary ? actButton(sh.primary, 'big') : ''}${sh.phaseTools.map(t => toolButton(t, 'big')).join('')}${sh.finish ? finishButton(sh, 'big') : sh.next ? (confirm || `<button class="btn big ${sh.next.sun ? 'primary' : ''}" data-act="next">${sh.next.label}</button>${sh.ready ? '' : `<span class="eyebrow">${sh.notReady}</span>`}`) : ''}</div>
+    </div>
+    <div class="chip tabs">${[['people', fill(SPEC.roomTools.people.label, sh.s)], ['room', CB.drawerCopy.roomHeading]].map(([k, l]) => `<button class="btn" data-tab="${k}" style="${tab === k ? 'background:var(--ink);color:var(--paper)' : ''}">${l}</button>`).join('')}</div>
+  </aside>`;
+}
+
+/* Setup, shared. T63 owns the panels' copy; the heading, steps, foot, start and waiting line come from the spec. */
+function setup() {
+  const S = SPEC.setup, steps = S.steps, s = state.setupStep;
+  const body = [
+    `<label>Purpose <span class="hint">Read out at the campfire. One sentence.</span><input value="Look back at the last sprint and pick two things to change."></label><label>Icebreaker <span class="hint">Optional. A light question to open with.</span><input value="What is one tool you could not work without this month?"></label><div class="say">Both can be edited later from Edit setup. Players see them on the board at the campfire.</div>`,
+    `<label>Paste last retro's actions <span class="hint">One per line: action | owner | due. Owner and date are optional.</span><textarea>Write the on-call runbook | Ana | 2026-12-20\nAdd a smoke test to the deploy | Ben\nTry a no-meeting afternoon</textarea></label><div class="check"><span class="tick on">✓</span><span>3 signposts will go up on the trail</span></div><div class="say">First retro on this tool? Skip it, and the review stop says it has nothing to review.</div>`,
+    `<div class="eyebrow">Preset</div><div class="seg" style="align-self:start"><button aria-pressed="false">45 min</button><button aria-pressed="true">60 min</button><button aria-pressed="false">90 min</button></div><div class="timeline">${PHASES.filter(id => MINUTES[id]).map(id => `<div style="flex:${MINUTES[id]};background:${id === 'vote' ? '#fbe7a6' : '#fff'}">${SPEC.phases[id].label.split(' ')[0]} ${MINUTES[id]}m</div>`).join('')}</div><span class="hint">Each phase starts its own timer. Timers never move the phase on by themselves.</span>`,
+    `<div class="toggles">${[['Emotes', 'Quick reactions over your head and on the board', true], ['Raise hand', 'A speaking queue during discussion', true], ['Throwables', 'Beach ball and paper planes. Never aimed at people.', true], ['Celebrations', 'Confetti on reveal, fireworks at the finish', true], ['Grab and carry', 'Pick up cards and carry them around', true], ['Throw players', 'Pick up teammates and toss them', false]].map(([t, d, on]) => `<div class="tog"><b>${t}</b><span class="sw ${on ? 'on' : ''}"></span><small>${d}</small></div>`).join('')}</div><span class="hint">Every extra can be switched off mid-retro from More, then Extras.</span>`,
+    `<div class="linkbox"><b>Player link</b><code>https://your-island.example/#/r/QmqCfC2FX</code><div class="row"><button class="btn">Copy player link</button></div></div><div class="linkbox"><b>Your facilitator link, keep it private</b><span>It brings you back to these controls from any browser. Anyone with it can run the retro.</span><code>https://your-island.example/#/r/QmqCfC2FX/f/rmUIrZ0rbn…</code><div class="row"><button class="btn">Copy</button><button class="btn">Email it to yourself</button></div></div>`,
+  ][s];
+  const hudSetup = `<div class="hud"><div class="chip" style="padding:6px 10px;font-weight:600">${fill(S.waiting, { present: 3 })}</div></div>`;
+  return hudSetup + `<div class="scrim"></div><div class="chip setup"><nav><h2>${S.heading}</h2>${steps.map((l, i) => `<button data-setup="${i}" aria-current="${i === s ? 'step' : 'false'}"><span class="tick ${i < s ? 'on' : ''}">${i < s ? '✓' : i + 1}</span>${l}</button>`).join('')}<div class="eyebrow" style="margin-top:auto">${S.foot}</div></nav><div class="body"><div class="ph-title">${steps[s]}</div>${body}<div class="foot"><button class="btn ghost" data-setup="${Math.max(0, s - 1)}">${s ? 'Back' : ''}</button>${s < steps.length - 1 ? `<button class="btn primary" data-setup="${s + 1}">Next: ${steps[s + 1]}</button>` : `<button class="btn primary" data-act="start">${S.start}</button>`}</div></div></div>`;
+}
+
+const NOTES = {
+  A: { title: 'A. Run sheet rail', gains: ['One card per phase: what to say, what must be true, the one thing to press.', 'Closest to the old dock, so the smallest rebuild.'], costs: ['Covers about a quarter of the island on the right.', 'Two timers on screen (HUD and rail) unless the HUD drops its own for the facilitator.'] },
+  B: { title: 'B. Command bar', gains: ['Covers the least of the island: one strip at the bottom.', 'The bar reads like a game HUD, so the facilitator stays in the world with everyone.', 'A toast offers the next phase the moment the room is ready.', 'More opens the script, the checks and the room tools only when you want them.'], costs: ['The script and checks sit one click away, so a first-time facilitator may never open them.', 'Tight on a 1280 screen once a phase has an irreversible line under its button.'] },
+  C: { title: 'C. Second-screen console', gains: ['Room for everything: agenda with planned times, feed, people, hands.', 'Best for a facilitator with two screens who is screen-sharing the island.', 'Agenda shows running over or under, which the bar cannot fit.'], costs: ['Two tabs to juggle; with one laptop screen you lose the island while you run it.', 'Two views of the facilitator state to keep in sync and to verify.'] },
+};
+
+function frameHtml(sh, view) {
+  if (view === 'A') return variantA(sh);
+  if (view === 'B') return islandB(sh);
+  return consoleView(sh);
+}
+function render() {
+  const setupOn = state.phase === 'setup';
+  const sh = setupOn ? null : sheet(state.phase, state.st);
+  $('#views').innerHTML = VIEWS.map(v => `<button aria-pressed="${state.view === v}" data-view="${v}">${VIEW_LABEL[v]}</button>`).join('');
+  $('#phases').innerHTML = ['setup', ...PHASES].map(id => `<button aria-pressed="${state.phase === id}" data-phase="${id}">${id === 'setup' ? 'Setup' : `${SPEC.phases[id].short}. ${SPEC.phases[id].label}`}</button>`).join('');
+  $('#stategrp').hidden = setupOn;
+  $('#states').innerHTML = setupOn ? '' : STATES[state.phase].map(s => `<button aria-pressed="${state.st === s}" data-state="${s}">${(state.phase === 'vote' ? VOTE_LABEL : STATE_LABEL)[s]}</button>`).join('');
+  $('#drawergrp').hidden = setupOn || state.view !== 'B';
+  $('#drawer').innerHTML = [[false, 'Shut'], [true, 'Open']].map(([v, l]) => `<button aria-pressed="${state.drawer === v}" data-drawer="${v}">${l}</button>`).join('');
+  $('#confirmgrp').hidden = setupOn || state.view === 'A';
+  $('#confirms').innerHTML = setupOn ? '' : [null, ...CONFIRMS].map(c => `<button aria-pressed="${state.confirm === c}" data-confirmname="${c || ''}" ${c && !CONFIRM_OK[c](sh) ? 'disabled' : ''}>${c || 'None'}</button>`).join('');
+
+  const two = !setupOn && state.view === 'BC';
+  $('#frames').classList.toggle('two', two);
+  $('#pane2').hidden = !two;
+  $('#cap1').textContent = two ? 'Island tab: the command bar collapsed to its pill' : '';
+  $('#cap2').textContent = two ? 'Console tab, on a second screen' : '';
+  const s1 = $('#stage1'), s2 = $('#stage2');
+  const islandFirst = setupOn || state.view === 'A' || state.view === 'B' || two;
+  s1.style.backgroundImage = islandFirst ? `url('${BACK[setupOn ? 'campfire' : sh.s.stop]}')` : 'none';
+  s1.innerHTML = setupOn ? setup() : two ? islandPill(sh) : frameHtml(sh, state.view);
+  s2.innerHTML = two ? consoleView(sh) : '';
+  $('#notes').innerHTML = (setupOn
+    ? `<article class="note pick"><h2>Setup, shared by both layouts</h2><ul><li>Everything the old dock asked for mid-retro moves before it: purpose, icebreaker, last retro's actions, timings, extras.</li><li>The facilitator link is offered again here with a way to keep it.</li><li>Every step is optional, so a facilitator in a hurry can open the island at once. T63 settles this screen's copy.</li></ul></article>`
+    : '') + ['B', 'C', 'A'].map(v => `<article class="note ${v !== 'A' ? 'pick' : ''}"><h2>${NOTES[v].title}${v === 'A' ? ' (not chosen)' : ' (chosen)'}</h2><b>Gains</b><ul>${NOTES[v].gains.map(g => `<li>${g}</li>`).join('')}</ul><b>Costs</b><ul>${NOTES[v].costs.map(g => `<li>${g}</li>`).join('')}</ul></article>`).join('')
+    + `<article class="note"><h2>Same in every layout (spec.json rules)</h2><ul>${Object.values(SPEC.rules).map(r => `<li>${r}</li>`).join('')}</ul></article>`;
+  scale();
+  save();
+}
+
+function scale() {
+  for (const n of [1, 2]) {
+    const f = $(`#frame${n}`);
+    if (f.clientWidth) $(`#stage${n}`).style.transform = `scale(${f.clientWidth / 1280})`;
+  }
+}
+new ResizeObserver(scale).observe($('#frames'));
+
+/* Lab state changes, shared by clicks and window.__lab.set. Throws on a state the lab cannot draw. */
+function set(o) {
+  const n = { ...state };
+  if (o.view !== undefined) { if (!VIEWS.includes(o.view)) throw new Error(`lab: unknown view ${o.view}`); n.view = o.view; }
+  if (o.phase !== undefined) {
+    if (o.phase !== 'setup' && !PHASES.includes(o.phase)) throw new Error(`lab: unknown phase ${o.phase}`);
+    if (o.phase !== n.phase) { n.phase = o.phase; n.st = o.phase === 'setup' ? null : STATES[o.phase][0]; n.confirm = null; }
+  }
+  if (o.ready !== undefined) o = { ...o, state: o.ready ? 'ready' : 'in-progress' };
+  if (o.state !== undefined) {
+    if (n.phase === 'setup' || !STATES[n.phase].includes(o.state)) throw new Error(`lab: phase ${n.phase} has no state ${o.state}`);
+    if (o.state !== n.st) n.confirm = null;
+    n.st = o.state;
+  }
+  if (o.drawer !== undefined) n.drawer = !!o.drawer;
+  if (o.setupStep !== undefined) {
+    if (!(Number.isInteger(o.setupStep) && o.setupStep >= 0 && o.setupStep < SPEC.setup.steps.length)) throw new Error(`lab: no setup step ${o.setupStep}`);
+    n.setupStep = o.setupStep;
+  }
+  if (o.confirm !== undefined) {
+    if (o.confirm !== null) {
+      if (!CONFIRMS.includes(o.confirm)) throw new Error(`lab: unknown confirm ${o.confirm}`);
+      if (n.phase === 'setup' || !CONFIRM_OK[o.confirm](sheet(n.phase, n.st))) throw new Error(`lab: confirm ${o.confirm} cannot show in ${n.phase} ${n.st}`);
+    }
+    n.confirm = o.confirm;
+  }
+  if (n.confirm) n.drawer = false;
+  Object.assign(state, n);
+  render();
+}
+
+function goPhase(id) { set({ phase: id, state: STATES[id][0], confirm: null, drawer: false }); }
+document.addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (!b || b.disabled) return;
+  const d = b.dataset;
+  const sh = state.phase === 'setup' ? null : sheet(state.phase, state.st);
+  const i = PHASES.indexOf(state.phase);
+  if (d.view) set({ view: d.view, drawer: false });
+  else if (d.phase) goPhase(d.phase);
+  else if (d.state) set({ state: d.state });
+  else if (d.drawer) set({ drawer: d.drawer === 'true' });
+  else if (d.confirmname !== undefined) set({ confirm: d.confirmname || null });
+  else if (d.setup !== undefined) set({ setupStep: Number(d.setup) });
+  else if (d.tab) { state.toolsTab = state.toolsTab === d.tab ? null : d.tab; render(); }
+  else if (d.tool) {
+    const t = SPEC.roomTools[d.tool];
+    if (d.tool === 'openConsole') set({ view: 'BC', drawer: false });
+    else if (d.tool === 'editSetup') CONFIRM_OK.replaceSignposts(sh) ? set({ confirm: 'replaceSignposts' }) : set({ phase: 'setup', setupStep: 0 });
+    else if (d.tool === 'back') set({ confirm: 'back' });
+    else if (t.confirm && CONFIRM_OK[t.confirm](sh)) set({ confirm: t.confirm });
+  }
+  else if (d.act === 'start') goPhase(PHASES[0]);
+  else if (d.act === 'drawer') set({ drawer: !state.drawer });
+  else if (d.act === 'toconsole') set({ view: state.view === 'B' ? 'BC' : state.view, drawer: false });
+  else if (d.act === 'toisland') set({ view: 'BC' });
+  else if (d.act === 'expand') set({ view: 'B' });
+  else if (d.act === 'remove') set({ confirm: 'removePlayer' });
+  else if (d.act === 'primary') {
+    if (sh.id === 'vote') set({ state: sh.s.stage === 'topicRunning' ? 'between-topics' : sh.s.stage === 'open' ? 'between-topics' : 'topic-running' });
+    else set({ state: 'ready' });
+  }
+  else if (d.act === 'next') sh.ready ? goPhase(PHASES[i + 1]) : set({ confirm: 'advanceNotReady' });
+  else if (d.act === 'advance') goPhase(PHASES[i + 1]);
+  else if (d.act === 'finish') set({ confirm: 'finish' });
+  else if (d.act === 'yes') {
+    const c = state.confirm;
+    if (c === 'advanceNotReady') goPhase(PHASES[i + 1]);
+    else if (c === 'back') goPhase(PHASES[i - 1]);
+    else if (c === 'finish') goPhase('done');
+    else set({ confirm: null });
+  }
+  else if (d.act === 'no') set({ confirm: null });
+});
+
+const loaded = img => new Promise((res, rej) => { const im = new Image(); im.onload = res; im.onerror = () => rej(new Error(`lab: backdrop ${img} did not load`)); im.src = img; });
+const ready = Promise.all([
+  ...Object.values(BACK).map(loaded),
+  ...['500 16px Fredoka', '600 16px Fredoka', '400 16px Figtree', '500 16px Figtree', '600 16px Figtree', '700 16px Figtree'].map(f => document.fonts.load(f)),
+]).then(() => document.fonts.ready).then(() => undefined);
+
+window.__lab = {
+  set, ready,
+  views: VIEWS, phases: ['setup', ...PHASES], states: STATES, confirms: CONFIRM_AT, setupSteps: SPEC.setup.steps,
+};
+render();
+}
+</script>
+</body>
+</html>

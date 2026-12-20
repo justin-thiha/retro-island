@@ -1,0 +1,14 @@
+node_modules
+dist
+dist-room
+dist-embed
+.vercel
+.env
+.env.*
+.DS_Store
+.claude/settings.local.json
+.claude/settings.local.json.bak
+.forbidden-terms
+.gstack/
+verify-evidence/
+.wrangler/

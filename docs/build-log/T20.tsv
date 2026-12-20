@@ -1,0 +1,12 @@
+ts	phase	decision	why	evidence	result
+2026-10-06T15:15:54Z	T20	start	T26 done on main; T20 is not stopped by any gate	git show main:docs/build-log/T26.tsv	started
+2026-10-06T15:45:38Z	T20	controller is a pure step over Ground with mode as a grounded, airborne or respawning union	T19 swaps the ground for kits, so the controller and camera clip read only heightAt, isWater, colliders and trail	src/world/player/controller.ts, src/world/camera/rig.ts	25 Vitest tests pass; each named mutation fails at least one
+2026-10-06T15:45:38Z	T20	dt clamped to 0.25 s and integrated in 1/60 s substeps	same distance and jump arc at 10 and 60 fps	src/world/player/controller.test.ts	distance equal within 1 percent at both rates
+2026-10-06T15:45:38Z	T20	slope block at grade 1.0 waived within 4 units of the trail	the trail reaches grade 3.09 where the stack and ridge plateaus meet the hillside	controller.test.ts walks the whole trail fire to summit	no block and no respawn on the trail
+2026-10-06T15:45:38Z	T20	isWater is heightAt below -0.5, not 0	the fire stop sits 0.17 above the sea, so a zero threshold respawns players at the visible waterline	src/world/ground/procedural.ts	inland ponds below -0.5 also respawn
+2026-10-06T15:45:38Z	T20	frame-rate verify throttles CPU at rate 75	SwiftShader is GPU-bound, so low throttle rates barely move fps	verify-evidence/frame-rate/2026-10-06T15-42-23-604Z	33.08 units at 20.9 fps against 34.96 at 8.9 fps, ratio 1.057
+2026-10-06T15:45:38Z	T20	verify sea respawn	walk from spawn into the sea with keys only	verify-evidence/sea-respawn/2026-10-06T15-42-42-092Z	landed on trail point (-55, 55), distance 0, not water
+2026-10-06T15:45:38Z	T20	verify camera clip	orbit at ?at=ridge to pitch 0.06, distance 40, wanted line enters the mountain at 11.0	verify-evidence/camera-clip/2026-10-06T15-42-51-654Z/clip.png	camera pulled in to 10.4, 0.87 above terrain, no segment sample under ground
+2026-10-06T15:45:38Z	T20	collider clipping proven in Vitest only	the scripted ridge orbit line does not cross a boulder	rig.test.ts	open: no browser run hits a collider
+2026-10-06T15:45:38Z	T20	dropped stray Log T05 start commit c116a99 from t20-movement	a parallel T05 session committed in the shared checkout; the T05 lane already cherry-picked it	docs/build-log/T05.tsv on t05-shared-island	not on this branch
+2026-10-06T15:45:38Z	T20	done	all acceptance criteria verified locally; PR opened for the maintainer to merge	this log	elapsed 29m, interventions 0

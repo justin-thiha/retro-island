@@ -1,0 +1,434 @@
+/* The command bar, built to art/facilitator/lab.html (layout B). T78's console (layout C) shares
+   its buttons, checks, lines and confirm through :is(.command-dock, .console). The dock stacks, bottom up:
+   the strip, the drawer, then a toast or confirm. Colours and type come from board.css. */
+
+.command-dock {
+  position: fixed;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  /* Above the board, and above the island's name tags: drei's Html stacks them from 16777271 down. Setup hides the bar. */
+  z-index: 16777271;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  width: max-content;
+  max-width: min(1180px, calc(100vw - 16px));
+  color: var(--ink);
+  font: 15px/1.4 var(--body);
+  pointer-events: none;
+}
+
+.command-dock[hidden] {
+  display: none;
+}
+
+.command-dock > * {
+  pointer-events: auto;
+}
+
+:is(.command-dock, .console) button,
+:is(.command-dock, .console) input,
+:is(.command-dock, .console) textarea {
+  font: inherit;
+  color: inherit;
+}
+
+:is(.command-dock, .console) button {
+  cursor: pointer;
+}
+
+:is(.command-dock, .console) :focus-visible {
+  outline: 3px solid var(--ask);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--paper);
+}
+
+:is(.command-dock, .console) .btn {
+  min-height: 40px;
+  padding: 0 14px;
+  border: 3px solid var(--ink);
+  border-radius: 12px;
+  background: #fff;
+  font-family: var(--body);
+  font-weight: 600;
+  font-size: 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+:is(.command-dock, .console) .btn.primary {
+  background: var(--sun);
+}
+
+:is(.command-dock, .console) .btn.sm {
+  min-height: 34px;
+  padding: 0 10px;
+  font-size: 13px;
+}
+
+:is(.command-dock, .console) .btn.danger {
+  background: #fff;
+  border-style: dashed;
+}
+
+:is(.command-dock, .console) .btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+:is(.command-dock, .console) .btn[aria-pressed='true'] {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :is(.command-dock, .console) .btn {
+    transition: transform 0.08s;
+  }
+  :is(.command-dock, .console) .btn:active {
+    transform: translateY(2px);
+  }
+}
+
+/* The strip */
+.command-strip {
+  display: flex;
+  align-items: stretch;
+  overflow: hidden;
+  max-width: 100%;
+}
+
+.command-strip > div {
+  padding: 8px 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-right: 2px solid var(--ink);
+}
+
+.command-strip > div:last-child {
+  border-right: 0;
+}
+
+.command-strip > .command-irr {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 3px;
+  max-width: 250px;
+}
+
+.command-phase {
+  font: 600 17px var(--display);
+  white-space: nowrap;
+}
+
+.command-pulse {
+  font-size: 13.5px;
+  white-space: nowrap;
+}
+
+.command-pulse b {
+  font-size: 16px;
+}
+
+.command-time {
+  font: 600 22px var(--display);
+  font-variant-numeric: tabular-nums;
+}
+
+/* An irreversible action's line, always directly under its button. */
+.command-irr {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  align-items: stretch;
+}
+
+.command-irr .btn {
+  align-self: flex-start;
+}
+
+.command-line {
+  display: block;
+  font-size: 12px;
+  line-height: 1.3;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.command-line.why {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* Toast, confirm and pill */
+.command-toast {
+  padding: 8px 12px;
+  font-size: 14px;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.command-confirm {
+  width: min(600px, 100%);
+  box-sizing: border-box;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 15px;
+}
+
+.command-confirm p {
+  margin: 0;
+  font-weight: 600;
+}
+
+.command-confirm p small {
+  display: block;
+  font-weight: 500;
+  color: var(--muted);
+  font-size: 13.5px;
+  margin-top: 4px;
+}
+
+.command-confirm label,
+.command-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.command-confirm input,
+.command-field input,
+.command-copy {
+  font: 15px var(--body);
+  border: 3px solid var(--ink);
+  border-radius: 12px;
+  padding: 7px 10px;
+  background: #fff;
+  color: var(--ink);
+}
+
+.command-field input {
+  width: 6em;
+}
+
+.command-hint {
+  font-size: 12.5px;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.command-pill {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 8px 10px 8px 14px;
+  font-size: 14px;
+}
+
+.command-pill .command-time {
+  font-size: 20px;
+}
+
+/* The drawer */
+.command-drawer {
+  width: min(860px, 100%);
+  box-sizing: border-box;
+  max-height: calc(100vh - 140px);
+  overflow: auto;
+  padding: 16px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 18px;
+}
+
+.command-drawer > div {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.command-drawer h3 {
+  margin: 0;
+  font: 600 15px var(--body);
+}
+
+.command-say {
+  background: #f4efe0;
+  border-radius: 10px;
+  padding: 8px 10px;
+  font-size: 13.5px;
+}
+
+.command-check {
+  display: grid;
+  grid-template-columns: 22px 1fr;
+  gap: 8px;
+  align-items: start;
+  font-size: 14px;
+}
+
+.command-check small {
+  display: block;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.command-tick {
+  width: 22px;
+  height: 22px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: 2px solid var(--ink);
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 700;
+  background: #fff;
+}
+
+.command-tick.on {
+  background: #2f9e5b;
+  border-color: #2f9e5b;
+  color: #fff;
+}
+
+.command-meter {
+  display: block;
+  margin-top: 6px;
+  height: 8px;
+  border-radius: 99px;
+  background: #e8e2d0;
+  overflow: hidden;
+  border: 2px solid var(--ink);
+}
+
+.command-meter i {
+  display: block;
+  height: 100%;
+  background: #2f9e5b;
+}
+
+.command-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.command-eyebrow {
+  font: 600 13px var(--body);
+  color: var(--muted);
+}
+
+.command-note {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.command-seg {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  align-self: flex-start;
+  background: var(--paper);
+  border: 2px solid var(--ink);
+  border-radius: 14px;
+  padding: 3px;
+}
+
+.command-seg button {
+  border: 0;
+  background: transparent;
+  border-radius: 10px;
+  padding: 8px 12px;
+  min-height: 40px;
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.command-seg button[aria-pressed='true'] {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.command-people {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.command-people li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  background: #fff;
+  border: 2px solid var(--ink);
+  border-radius: 10px;
+  padding: 4px 6px 4px 8px;
+  font-size: 14px;
+}
+
+.command-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-right: auto;
+}
+
+.command-swatch {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid var(--ink);
+}
+
+.command-copy {
+  font-size: 13px;
+  resize: vertical;
+}
+
+/* While the board is open it ends above the bar, so the bar never covers a field. */
+.board {
+  padding-bottom: var(--command-bar-h, 0px);
+}
+
+/* A phone: the strip wraps into rows and the drawer stacks its two columns. */
+@media (max-width: 760px) {
+  .command-dock {
+    bottom: 8px;
+    width: calc(100vw - 16px);
+  }
+  .command-strip {
+    flex-wrap: wrap;
+    width: 100%;
+    box-sizing: border-box;
+  }
+  .command-strip > div {
+    flex: 1 1 auto;
+    padding: 6px 8px;
+    border-bottom: 2px solid var(--ink);
+  }
+  .command-strip > .command-irr {
+    max-width: none;
+  }
+  .command-drawer {
+    grid-template-columns: 1fr;
+    max-height: calc(100vh - 220px);
+  }
+}

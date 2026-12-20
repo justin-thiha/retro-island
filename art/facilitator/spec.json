@@ -1,0 +1,590 @@
+{
+  "version": 1,
+  "chosen": "2026-12-15",
+  "layouts_chosen": [
+    "commandBar",
+    "console"
+  ],
+  "rejected": {
+    "runSheetRail": "Variant A covers a quarter of the island, and the console gives the same room to a facilitator who wants it (D16)."
+  },
+  "source": "art/facilitator/lab.html is the page these layouts were set in. Its layout wins where this file and the lab disagree. The copy below is inlined in the lab between SPEC:BEGIN and SPEC:END, and render.mjs refuses to render when the two differ.",
+  "placeholders": {
+    "syntax": "{name} is filled at render time. Numbers that are rules come from LIMITS in src/retro/rules.ts, never a literal.",
+    "limits": {
+      "revealMinCards": "LIMITS.revealMinCards",
+      "revealMinAuthors": "LIMITS.revealMinAuthors",
+      "moodHistogramMin": "LIMITS.moodHistogramMin",
+      "pebbles": "rules.pebbles in the view, the room's vote rules set at setup (T63), 3 by default",
+      "pendingStepSeconds": "LIMITS.pendingStepMs / 1000"
+    },
+    "view": {
+      "present": "players with present true",
+      "everyone": "players not removed, the ones who stepped away included: a mood stays counted after its player leaves",
+      "gatherTime": "plan.minutes.gather in words, 1 minute or {n} minutes",
+      "logged": "mood.logged while the mood check is open",
+      "signposts": "previous.length",
+      "decided": "previous entries whose status is not open",
+      "undecided": "signposts minus decided",
+      "written": "pending counts summed plus the facilitator's own drafts in myCards (stepped, see feed)",
+      "revealed": "cards.length",
+      "themed": "cards with a theme",
+      "loose": "cards with no theme",
+      "themes": "themes.length",
+      "spent": "votes.spent: players not removed who have spent all rules.pebbles pebbles",
+      "voters": "players not removed",
+      "unvoted": "voters minus spent",
+      "topic": "the running topic's theme name",
+      "agendaLeft": "agenda topics not yet discussed and not running",
+      "discussed": "discussed topics, without one that is running again",
+      "agendaLength": "votes.agenda length once voting is closed",
+      "nextTopic": "the first agenda theme not yet discussed",
+      "planted": "actions whose stage is planted",
+      "blocked": "finishBlockers(view).length",
+      "phaseLabel": "phases.<id>.label of the current phase",
+      "nextLabel": "phases.<id>.label of nextPhase",
+      "prevLabel": "phases.<id>.label of the phase before",
+      "stop": "phases.<id>.stop of the current phase",
+      "name": "a player's name",
+      "count": "a count named by the line it is in",
+      "undiscussed": "agenda topics not yet discussed, the running one included"
+    },
+    "plurals": "No line puts a bare count before a plural noun. Counts follow a label (\"Cards written: {written}\") or sit in \"{n} of {m}\" form, so a count of 1 reads correctly without plural rules."
+  },
+  "rules": {
+    "oneTimer": "With the command bar or the console the facilitator sees one timer: the bar's (or the pill's) timer, never the island HUD clock as well. Other players keep the HUD clock.",
+    "onePrimary": "At most one sun (primary) button at a time: the run sheet's primary while it is not soft and still to do, otherwise Next once the room is ready. In done, with no Next, Download notes takes the sun. While a confirm is open its yes button is the only sun, and the strip's primary drops to plain until the confirm closes. Each screen counts on its own: the pill on the island and the console in its own tab each have their sun.",
+    "neverAuto": "A phase never moves on by itself. Next works before the room is ready after one confirm that names what is not done.",
+    "roomTotals": "Every count is a room total. No control, check or feed line shows who has or has not written a card, logged a mood or spent a pebble (D5).",
+    "irreversibleLine": "Every irreversible action carries its line from irreversible, directly under its button, wherever the button appears.",
+    "phaseNamesLead": "Phase labels lead everywhere. An island name (stop) only follows a phase label, never replaces it.",
+    "handsOnlyInTopic": "The hands-up queue shows only while a topic is being discussed. Its data is T69's; render its slot only once T69 has merged.",
+    "mountOnce": "The controls mount once, outside the board, so nothing typed is lost when the board opens or closes.",
+    "topicTimer": "While a topic runs, the bar's, pill's and console's timer is the topic's timebox, and +1 extends the topic (topic/extend). Otherwise it is the phase timer."
+  },
+  "layouts": {
+    "commandBar": {
+      "where": "A single chip centred along the bottom of the island, 16 px above the edge, at most 1180 px wide at the game's 1280 by 800 scale.",
+      "strip": [
+        "phase",
+        "timer",
+        "pulse",
+        "primary",
+        "next",
+        "more"
+      ],
+      "stripCopy": {
+        "phase": "{n}. {phaseLabel}",
+        "timer": [
+          "Pause",
+          "+1"
+        ],
+        "next": "Next →",
+        "finishInsteadOfNext": "In actions the Next slot holds Finish retro in every state (the run sheet's finish), disabled with its reason while drafts block, never a disabled last phase. Spin for next facilitator is the soft primary beside it until someone is chosen.",
+        "more": "More ▴",
+        "less": "Less ▾"
+      },
+      "drawer": [
+        "say",
+        "checks",
+        "hands",
+        "roomTools"
+      ],
+      "drawerCopy": {
+        "sayHeading": "What to do now",
+        "handsHeading": "Hands up",
+        "roomHeading": "Room"
+      },
+      "toast": {
+        "ready": "✓ {readyLine}",
+        "readyButton": "Go to {nextLabel}",
+        "notReady": "{notReady}",
+        "notReadyButtons": [
+          "Move on anyway",
+          "Stay"
+        ],
+        "when": "The ready toast shows above the bar while the run sheet says the room is ready, its primary is null or soft, the drawer is shut and there is a next phase. The not-ready toast replaces it after Next is pressed before the room is ready."
+      },
+      "pill": [
+        "phase",
+        "timer",
+        "consoleOpen",
+        "expand",
+        "goToConsole"
+      ],
+      "pillCopy": {
+        "consoleOpen": "Console open in another tab",
+        "expand": "Expand",
+        "goToConsole": "Go to console"
+      },
+      "pillRule": "While a console is open the bar collapses to the pill. Expand, or the console closing without a goodbye, brings the bar back."
+    },
+    "console": {
+      "where": "A full page in a second tab or screen.",
+      "chrome": {
+        "tab": "Retro console",
+        "islandTab": "Retro Island",
+        "hint": "Second tab or screen. The island runs in the other tab."
+      },
+      "columns": [
+        "agenda",
+        "runSheet",
+        "room"
+      ],
+      "agendaColumn": {
+        "heading": "Agenda, {minutes} min",
+        "row": [
+          "step",
+          "label",
+          "plannedStart"
+        ],
+        "over": "Running {minutes} min over. Started {time}.",
+        "under": "Running {minutes} min under. Started {time}.",
+        "onTime": "On time. Started {time}.",
+        "islandThumb": "Island: you are at the {stop}"
+      },
+      "runSheetColumn": {
+        "order": [
+          "stepOf",
+          "phaseLabel",
+          "timer",
+          "say",
+          "checks",
+          "primary",
+          "next",
+          "feed"
+        ],
+        "stepOf": "Step {n} of {of}",
+        "timer": [
+          "Pause",
+          "+1",
+          "+5"
+        ],
+        "next": {
+          "label": "Next →",
+          "under": "{notReady} or {readyLine}, whichever the run sheet holds"
+        }
+      },
+      "roomColumn": [
+        "people",
+        "hands",
+        "tools"
+      ],
+      "roomCopy": {
+        "heading": "Room, {present} here",
+        "more": "and {count} more",
+        "personMenu": "⋯"
+      },
+      "feed": {
+        "holds": "Room totals, joins and leaves only.",
+        "lines": {
+          "joined": "{name} joined",
+          "left": "{name} left",
+          "moods": "{logged} of {everyone} moods logged",
+          "cards": "Cards written: {written}"
+        },
+        "stepped": "Card counts are the stepped pending counts every client gets (each reveal, then every {pendingStepSeconds} seconds, D5 amendment). The feed adds a cards line only when the stepped count changes, never from a live count."
+      }
+    }
+  },
+  "more": [
+    "back",
+    "people",
+    "timerLength",
+    "gather",
+    "editSetup",
+    "extras",
+    "revealAuthors",
+    "closeRoom",
+    "openConsole"
+  ],
+  "roomTools": {
+    "openConsole": {
+      "label": "Open console",
+      "where": [
+        "commandBar"
+      ]
+    },
+    "back": {
+      "label": "Back to {prevLabel}",
+      "confirm": "back",
+      "where": [
+        "commandBar",
+        "console"
+      ]
+    },
+    "people": {
+      "label": "People {present}",
+      "menu": [
+        "Hand over facilitator",
+        "Remove…"
+      ],
+      "where": [
+        "commandBar",
+        "console"
+      ],
+      "menuNote": "Hand over facilitator needs no confirm: the secret facilitator link reclaims the role (T07, T65). Remove… takes confirm.removePlayer."
+    },
+    "timerLength": {
+      "label": "Set timer",
+      "where": [
+        "commandBar",
+        "console"
+      ]
+    },
+    "gather": {
+      "label": "Gather everyone",
+      "consoleLabel": "Gather everyone at the {stop}",
+      "where": [
+        "commandBar",
+        "console"
+      ]
+    },
+    "editSetup": {
+      "label": "Edit setup",
+      "note": "Reopens the setup screen on the purpose, icebreaker and last retro's actions, showing their current values.",
+      "where": [
+        "commandBar",
+        "console"
+      ]
+    },
+    "extras": {
+      "label": "Extras",
+      "note": "Switches each extra on or off for the room (T67).",
+      "where": [
+        "commandBar",
+        "console"
+      ]
+    },
+    "revealAuthors": {
+      "label": "Reveal authors…",
+      "danger": true,
+      "irreversible": "authors/reveal",
+      "confirm": "revealAuthors",
+      "enabledAfter": "the first reveal",
+      "where": [
+        "commandBar",
+        "console"
+      ]
+    },
+    "closeRoom": {
+      "label": "Close room…",
+      "danger": true,
+      "irreversible": "room/close",
+      "confirm": "closeRoom",
+      "where": [
+        "commandBar",
+        "console"
+      ]
+    },
+    "downloadNotes": {
+      "label": "Download notes",
+      "where": [
+        "commandBar",
+        "console"
+      ],
+      "phases": [
+        "done"
+      ],
+      "note": "Local to the facilitator's browser, not a reducer event."
+    }
+  },
+  "irreversible": {
+    "moods/close": "Cannot be undone. The fire shows the spread once {moodHistogramMin} or more have logged.",
+    "cards/reveal": "Cannot be undone. Cards turn face up, shuffled and unattributed.",
+    "voting/close": "Cannot be undone. Tallies become visible to everyone.",
+    "authors/reveal": "Cannot be undone. Every revealed card shows its writer's initials and colour, and so does every card revealed after.",
+    "retro/finish": "Cannot be undone. The board turns read-only and the notes print at the summit.",
+    "room/close": "Cannot be undone. The room and everything in it is wiped for everyone.",
+    "player/remove": "Cannot be undone. They cannot rejoin this room."
+  },
+  "confirm": {
+    "advanceNotReady": {
+      "text": "{notReady} Move on anyway?",
+      "yes": "Move on anyway",
+      "no": "Stay"
+    },
+    "back": {
+      "text": "Go back to {prevLabel}? This phase's timer starts again.",
+      "topicRunning": "The topic on now ends and counts as discussed.",
+      "yes": "Go back",
+      "no": "Stay",
+      "when": "Only while a topic runs or this phase's timer has started. Otherwise Back goes back at once."
+    },
+    "finish": {
+      "text": "Finish the retro? Cannot be undone. The board turns read-only for everyone and the notes print at the summit.",
+      "field": "Notes header",
+      "fieldHint": "Printed at the top of the notes, for example the team and the date.",
+      "yes": "Finish retro",
+      "no": "Not yet"
+    },
+    "replaceSignposts": {
+      "text": "Replace the {count} signposts on the trail? Their done, carry forward and re-scope marks are lost.",
+      "yes": "Replace",
+      "no": "Keep them"
+    },
+    "revealAuthors": {
+      "text": "Reveal authors? Cannot be undone. Everyone sees initials and colours on every revealed card, including cards revealed later.",
+      "yes": "Reveal authors",
+      "no": "Cancel"
+    },
+    "closeRoom": {
+      "text": "Close the room? Cannot be undone. It ends the retro for everyone and wipes the room. Download the notes first.",
+      "yes": "Close room",
+      "no": "Cancel"
+    },
+    "removePlayer": {
+      "text": "Remove {name}? Cannot be undone: they leave the island and cannot rejoin this room. Their cards, mood and pebbles stay, so what they already gave still counts.",
+      "yes": "Remove",
+      "no": "Cancel"
+    },
+    "revealAnyway": {
+      "text": "A reveal normally needs {revealMinCards} cards from {revealMinAuthors} people. A smaller one is easier to trace to its writer. Reveal anyway?",
+      "yes": "Reveal anyway",
+      "no": "Wait for more",
+      "when": "Only after the room refuses an unforced reveal with batch-too-small. The facilitator cannot see who is writing (D5), so the run sheet always offers the unforced reveal first."
+    }
+  },
+  "setup": {
+    "heading": "Set up your retro",
+    "steps": [
+      "Purpose and icebreaker",
+      "Last retro’s actions",
+      "Agenda and timings",
+      "Extras",
+      "Invite the team"
+    ],
+    "foot": "Takes about 3 minutes. Do it before the team joins, or while they wander.",
+    "start": "Open the island",
+    "waiting": "Waiting for the team · {present} here",
+    "owner": "T63 builds the setup screen. The lab's setup panels are its starting layout; T63 settles its copy."
+  },
+  "phases": {
+    "context": {
+      "label": "Set the context",
+      "short": "1",
+      "stop": "campfire",
+      "goal": "Agree why we are here and share how the last stretch felt.",
+      "say": "Read the purpose out, ask the icebreaker, then ask everyone to toss a log on the fire for how the last stretch felt.",
+      "checks": [
+        {
+          "id": "purpose",
+          "label": "Purpose is on the board"
+        },
+        {
+          "id": "moods",
+          "label": "{logged} of {everyone} logged a mood",
+          "sub": "The fire shows the spread once {moodHistogramMin} or more have logged; nobody is singled out."
+        }
+      ],
+      "primary": {
+        "type": "moods/close",
+        "label": "Close mood check",
+        "doneLabel": "Mood check closed"
+      },
+      "pulse": "{logged}/{everyone} moods",
+      "readyLine": "Everyone has logged a mood.",
+      "closedReadyLine": "Mood check closed.",
+      "notReady": "Not everyone has logged a mood ({count} to go). Moving on closes the mood check."
+    },
+    "review": {
+      "label": "Review previous actions",
+      "short": "2",
+      "stop": "signposts",
+      "goal": "Knock down what is done, carry forward what still matters.",
+      "say": "Walk the signposts together. For each one ask: done, carry it forward, or re-scope?",
+      "empty": "Nothing to review: no actions were pasted at setup.",
+      "checks": [
+        {
+          "id": "signposts",
+          "label": "Signposts up: {signposts}",
+          "sub": "From the list you pasted during setup."
+        },
+        {
+          "id": "decided",
+          "label": "{decided} of {signposts} decided"
+        }
+      ],
+      "primary": null,
+      "pulse": "{decided}/{signposts} decided",
+      "readyLine": "Every signpost is decided.",
+      "notReady": "Signposts still open: {undecided}."
+    },
+    "gather": {
+      "label": "Gather reflections",
+      "short": "3",
+      "stop": "monoliths",
+      "goal": "Write cards at the three monoliths. They stay face down until the reveal.",
+      "say": "{gatherTime} of quiet writing. One idea per card. Nobody sees text until I reveal.",
+      "checks": [
+        {
+          "id": "written",
+          "label": "Cards written: {written}",
+          "sub": "Updates every {pendingStepSeconds} seconds. A reveal needs {revealMinCards} cards from {revealMinAuthors} people so no card points at its writer.",
+          "afterRevealLabel": "Face down: {written}",
+          "when": "Before the first reveal the check reads label and holds once {revealMinCards} are written. After a reveal it reads afterRevealLabel and holds while nothing waits face down."
+        },
+        {
+          "id": "revealed",
+          "label": "Cards revealed"
+        }
+      ],
+      "primary": {
+        "type": "cards/reveal",
+        "label": "Reveal cards",
+        "doneLabel": "Cards revealed: {revealed}"
+      },
+      "pulse": {
+        "faceDown": "Face down: {written}",
+        "revealed": "Revealed: {revealed}"
+      },
+      "readyLine": "Cards are revealed.",
+      "notReady": "Cards are still face down."
+    },
+    "cluster": {
+      "label": "Cluster and clarify",
+      "short": "4",
+      "stop": "stacking ground",
+      "goal": "Group the cards into themes and name each one.",
+      "say": "Drag cards together on the board. If a card is unclear, use Clarify: the writer gets a private nudge.",
+      "checks": [
+        {
+          "id": "themed",
+          "label": "In a theme: {themed} of {revealed} cards",
+          "sub": "Loose cards cannot get pebbles."
+        },
+        {
+          "id": "themes",
+          "label": "Themes named: {themes}"
+        }
+      ],
+      "primary": null,
+      "pulse": "{loose} loose",
+      "readyLine": "Every card is in a theme.",
+      "notReady": "Cards not in a theme: {loose}."
+    },
+    "vote": {
+      "label": "Vote and discuss",
+      "short": "5",
+      "stop": "ridge",
+      "goal": "{pebbles} pebbles each on the themes worth talking about, then discuss the top ones.",
+      "say": "Spend your {pebbles} pebbles. Tallies stay hidden until I close voting. Then we take the top themes one at a time.",
+      "checks": {
+        "open": [
+          {
+            "id": "spent",
+            "label": "{spent} of {voters} have spent all {pebbles} pebbles"
+          }
+        ],
+        "closed": [
+          {
+            "id": "closed",
+            "label": "Voting closed"
+          },
+          {
+            "id": "topic",
+            "label": "Now discussing: {topic}",
+            "sub": "More on the agenda: {agendaLeft}.",
+            "when": "a topic is running"
+          },
+          {
+            "id": "discussed",
+            "label": "Topics discussed: {discussed} of {agendaLength}",
+            "when": "no topic is running"
+          }
+        ]
+      },
+      "primary": {
+        "open": {
+          "type": "voting/close",
+          "label": "Close voting"
+        },
+        "closedIdle": {
+          "type": "topic/start",
+          "label": "Start topic: {nextTopic}"
+        },
+        "topicRunning": {
+          "type": "topic/end",
+          "label": "End this topic"
+        },
+        "closedPick": {
+          "type": "topic/start",
+          "label": "Pick a tied topic",
+          "local": [
+            "theme"
+          ],
+          "when": "The sure topics are done and tied themes share the open slots (agenda kind pick). The facilitator chooses which tied theme to start; the layout adds it to the event.",
+          "chooser": "Tied for the last place. Pick one:"
+        }
+      },
+      "pulse": {
+        "open": "{spent}/{voters} voted",
+        "topicRunning": "Topic on now",
+        "closedIdle": "{discussed}/{agendaLength} topics"
+      },
+      "readyLine": "Every topic is discussed.",
+      "notReady": {
+        "open": "Not everyone has spent their pebbles ({unvoted} to go).",
+        "allSpent": "Voting is still open.",
+        "closed": "Topics still to discuss: {undiscussed}."
+      },
+      "hands": true
+    },
+    "actions": {
+      "label": "Agree actions",
+      "short": "6",
+      "stop": "summit",
+      "goal": "Plant one flag per action: a clear outcome, one owner, a date.",
+      "say": "What will we do differently? Each flag needs an outcome, exactly one owner and a date.",
+      "checks": [
+        {
+          "id": "planted",
+          "label": "Flags planted: {planted}"
+        },
+        {
+          "id": "drafts",
+          "label": "No drafts left",
+          "blockedLabel": "Drafts not ready to plant: {blocked}",
+          "sub": "Finishing waits until every draft is planted or removed."
+        },
+        {
+          "id": "next",
+          "label": "Next facilitator chosen"
+        }
+      ],
+      "primary": {
+        "noNext": {
+          "type": "next/spin",
+          "label": "Spin for next facilitator",
+          "soft": true
+        },
+        "ready": {
+          "type": "retro/finish",
+          "label": "Finish retro",
+          "confirm": "finish",
+          "local": [
+            "header"
+          ]
+        }
+      },
+      "pulse": "{planted} flags",
+      "readyLine": "Every flag is planted.",
+      "notReady": "Drafts not ready to plant: {blocked}."
+    },
+    "done": {
+      "label": "Finished",
+      "short": "7",
+      "stop": "summit",
+      "goal": "The notes are printed at the summit.",
+      "say": "Thank everyone. Download the notes before you close the room: nothing else is kept.",
+      "checks": [],
+      "primary": null,
+      "pulse": "notes ready",
+      "tools": [
+        "downloadNotes",
+        "closeRoom"
+      ],
+      "note": "Notes downloaded is local to the facilitator's browser and not in the view, so the run sheet has no check for it. Only Download notes and Close room are offered: every other room tool is refused in done."
+    }
+  }
+}

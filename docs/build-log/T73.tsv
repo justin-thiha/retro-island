@@ -1,0 +1,11 @@
+ts	phase	decision	why	evidence	result
+2026-12-16T01:16:31Z	T73	start	downstream hosts need the client without a fork	origin/main fa38b63	started
+2026-12-16T01:46:51Z	T73	boot state belongs to a mount, not to the module	a second mount reused the first room	src/app/boot.ts	second mount opens a different room
+2026-12-16T01:46:51Z	T73	a library build in its own mode beside the page build	a host needs one script and one stylesheet, not a hashed page build	vite.config.ts, npm run build:embed	2,065 kB script, 535 kB gzip
+2026-12-16T01:46:51Z	T73	verify embed	production builds under a sub-path, mount, walk, unmount, mount again	verify-evidence/embed, 2026-12-16T01-20 to 01-37	3 of 3 on SwiftShader after a fix to the check, pass on Metal
+2026-12-16T01:46:51Z	T73	verify regressions	lifecycle on SwiftShader; house-head, first-person-view and island on Metal	verify-evidence, 2026-12-16T01-21 to 01-37	pass
+2026-12-16T01:46:51Z	T73	house-head times out on SwiftShader with and without this change	the machine was loaded (load average above 20)	same run on unchanged fa38b63	SwiftShader: branch 0 of 1, base 0 of 2; Metal: 2 of 2 each
+2026-12-16T02:45:00Z	T73	review: an unmount ends the mount's boot session, and each handle only ends its own mount	a room created late rewrote the host's address bar; an old handle could reset a live mount	src/app/boot.test.ts, verify embed	embed fails without the first fix and passes with it
+2026-12-16T02:45:00Z	T73	review: the embed build finds its models beside its own script	a page-relative default looked for them on the host's site	src/app/config.ts, verify embed	no assetBase needed
+2026-12-16T02:45:00Z	T73	review: the stylesheet stays page-wide and the README says so	the game takes the whole viewport; scoping every rule would be a restyle no host needs yet	README.md, examples/embed	the example disables it after unmount
+2026-12-16T02:49:38Z	T73	done	a host page mounts the game without a fork	npm test 1015, verify embed on the Node and Worker hosts	ready for review

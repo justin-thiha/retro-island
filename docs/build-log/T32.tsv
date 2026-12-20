@@ -1,0 +1,6 @@
+ts	phase	decision	why	evidence	result
+2026-10-06T15:09:30Z	T32	start	look-dev runs before T18	tickets.md T32	started
+2026-10-06T15:09:30Z	T32	chibi body over the house head	head about as tall as the body, pot belly, stubby limbs read as cute at game distance	art/house-head/reference/close.png	locked in spec.json base
+2026-10-06T15:09:30Z	T32	one fixed preset per palette colour instead of a chosen variant	a player is fully described by their colour; windows, door, trim, chimney and glow vary by preset	art/house-head/spec.json presets	16 presets, tall windows and smile door dropped
+2026-10-06T15:09:30Z	T32	idle acts and blink in the GLB, scheduler in the app	clips stay reviewable in Blender; randomness and smoke stay cheap at runtime	art/house-head/README.md	T18 and T31 prompts updated
+2026-10-06T15:09:30Z	T32	done	hand-off committed	art/house-head/	elapsed 30m, interventions 0

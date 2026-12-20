@@ -1,0 +1,544 @@
+<title>Retro motion lab</title>
+<meta name="claude:search" content="An interactive motion lab for tuning card reveal timing and spring physics in a team retrospective game. Deal face-down sticky cards, reveal them with adjustable order, stagger, flip and landing wobble, and see whether the choreography leaks who wrote each card. Drag a card between slots to feel spring duration, bounce and lean. Works like an animation tuning playground or easing editor.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600&family=Nunito:wght@400;600;700&display=swap">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#FFF4DA,#141A28);--panel:light-dark(#FFFDF5,#1E2637);--ink:light-dark(#1E2430,#F4EEDD);--muted:light-dark(#5B6170,#A9B0C0);
+--line:light-dark(#EAD9B0,#33405A);--table:light-dark(#E9B784,#5A3F2E);--table2:light-dark(#DDA672,#4D3627);--sky:light-dark(#2F9BE8,#22336B);
+--accent:light-dark(#D9481A,#FFB31F);--ok:light-dark(#1F7A43,#6FD69A);--bad:light-dark(#B8322A,#FF8A7A);
+--well:#4CC37A;--improve:#FF7A5C;--ask:#4AA8F0;--paper:#FFFDF5;--cardink:#1E2430;--back:#2E2440;
+--disp:Fredoka,"Avenir Next",system-ui,sans-serif}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Nunito,system-ui,sans-serif;overflow-x:clip;margin:0}
+.band{padding-block:clamp(24px,4vw,52px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.in{max-width:1240px;margin:0 auto}
+header.band{background:var(--sky);color:#fff;margin-top:calc(-1*env(safe-area-inset-top,0px));padding-top:calc(env(safe-area-inset-top,0px) + 2.2rem);padding-bottom:2rem}
+h1{font:600 clamp(32px,5vw,50px)/1.05 var(--disp);margin:0 0 8px}
+header p{margin:0;max-width:68ch}
+h2{font:600 clamp(24px,3vw,32px)/1.1 var(--disp);margin:0 0 6px}
+.lede{color:var(--muted);margin:0 0 18px;max-width:72ch}
+.grid{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:20px;align-items:start}
+@media(max-width:900px){.grid{grid-template-columns:minmax(0,1fr)}}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px}
+.acts{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+button{font:700 15px Nunito,system-ui,sans-serif;min-height:44px;padding:8px 16px;border-radius:12px;border:2px solid var(--ink);background:var(--panel);color:var(--ink);cursor:pointer;box-shadow:0 3px 0 var(--ink)}
+button:active{transform:translateY(2px);box-shadow:0 1px 0 var(--ink)}
+button.go{background:var(--accent);border-color:var(--accent);color:var(--bg);box-shadow:0 3px 0 var(--ink)}
+button.sm{min-height:40px;padding:6px 12px;font-size:14px}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.board{background:linear-gradient(var(--table),var(--table2));border-radius:14px;padding:12px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;min-height:300px;align-items:start}
+.col h3{font:600 15px/1.2 var(--disp);margin:0 0 8px;color:#1E2430;background:var(--c);padding:5px 9px;border-radius:8px;display:flex;justify-content:space-between;gap:6px}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(88px,1fr));gap:8px;perspective:900px}
+.card{position:relative;height:76px}
+.inner{position:absolute;inset:0;transform-style:preserve-3d;transform:rotateY(180deg)}
+.face{position:absolute;inset:0;border-radius:8px;backface-visibility:hidden;-webkit-backface-visibility:hidden}
+.front{background:var(--paper);color:var(--cardink);font-size:13px;line-height:1.25;padding:6px 8px;box-shadow:0 2px 0 rgba(30,36,48,.25);border-top:5px solid var(--c);overflow:hidden}
+.back{background:var(--back) radial-gradient(rgba(255,255,255,.16) 1.5px,transparent 1.7px) 0 0/10px 10px;transform:rotateY(180deg);border-top:5px solid var(--c);box-shadow:0 2px 0 rgba(0,0,0,.3)}
+.back::after{content:"";position:absolute;inset:0;border-radius:8px;box-shadow:0 0 0 2px #FFD98A,0 0 14px 2px #FFB31F;opacity:0}
+.glow .back::after{animation:breathe 2.4s ease-in-out infinite}
+@keyframes breathe{50%{opacity:.85}}
+.dot{position:absolute;right:5px;bottom:5px;width:11px;height:11px;border-radius:50%;background:var(--a);display:none;box-shadow:0 0 0 2px var(--paper)}
+.showa .dot{display:block}
+.meta{display:grid;gap:8px;margin-top:12px}
+.lbl{font-weight:700;font-size:14px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.strip{display:flex;gap:2px;height:16px}
+.strip i{flex:1;border-radius:3px;background:var(--muted);opacity:.25}
+.showa .strip i{background:var(--a)}
+.strip i.on{opacity:1}
+.bar{height:10px;background:var(--line);border-radius:5px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--accent);width:0;transition:width .2s}
+.verdict{padding:10px 12px;border-radius:10px;font-weight:700;font-size:15px}
+.verdict.ok{background:color-mix(in srgb,var(--ok) 15%,transparent);color:var(--ok)}
+.verdict.bad{background:color-mix(in srgb,var(--bad) 15%,transparent);color:var(--bad)}
+.note{font-size:13px;color:var(--muted);margin:6px 0 0}
+.ctl{display:grid;gap:14px}
+.row{display:grid;gap:2px}
+.row label.lbl{cursor:default}
+output{font-variant-numeric:tabular-nums;color:var(--muted);font-weight:600}
+input[type=range]{width:100%;accent-color:var(--accent);height:30px;margin:0}
+select{font:16px Nunito,system-ui,sans-serif;min-height:44px;padding:6px 10px;border-radius:10px;border:1.5px solid var(--line);background:var(--panel);color:var(--ink)}
+.seg{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
+.seg label{position:relative}
+.seg input{position:absolute;opacity:0;inset:0;margin:0}
+.seg span{display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:6px 12px;border:1.5px solid var(--line);border-radius:999px;font-size:14px;cursor:pointer}
+.seg input:checked+span{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.seg input:focus-visible+span{outline:3px solid var(--accent);outline-offset:2px}
+.seg em{font-style:normal;font-size:12px;font-weight:700;color:var(--bad)}
+.seg input:checked+span em{color:inherit;opacity:.8}
+.chk{display:flex;gap:10px;align-items:center;font-size:15px;min-height:36px;cursor:pointer}
+.chk input{width:20px;height:20px;accent-color:var(--accent)}
+.stage{position:relative;height:320px;border-radius:14px;background:linear-gradient(var(--table),var(--table2));overflow:hidden;touch-action:none}
+.slot{position:absolute;border:2px dashed rgba(30,36,48,.4);border-top:6px solid var(--c);border-radius:10px;display:grid;place-items:end center;padding-bottom:4px;font:600 13px var(--disp);color:rgba(30,36,48,.7)}
+.sh{position:absolute;left:0;top:0;border-radius:10px;background:rgba(30,36,48,.4);transform-origin:center}
+.pc{position:absolute;left:0;top:0;background:var(--paper);color:var(--cardink);border-radius:10px;border-top:6px solid var(--accent);padding:8px 10px;font:600 15px/1.2 var(--disp);cursor:grab;box-shadow:0 2px 0 rgba(30,36,48,.25);user-select:none;-webkit-user-select:none;touch-action:none;transform-origin:center}
+.pc small{display:block;font:400 13px Nunito,system-ui,sans-serif;color:#5B6170;margin-top:2px}
+.curve{width:100%;height:170px;display:block;margin-top:12px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:8px;margin-top:6px}
+.stat{border:1px solid var(--line);border-radius:10px;padding:6px 10px}
+.stat b{display:block;font:600 22px/1.2 var(--disp);font-variant-numeric:tabular-nums}
+.stat span{font-size:13px;color:var(--muted)}
+pre{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px;font-size:13px;overflow-x:auto;margin:12px 0 0}
+.foot{font-size:13px;color:var(--muted);margin-top:12px}
+@media (prefers-reduced-motion:reduce){.glow .back::after{animation:none}.bar i{transition:none}}
+</style>
+
+<header class="band"><div class="in">
+  <h1>Retro motion lab</h1>
+  <p>Tune how the facilitator's card reveal and dragged cards should feel before any of it reaches the island. Every control is a number a ticket can quote, and the verdict line checks each reveal against the anonymity rule (D5).</p>
+</div></header>
+
+<section class="band" id="rev"><div class="in">
+  <h2>Reveal</h2>
+  <p class="lede">Deal a batch of face-down cards, then reveal it. Card text only appears once a card turns edge-on, the way the server would send it at reveal time and not before.</p>
+  <div class="grid">
+    <div class="panel">
+      <div class="acts">
+        <button class="go" id="reveal">Reveal batch</button>
+        <button id="deal">Deal new batch</button>
+        <button id="snd" aria-pressed="false">Sound off</button>
+      </div>
+      <div class="board" id="board"></div>
+      <p class="note">Card text and writers are sample data. Writers tend to add two or three cards in a row, as real people do.</p>
+      <div class="meta">
+        <div class="lbl"><span>Flip order</span><span class="note" style="margin:0">tick "show who wrote each card" to colour it by writer</span></div>
+        <div class="strip" id="strip"></div>
+        <div class="lbl"><span>Reveal takes <span id="span">0 s</span></span><output id="effgap"></output></div>
+        <div class="bar"><i id="spanbar"></i></div>
+        <div class="verdict ok" id="verdict" aria-live="polite"></div>
+      </div>
+    </div>
+    <div class="panel ctl">
+      <div class="row"><label class="lbl" for="n">Cards in the batch <output data-o="n"></output></label><input type="range" id="n" data-k="n" min="3" max="40" step="1"></div>
+      <div class="row"><span class="lbl">Flip order</span>
+        <div class="seg" role="radiogroup" aria-label="Flip order">
+          <label><input type="radio" name="order" value="shuffle" data-k="order"><span>Server shuffle</span></label>
+          <label><input type="radio" name="order" value="column" data-k="order"><span>By column, shuffled</span></label>
+          <label><input type="radio" name="order" value="submission" data-k="order"><span>Write order <em>leaks</em></span></label>
+        </div></div>
+      <div class="row"><span class="lbl">Stagger</span>
+        <div class="seg" role="radiogroup" aria-label="Stagger">
+          <label><input type="radio" name="timing" value="fixed" data-k="timing"><span>Fixed gap</span></label>
+          <label><input type="radio" name="timing" value="all" data-k="timing"><span>All at once</span></label>
+          <label><input type="radio" name="timing" value="write" data-k="timing"><span>Echo write times <em>leaks</em></span></label>
+        </div></div>
+      <div class="row"><label class="lbl" for="gap">Gap between flips <output data-o="gap"></output></label><input type="range" id="gap" data-k="gap" min="0" max="300" step="10"></div>
+      <div class="row"><label class="lbl" for="cap">Longest the whole reveal may take <output data-o="cap"></output></label><input type="range" id="cap" data-k="cap" min="500" max="6000" step="100"></div>
+      <div class="row"><label class="lbl" for="flip">Flip duration <output data-o="flip"></output></label><input type="range" id="flip" data-k="flip" min="150" max="900" step="10"></div>
+      <div class="row"><label class="lbl" for="ease">Flip ease</label>
+        <select id="ease" data-k="ease"><option value="power2.inOut">power2.inOut (even)</option><option value="power3.out">power3.out (fast start)</option><option value="back.out">back.out(1.7) (overshoot)</option><option value="expo.out">expo.out (snap)</option></select></div>
+      <div class="row"><label class="lbl" for="lift">Lift during flip <output data-o="lift"></output></label><input type="range" id="lift" data-k="lift" min="0" max="30" step="1"></div>
+      <div class="row"><label class="lbl" for="wobble">Landing wobble <output data-o="wobble"></output></label><input type="range" id="wobble" data-k="wobble" min="0" max="1" step="0.05"></div>
+      <div>
+        <label class="chk"><input type="checkbox" id="glow" data-k="glow"> Breathing glow on face-down cards</label>
+        <label class="chk"><input type="checkbox" id="authors" data-k="authors"> Show who wrote each card (debug only)</label>
+        <label class="chk"><input type="checkbox" id="reduce" data-k="reduce"> Simulate reduced motion</label>
+        <p class="note" id="sysrm" hidden>Your system asks for reduced motion, so the lab already plays the reduced versions.</p>
+      </div>
+    </div>
+  </div>
+</div></section>
+
+<section class="band" id="spr"><div class="in">
+  <h2>Springs</h2>
+  <p class="lede">Drag the card toward a slot and let go, or use the arrow keys on it. A spring keeps its speed when the target changes; a tween starts again from rest, which shows as a kink. Duration and bounce follow Apple's two-number spring model.</p>
+  <div class="grid">
+    <div class="panel">
+      <div class="acts">
+        <button id="toss">Toss to next slot</button>
+        <button id="retarget">Retarget mid-flight</button>
+      </div>
+      <div class="stage" id="stage">
+        <div class="slot" style="--c:var(--well)">Went well</div>
+        <div class="slot" style="--c:var(--improve)">To improve</div>
+        <div class="slot" style="--c:var(--ask)">Questions</div>
+        <div class="sh" id="sh"></div>
+        <div class="pc" id="pc" tabindex="0" role="button" aria-label="Draggable card. Arrow keys move it between slots.">Drag me<small>fling it sideways</small></div>
+      </div>
+      <svg class="curve" id="curve" role="img" aria-label="Step response of the current spring"></svg>
+      <div class="stats">
+        <div class="stat"><b id="st-o">0%</b><span>overshoot</span></div>
+        <div class="stat"><b id="st-s">0 ms</b><span>settles within 1%</span></div>
+        <div class="stat"><b id="st-z">0</b><span>damping ratio</span></div>
+        <div class="stat"><b id="st-k">0</b><span>stiffness</span></div>
+        <div class="stat"><b id="st-c">0</b><span>damping</span></div>
+      </div>
+    </div>
+    <div class="panel ctl">
+      <div class="row"><span class="lbl">Presets</span>
+        <div class="acts" style="margin:4px 0 0">
+          <button class="sm" data-preset="0.25,0">Snappy</button>
+          <button class="sm" data-preset="0.5,0.15">Gentle</button>
+          <button class="sm" data-preset="0.4,0.3">Bouncy</button>
+          <button class="sm" data-preset="0.6,0.55">Too much</button>
+        </div></div>
+      <div class="row"><label class="lbl" for="dur">Duration <output data-o="dur"></output></label><input type="range" id="dur" data-k="dur" min="0.1" max="1.2" step="0.01"></div>
+      <div class="row"><label class="lbl" for="bounce">Bounce <output data-o="bounce"></output></label><input type="range" id="bounce" data-k="bounce" min="-0.5" max="0.8" step="0.01"></div>
+      <div class="row"><span class="lbl">Motion</span>
+        <div class="seg" role="radiogroup" aria-label="Motion">
+          <label><input type="radio" name="mode" value="spring" data-k="mode"><span>Spring</span></label>
+          <label><input type="radio" name="mode" value="tween" data-k="mode"><span>Tween, power3.out</span></label>
+        </div></div>
+      <div class="row"><span class="lbl">While dragging</span>
+        <div class="seg" role="radiogroup" aria-label="While dragging">
+          <label><input type="radio" name="follow" value="trail" data-k="follow"><span>Trail the pointer</span></label>
+          <label><input type="radio" name="follow" value="direct" data-k="follow"><span>Stick to the pointer</span></label>
+        </div></div>
+      <div class="row"><label class="lbl" for="lean">Lean per unit of speed <output data-o="lean"></output></label><input type="range" id="lean" data-k="lean" min="0" max="1.5" step="0.05"></div>
+      <div class="row"><label class="lbl" for="maxLean">Most the card may lean <output data-o="maxLean"></output></label><input type="range" id="maxLean" data-k="maxLean" min="0" max="30" step="1"></div>
+      <p class="note">Above about 0.4 bounce, motion starts to feel like a toy. Bounce below 0 settles slower than critical, with no overshoot.</p>
+    </div>
+  </div>
+</div></section>
+
+<section class="band" id="out-sec"><div class="in">
+  <h2>Settings to quote</h2>
+  <p class="lede">The current settings as JSON, ready to paste into a ticket or a prompt. Your last settings are remembered in this browser.</p>
+  <button id="copy">Copy settings</button>
+  <pre id="out"></pre>
+  <p class="foot">Frames drawn since load: <span id="frames">0</span>. The page only draws while something moves.</p>
+</div></section>
+
+<script>
+{
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+const clamp=(x,a,b)=>Math.min(b,Math.max(a,x));
+const EASE={
+  'power2.inOut':p=>p<.5?2*p*p:1-((-2*p+2)**2)/2,
+  'power3.out':p=>1-(1-p)**3,
+  'back.out':p=>{const c=1.70158;return 1+(c+1)*((p-1)**3)+c*((p-1)**2)},
+  'expo.out':p=>p>=1?1:1-2**(-10*p)
+};
+/* defaults mirror art/motion/motion.json, the chosen values */
+const DEF={n:18,order:'column',timing:'fixed',gap:110,cap:2000,flip:420,ease:'expo.out',lift:14,wobble:.3,glow:true,authors:false,reduce:false,dur:.4,bounce:.3,lean:1.1,maxLean:14,follow:'trail',mode:'spring'};
+const S={...DEF};
+try{const saved=JSON.parse(localStorage.getItem('retro-motion-lab')||'{}');for(const k in DEF) if(k in saved && typeof saved[k]===typeof DEF[k]) S[k]=saved[k]}catch(e){}
+let sound=false;
+const save=()=>{try{localStorage.setItem('retro-motion-lab',JSON.stringify(S))}catch(e){}};
+const mq=matchMedia('(prefers-reduced-motion: reduce)');
+const reduced=()=>S.reduce||mq.matches;
+
+/* sound: short blips on a pentatonic scale, rising with each flip */
+let ac=null;
+function blip(freq,len,type,vol){
+  if(!sound) return;
+  try{
+    ac=ac||new AudioContext();
+    const o=ac.createOscillator(),g=ac.createGain(),t=ac.currentTime;
+    o.type=type||'triangle';o.frequency.value=freq;
+    g.gain.setValueAtTime(vol||.1,t);g.gain.exponentialRampToValueAtTime(.001,t+(len||.09));
+    o.connect(g).connect(ac.destination);o.start(t);o.stop(t+(len||.09)+.02);
+  }catch(e){}
+}
+const PENTA=[0,2,4,7,9];
+const note=i=>392*2**(Math.min(PENTA[i%5]+12*Math.floor(i/5),24)/12);
+
+/* one render loop that only runs while something moves */
+let raf=0,frames=0,last=0;
+function kick(){if(!raf) raf=requestAnimationFrame(loop)}
+function loop(now){
+  raf=0;
+  const dt=last?Math.min(.05,(now-last)/1000):1/60;last=now;frames++;
+  const a=revealJob(now),b=springJob(now,dt);
+  $('#frames').textContent=frames;
+  if(a||b) kick(); else last=0;
+}
+
+/* ---------- reveal ---------- */
+const COLS=[{k:'well',name:'Went well',c:'var(--well)'},{k:'improve',name:'To improve',c:'var(--improve)'},{k:'ask',name:'Questions',c:'var(--ask)'}];
+const TEXT={
+  well:['Pairing on the hard bug saved a day','The demo went smoothly','Docs were up to date for once','Reviews came back quickly','The new starter ramped up fast','Fewer meetings this sprint','Good call to cut scope early'],
+  improve:['Standups keep running long','Too many context switches','Flaky tests blocked merges','Requirements arrived late','On-call handover felt rushed','Tickets were too big to start','We rarely finished the board'],
+  ask:['Who owns the release checklist?','Can we try async standups?','Do we need two review approvals?','When is the next planning day?','Should we timebox spikes?','Can we rotate the facilitator?']
+};
+const AUTH=['#E85D75','#3E7FDE','#F2A541','#8A5CD0','#2FAE8F'];
+const rnd=n=>Math.floor(Math.random()*n);
+const shuffle=a=>{a=a.slice();for(let i=a.length-1;i>0;i--){const j=rnd(i+1);[a[i],a[j]]=[a[j],a[i]]}return a};
+let subs=[],rv=null;
+
+function deal(){
+  rv=null;subs=[];
+  let prev=-1,w=0;
+  const bags={};
+  const pick=col=>{if(!bags[col]||!bags[col].length) bags[col]=shuffle(TEXT[col]);return bags[col].pop()};
+  while(subs.length<S.n){
+    let a;do a=rnd(AUTH.length);while(a===prev);prev=a;
+    w+=20+rnd(40);
+    const run=1+rnd(3);
+    for(let r=0;r<run&&subs.length<S.n;r++){
+      const col=COLS[rnd(3)].k;
+      subs.push({a,col,text:pick(col),seq:subs.length,w});
+      w+=3+rnd(6);
+    }
+  }
+  const placed=S.order==='submission'?subs:shuffle(subs);
+  const board=$('#board');
+  board.innerHTML=COLS.map(c=>{
+    const list=placed.filter(s=>s.col===c.k);
+    return `<div class="col" style="--c:${c.c}"><h3><span>${c.name}</span><span>${list.length}</span></h3><div class="cards">${list.map(s=>`<div class="card" data-i="${s.seq}"><div class="inner"><div class="face front"></div><div class="face back"></div></div></div>`).join('')}</div></div>`;
+  }).join('');
+  for(const s of subs){
+    s.el=board.querySelector(`[data-i="${s.seq}"]`);
+    s.inner=s.el.firstElementChild;s.front=s.inner.firstElementChild;
+    s.el.style.setProperty('--a',AUTH[s.a]);
+  }
+  faceDown();
+  $('#strip').innerHTML='';
+  refresh();
+}
+function faceDown(){
+  for(const s of subs){s.shown=false;s.landed=false;s.front.textContent='';s.inner.style.transform='rotateY(180deg)';s.inner.style.opacity=''}
+}
+function plan(){
+  let order;
+  if(S.order==='submission') order=subs.slice();
+  else if(S.order==='column') order=COLS.flatMap(c=>shuffle(subs.filter(s=>s.col===c.k)));
+  else order=shuffle(subs);
+  const flip=reduced()?150:S.flip;
+  let starts;
+  if(S.timing==='all') starts=order.map(()=>0);
+  else if(S.timing==='write'){
+    const w0=Math.min(...order.map(s=>s.w)),span=Math.max(...order.map(s=>s.w))-w0||1;
+    starts=order.map(s=>(s.w-w0)/span*Math.min(S.cap,(order.length-1)*Math.max(S.gap,60)));
+  }
+  else starts=order.map((s,i)=>i*S.gap);
+  const span=Math.max(0,...starts);
+  if(span>S.cap) starts=starts.map(x=>x*S.cap/span);
+  return {order,starts,flip};
+}
+function reveal(){
+  if(!subs.length) deal();
+  faceDown();
+  const p=plan();
+  p.order.forEach((s,i)=>{s.start=p.starts[i];s.rank=i});
+  rv={t0:performance.now(),flip:p.flip,order:p.order,red:reduced()};
+  $('#strip').innerHTML=p.order.map(s=>`<i style="--a:${AUTH[s.a]}"></i>`).join('');
+  kick();
+}
+function land(s){
+  blip(note(s.rank),.09,'triangle',.1);
+  const c=$('#strip').children[s.rank];if(c) c.classList.add('on');
+}
+function revealJob(now){
+  if(!rv) return false;
+  const t=now-rv.t0,F=rv.flip,ease=EASE[S.ease]||EASE['power2.inOut'];
+  let busy=false;
+  for(const s of rv.order){
+    const lt=t-s.start;
+    if(lt<0){busy=true;continue}
+    const p=clamp(lt/F,0,1);
+    if((rv.red?p:ease(p))>=.5&&!s.shown){
+      s.shown=true;s.front.textContent=s.text;
+      const d=document.createElement('i');d.className='dot';s.front.append(d);
+    }
+    if(rv.red){
+      s.inner.style.opacity=String(p<.5?1-2*p:2*p-1);
+      s.inner.style.transform=p<.5?'rotateY(180deg)':'rotateY(0deg)';
+      if(p<1) busy=true; else if(!s.landed){s.landed=true;land(s)}
+      continue;
+    }
+    let y=-S.lift*Math.sin(Math.PI*p),sc=1+.05*Math.sin(Math.PI*p),r=0;
+    const ang=180*(1-ease(p));
+    if(p>=1){
+      if(!s.landed){s.landed=true;land(s)}
+      const w=(lt-F)/1000;
+      if(w<.4){const k=1-w/.4;sc+=S.wobble*.4*Math.sin(2*Math.PI*8*w)*k**3;r=S.wobble*20*Math.sin(2*Math.PI*6*w)*k**2;busy=true}
+    } else busy=true;
+    s.inner.style.transform=`translateY(${y.toFixed(2)}px) scale(${sc.toFixed(4)}) rotate(${r.toFixed(2)}deg) rotateY(${ang.toFixed(2)}deg)`;
+  }
+  if(!busy) rv=null;
+  return busy;
+}
+function setVerdict(){
+  const leaks=[];
+  if(S.order==='submission') leaks.push('cards flip in the order they were written, so a run of flips is one person');
+  if(S.timing==='write') leaks.push('the gaps echo when cards were written, which rebuilds the writing order even after a shuffle');
+  const v=$('#verdict');
+  v.className='verdict '+(leaks.length?'bad':'ok');
+  v.textContent=leaks.length?'Leaks authorship: '+leaks.join(', and ')+'.':'Safe under D5: the order is shuffled and the timing is the same for every card, so nothing points to a writer.';
+}
+function updTime(){
+  if(!subs.length) return;
+  const p=plan(),span=Math.max(0,...p.starts)+p.flip;
+  $('#span').textContent=(span/1000).toFixed(2)+' s';
+  $('#spanbar').style.width=clamp(span/6000*100,0,100)+'%';
+  let g='';
+  if(S.timing==='all') g='every card at once';
+  else if(S.timing==='write') g='gap changes per card';
+  else{const e=p.starts.length>1?p.starts[1]:S.gap;g=Math.round(e)+' ms per card'+(e<S.gap-.5?', capped':'')}
+  $('#effgap').textContent=g;
+}
+function applyGlow(){$('#board').classList.toggle('glow',S.glow&&!reduced())}
+
+/* ---------- springs ---------- */
+const TAU=Math.PI*2;
+function springK(d,b){const k=(TAU/d)**2;const c=b>=0?4*Math.PI*(1-b)/d:4*Math.PI/(d*(1+b));return {k,c}}
+function stepSpring(o,target,pr,dt){
+  const n=Math.max(1,Math.ceil(dt*240)),h=dt/n;
+  for(let i=0;i<n;i++){o.v+=(-pr.k*(o.x-target)-pr.c*o.v)*h;o.x+=o.v*h}
+}
+function response(d,b,T){
+  const pr=springK(d,b),o={x:0,v:0},pts=[],dt=1/240;let peak=0,settle=0;
+  for(let t=0;t<=T;t+=dt){pts.push([t,o.x]);peak=Math.max(peak,o.x);if(Math.abs(o.x-1)>.01) settle=t+dt;stepSpring(o,1,pr,dt)}
+  return {pts,over:Math.max(0,peak-1),settle};
+}
+function drawCurve(){
+  const svg=$('#curve'),W=svg.clientWidth||400,H=170,pad=24,T=Math.max(1,S.dur*3);
+  let pts,over,settle;
+  if(S.mode==='spring') ({pts,over,settle}=response(S.dur,reduced()?0:S.bounce,T));
+  else{pts=[];for(let i=0;i<=240;i++){const t=i/240*T;pts.push([t,EASE['power3.out'](clamp(t/S.dur,0,1))])}over=0;settle=S.dur}
+  const X=t=>pad+t/T*(W-pad*2),Y=v=>H-pad-(v/1.6)*(H-pad*2);
+  svg.setAttribute('viewBox',`0 0 ${W} ${H}`);
+  svg.innerHTML=`<line x1="${pad}" x2="${W-pad}" y1="${Y(0)}" y2="${Y(0)}" stroke="var(--line)" stroke-width="2"/>`+
+    `<line x1="${pad}" x2="${W-pad}" y1="${Y(1)}" y2="${Y(1)}" stroke="var(--muted)" stroke-dasharray="4 4"/>`+
+    `<line x1="${X(settle)}" x2="${X(settle)}" y1="${pad/2}" y2="${H-pad}" stroke="var(--accent)" stroke-dasharray="3 3"/>`+
+    `<polyline fill="none" stroke="var(--ink)" stroke-width="2.5" stroke-linejoin="round" points="${pts.filter((_,i)=>i%2===0).map(([t,v])=>X(t).toFixed(1)+','+Y(v).toFixed(1)).join(' ')}"/>`+
+    `<text x="${pad}" y="${Y(1)-6}" fill="var(--muted)" font-size="13">target</text>`+
+    `<text x="${Math.min(X(settle)+5,W-110)}" y="${pad}" fill="var(--accent)" font-size="13">settled ${Math.round(settle*1000)} ms</text>`+
+    `<text x="${W-pad}" y="${H-6}" text-anchor="end" fill="var(--muted)" font-size="13">${T.toFixed(1)} s</text>`;
+  const {k,c}=springK(S.dur,S.bounce);
+  $('#st-k').textContent=k.toFixed(0);$('#st-c').textContent=c.toFixed(1);
+  $('#st-z').textContent=(c/(2*Math.sqrt(k))).toFixed(2);
+  $('#st-o').textContent=Math.round(over*100)+'%';$('#st-s').textContent=Math.round(settle*1000)+' ms';
+}
+const stage=$('#stage'),pc=$('#pc'),sh=$('#sh');
+let slots=[],cw=120,ch=80;
+const P={x:{x:0,v:0},y:{x:0,v:0},lean:{x:0,v:0},lift:{x:0,v:0},tx:0,ty:0,drag:false,slot:0,tw:null,px:0,py:0,pvx:0,pvy:0,lastT:0,ox:0,oy:0,init:false,armed:false};
+function layout(){
+  const W=stage.clientWidth,H=stage.clientHeight;
+  cw=Math.round(clamp(W/3-24,80,150));ch=Math.round(cw*.66);
+  slots=[0,1,2].map(i=>({x:W*(i+.5)/3,y:H*.6}));
+  $$('.slot').forEach((el,i)=>{el.style.width=(cw+12)+'px';el.style.height=(ch+30)+'px';el.style.left=(slots[i].x-cw/2-6)+'px';el.style.top=(slots[i].y-ch/2-6)+'px'});
+  pc.style.width=sh.style.width=cw+'px';pc.style.height=sh.style.height=ch+'px';
+  if(!P.drag){const s=slots[P.slot];P.tx=s.x;P.ty=s.y;if(!P.init){P.x.x=s.x;P.y.x=s.y;P.init=true}}
+  kick();
+}
+function setTarget(i){
+  P.slot=i;P.armed=true;
+  if(S.mode==='tween') P.tw={fx:P.x.x,fy:P.y.x,t0:performance.now(),d:reduced()?Math.min(S.dur,.25):S.dur};
+  P.tx=slots[i].x;P.ty=slots[i].y;kick();
+}
+function render(){
+  const l=P.lift.x,x=P.x.x-cw/2,y=P.y.x-ch/2;
+  pc.style.transform=`translate(${x.toFixed(1)}px,${(y-10*l).toFixed(1)}px) rotate(${P.lean.x.toFixed(2)}deg) scale(${(1+.05*l).toFixed(3)})`;
+  sh.style.transform=`translate(${(x+4+6*l).toFixed(1)}px,${(y+6+12*l).toFixed(1)}px) scale(${(1-.12*l).toFixed(3)})`;
+  sh.style.opacity=(.35-.18*l).toFixed(2);
+}
+function springJob(now,dt){
+  if(!P.init) return false;
+  const red=reduced(),pr=springK(red?Math.min(S.dur,.25):S.dur,red?0:S.bounce);
+  const px0=P.x.x,py0=P.y.x;
+  if(P.drag){
+    if(S.follow==='direct'){P.x.x=P.px;P.y.x=P.py;P.x.v=P.pvx;P.y.v=P.pvy}
+    else{const fp=springK(.14,0);stepSpring(P.x,P.px,fp,dt);stepSpring(P.y,P.py,fp,dt)}
+  } else if(S.mode==='tween'&&P.tw){
+    const p=clamp((now-P.tw.t0)/(P.tw.d*1000),0,1),e=EASE['power3.out'](p);
+    P.x.x=P.tw.fx+(P.tx-P.tw.fx)*e;P.y.x=P.tw.fy+(P.ty-P.tw.fy)*e;
+    P.x.v=(P.x.x-px0)/dt;P.y.v=(P.y.x-py0)/dt;
+    if(p>=1) P.tw=null;
+  } else {stepSpring(P.x,P.tx,pr,dt);stepSpring(P.y,P.ty,pr,dt)}
+  const leanT=red?0:clamp(P.x.v/60*S.lean,-S.maxLean,S.maxLean);
+  stepSpring(P.lean,leanT,springK(.25,.2),dt);
+  stepSpring(P.lift,P.drag?1:0,springK(.2,0),dt);
+  const rest=!P.drag&&!P.tw&&Math.abs(P.x.x-P.tx)<.3&&Math.abs(P.y.x-P.ty)<.3&&Math.abs(P.x.v)+Math.abs(P.y.v)<4&&Math.abs(P.lean.x)<.05&&P.lift.x<.005;
+  if(rest){
+    P.x.x=P.tx;P.y.x=P.ty;P.x.v=P.y.v=0;P.lean.x=P.lean.v=0;P.lift.x=P.lift.v=0;render();
+    if(P.armed){P.armed=false;blip(220,.07,'sine',.14)}
+    return false;
+  }
+  render();
+  return true;
+}
+const local=e=>{const r=stage.getBoundingClientRect();return [e.clientX-r.left,e.clientY-r.top,r]};
+pc.addEventListener('pointerdown',e=>{
+  pc.setPointerCapture(e.pointerId);
+  const [lx,ly]=local(e);
+  P.drag=true;P.tw=null;P.ox=lx-P.x.x;P.oy=ly-P.y.x;P.px=P.x.x;P.py=P.y.x;P.pvx=P.pvy=0;P.lastT=performance.now();
+  pc.style.cursor='grabbing';kick();
+});
+pc.addEventListener('pointermove',e=>{
+  if(!P.drag) return;
+  const [lx,ly,r]=local(e);
+  const nx=clamp(lx-P.ox,0,r.width),ny=clamp(ly-P.oy,0,r.height),now=performance.now(),dt=Math.max(1,now-P.lastT)/1000;
+  P.pvx=P.pvx*.6+((nx-P.px)/dt)*.4;P.pvy=P.pvy*.6+((ny-P.py)/dt)*.4;
+  P.px=nx;P.py=ny;P.lastT=now;kick();
+});
+function endDrag(){
+  if(!P.drag) return;
+  P.drag=false;pc.style.cursor='';
+  if(performance.now()-P.lastT>80){P.pvx=P.pvy=0}
+  if(S.follow==='direct'){P.x.v=P.pvx;P.y.v=P.pvy}
+  let best=0,bd=Infinity;
+  slots.forEach((s,i)=>{const d=(s.x-P.x.x)**2+(s.y-P.y.x)**2;if(d<bd){bd=d;best=i}});
+  setTarget(best);
+}
+pc.addEventListener('pointerup',endDrag);
+pc.addEventListener('pointercancel',endDrag);
+pc.addEventListener('keydown',e=>{
+  if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();setTarget(clamp(P.slot+(e.key==='ArrowRight'?1:-1),0,2))}
+});
+$('#toss').onclick=()=>setTarget((P.slot+1)%3);
+$('#retarget').onclick=()=>{
+  setTarget(P.slot===0?2:0);
+  setTimeout(()=>setTarget(1),S.dur*1000*.35);
+};
+$$('[data-preset]').forEach(b=>b.onclick=()=>{
+  const [d,bo]=b.dataset.preset.split(',').map(Number);
+  S.dur=d;S.bounce=bo;$('#dur').value=d;$('#bounce').value=bo;
+  changed('dur');changed('bounce');setTarget((P.slot+1)%3);
+});
+
+/* ---------- controls ---------- */
+const FMT={n:v=>v+' cards',gap:v=>v+' ms',cap:v=>(v/1000).toFixed(1)+' s',flip:v=>v+' ms',lift:v=>v+' px',wobble:v=>v.toFixed(2),dur:v=>v.toFixed(2)+' s',bounce:v=>v.toFixed(2),lean:v=>v.toFixed(2),maxLean:v=>v+'°'};
+function exportJSON(){
+  const {k,c}=springK(S.dur,S.bounce);
+  const o={
+    reveal:{order:S.order,stagger:S.timing,gapMs:S.gap,maxTotalMs:S.cap,flipMs:S.flip,ease:S.ease,liftPx:S.lift,landingWobble:S.wobble,breathingGlow:S.glow},
+    spring:{durationS:S.dur,bounce:S.bounce,stiffness:+k.toFixed(1),damping:+c.toFixed(2),mass:1,motion:S.mode,whileDragging:S.follow,leanPerSpeed:S.lean,maxLeanDeg:S.maxLean},
+    reducedMotion:'flip becomes a 150 ms crossfade in the same order, no wobble, no glow, no lean; springs settle without overshoot within 250 ms'
+  };
+  $('#out').textContent=JSON.stringify(o,null,2);
+}
+function refresh(){setVerdict();updTime();exportJSON()}
+function changed(k){
+  save();
+  $$(`[data-o="${k}"]`).forEach(o=>o.textContent=FMT[k]?FMT[k](S[k]):String(S[k]));
+  if(k==='n'||k==='order') deal();
+  if(k==='glow'||k==='reduce') applyGlow();
+  if(k==='authors') $('#rev').classList.toggle('showa',S.authors);
+  if(k==='dur'||k==='bounce'||k==='mode'||k==='reduce') drawCurve();
+  refresh();
+}
+$$('[data-k]').forEach(el=>{
+  const k=el.dataset.k;
+  if(el.type==='radio'){el.checked=String(S[k])===el.value;el.addEventListener('change',()=>{if(el.checked){S[k]=el.value;changed(k)}})}
+  else if(el.type==='checkbox'){el.checked=!!S[k];el.addEventListener('change',()=>{S[k]=el.checked;changed(k)})}
+  else{el.value=S[k];el.addEventListener('input',()=>{S[k]=el.type==='range'?+el.value:el.value;changed(k)})}
+});
+for(const k in FMT) $$(`[data-o="${k}"]`).forEach(o=>o.textContent=FMT[k](S[k]));
+$('#reveal').onclick=reveal;
+$('#deal').onclick=deal;
+$('#snd').onclick=e=>{
+  sound=!sound;
+  const b=e.currentTarget;b.textContent=sound?'Sound on':'Sound off';b.setAttribute('aria-pressed',String(sound));
+  if(sound){try{ac=ac||new AudioContext();ac.resume();blip(523,.08,'triangle',.08)}catch(err){}}
+};
+$('#copy').onclick=e=>{
+  const b=e.currentTarget;
+  navigator.clipboard.writeText($('#out').textContent).then(()=>{b.textContent='Copied'},()=>{b.textContent='Copy blocked, select the text below'});
+  setTimeout(()=>{b.textContent='Copy settings'},2000);
+};
+const sysNote=()=>{$('#sysrm').hidden=!mq.matches};
+mq.addEventListener('change',()=>{sysNote();applyGlow();drawCurve()});
+
+sysNote();
+$('#rev').classList.toggle('showa',S.authors);
+deal();applyGlow();
+const stageObs=new ResizeObserver(layout);stageObs.observe(stage);
+const curveObs=new ResizeObserver(drawCurve);curveObs.observe($('#curve'));
+layout();drawCurve();
+}
+</script>

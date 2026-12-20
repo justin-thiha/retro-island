@@ -1,0 +1,40 @@
+@font-face {
+  font-family: 'Report Fredoka';
+  font-weight: 600;
+  src: url('@fontsource/fredoka/files/fredoka-latin-600-normal.woff2') format('woff2');
+}
+
+.finished {
+  display: grid;
+  gap: 10px;
+}
+
+.finished-note {
+  margin: 0;
+  color: var(--muted);
+}
+
+.finished-notes {
+  max-height: 60vh;
+  overflow: auto;
+  margin: 0;
+  padding: 12px 14px;
+  border: 3px solid var(--ink);
+  border-radius: 12px;
+  background: #fff;
+  font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+  white-space: pre-wrap;
+}
+
+.finished-report {
+  overflow: hidden;
+  border: 3px solid var(--ink);
+  border-radius: 12px;
+}
+
+.finished-text summary {
+  min-height: 44px;
+  line-height: 44px;
+  cursor: pointer;
+  font-weight: 600;
+}

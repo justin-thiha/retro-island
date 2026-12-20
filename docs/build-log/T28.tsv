@@ -1,0 +1,13 @@
+ts	phase	decision	why	evidence	result
+2026-10-07T05:52:53Z	T28	start	blockers T07 and T20 have done rows on main; no gate applies to T28	docs/build-log/T07.tsv, docs/build-log/T20.tsv	started
+2026-10-07T07:20:10Z	T28	data shape: station registry keyed by stop, pure open(view), pure layout functions	one table instead of per-station branches; placements unit-test in node; components only draw	src/world/stations/registry.ts, src/world/stations/station.ts, src/world/stations/layout.ts	adopted
+2026-10-07T07:20:10Z	T28	brazier burns over LIMITS.topicDefaultMs	the view carries only endsAt, so an extension shows full until it burns below the default	src/world/stations/layout.ts	adopted
+2026-10-07T07:20:10Z	T28	beam draws front faces only	a double-sided beam tinted the whole screen yellow for anyone standing inside it at the current stop	src/world/Beacon.tsx	adopted
+2026-10-07T07:20:10Z	T28	two-players coral counted over B's first frame	the improve monolith's red edges pass the coral test; a lingering capsule still adds about 340 samples	.claude/skills/verify/scripts/verify.mjs	adopted
+2026-10-07T07:20:10Z	T28	merge main (T08, T11): signs station renders T11's signposts from the view	one signposts component; T28's placeholder posts removed	src/world/Signposts.tsx, src/world/stations/registry.ts	adopted
+2026-10-07T07:20:10Z	T28	world-state visitor rejoins from its stored token	T08 remembers players per room, so a reload skips the join screen	.claude/skills/verify/scripts/verify.mjs	adopted
+2026-10-07T07:20:10Z	T28	verify world-state on merged code	closed prompts at all six stations, E opens the board on the current phase, drawn instances match each view (face-down, loose, towers, own then all pebbles, brazier, flags, beacon), aim names a revealed card, gather fade and horn, reflections D5 frame checks hold	verify-evidence/world-state/2026-10-07T07-13-38-068Z	PASS
+2026-10-07T07:20:10Z	T28	regression: typecheck, 528 tests, build; signposts, lifecycle, two-players, campfire, reflections, aim-reach, board-shell, sea-respawn, facilitator-dock	world-state, signposts and two-players each failed once under load average 21 to 31 and passed on rerun; world-state's repeat failure was the T08 rejoin, fixed	verify-evidence/	PASS
+2026-10-07T07:20:10Z	T28	interrogate skipped	no contested design; the shape is the one the prompt names	-	skipped
+2026-10-07T07:20:10Z	T28	open: no world-space "Opens in" label over closed stations	optional in the brief; drei Text fetches a font at runtime; the DOM prompt carries the copy	src/app/StationPrompt.tsx	left for the maintainer
+2026-10-07T07:20:10Z	T28	done	acceptance boxes 1 to 5 verified on the local stack; T35 does the hover preview of card cubes	this log	elapsed 87m, interventions 0

@@ -1,0 +1,11 @@
+ts	phase	decision	why	evidence	result
+2026-10-07T07:53:58Z	T38	start	blockers T15 and T28 have done rows on origin/main; local main has diverged (unpushed T33), so the branch is based on origin/main	git show origin/main:docs/build-log/T15.tsv, T28.tsv	started
+2026-10-07T11:03:16Z	T38	retro/finish carries the header	the header was local to the facilitator, so the printout and the file would differ; finish {at, header} is shared state	src/retro/types.ts Finish	deviation from {} in the prompt
+2026-10-07T11:03:16Z	T38	done is read-only through the rules table	Rule.phases is always a list; OPEN_PHASES for writes, PHASES only for room/close and room events	src/retro/finish.test.ts loops every event type	pass
+2026-10-07T11:03:16Z	T38	legacy room records decode with finish null	a room saved by the deployed Worker has no finish field and project would throw	server/lifecycle.test.ts	pass
+2026-10-07T11:03:16Z	T38	author initials not in the notes	T36 is not on origin/main, so there is no reveal-authors field; cardLine is the one slot	src/retro/notes.ts	left for T36
+2026-10-07T11:03:16Z	T38	typecheck, 596 tests, build	lead rerun after the delegate	npm run typecheck; npm test; npm run build	pass
+2026-10-07T11:03:16Z	T38	verify finish live, three contexts on dev:all	download buttons a1 b0 c0; file equals printout; one view frame per context at finish; no author field or player-id card	verify-evidence/finish/2026-10-07T11-00-33-314Z (git-ignored)	pass
+2026-10-07T11:03:16Z	T38	interrogate skipped	the one contested call (header in the event) is reported, not a cross-boundary contract	-	skipped
+2026-10-07T11:03:16Z	T38	done	all acceptance criteria met except author initials, which wait on T36	PR	elapsed 189m, interventions 0
+2026-10-07T13:33:33Z	T38	merged main (T13) after the PR conflicted	protocol, aim kinds, StationPrompt and verify docs unioned; verify.mjs rebuilt from main plus the T38 block	typecheck; 618 tests; build; verify finish and voting	pass

@@ -1,0 +1,44 @@
+<!doctype html>
+<!-- A site of your own with Retro Island inside it. Serve dist-embed/ at /retro/ and open this page as
+     /?room=<room server host>. The verify feature `embed` drives it. -->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>A host page</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/retro/retro-island.css" id="retro-styles" disabled />
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; }
+      #retro { height: 100%; }
+      nav { position: fixed; right: 8px; top: 8px; z-index: 1000; }
+    </style>
+  </head>
+  <body>
+    <div id="retro"></div>
+    <nav><button id="toggle">Open the retro</button></nav>
+    <script type="module">
+      import { mountRetroIsland } from '/retro/retro-island.js';
+
+      const roomHost = new URLSearchParams(location.search).get('room') ?? undefined;
+      const toggle = document.getElementById('toggle');
+      // Its rules cover the whole page, so they apply only while the game is open.
+      const styles = document.getElementById('retro-styles');
+      let retro = null;
+      toggle.addEventListener('click', () => {
+        if (retro) {
+          retro.unmount();
+          retro = null;
+          // The room link stays in the address bar after an unmount. Clearing it makes the next mount a new room.
+          history.replaceState(null, '', location.pathname + location.search);
+        } else {
+          retro = mountRetroIsland(document.getElementById('retro'), { roomHost, assetBase: '/retro/' });
+        }
+        styles.disabled = !retro;
+        toggle.textContent = retro ? 'Leave the retro' : 'Open the retro';
+      });
+      // A room link opens at once: a facilitator link shows its secret in the address bar until the game reads it.
+      if (location.hash.startsWith('#/r/')) toggle.click();
+    </script>
+  </body>
+</html>

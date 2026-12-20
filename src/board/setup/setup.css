@@ -1,0 +1,355 @@
+/* The setup screen, transcribed from art/facilitator/lab.html ("Shared setup" and the
+   pieces it uses: .chip, .btn, .say, .check, .tick, .seg, .timeline, .linkbox). Build to
+   the lab; do not restyle here. */
+
+.setup-screen {
+  position: fixed;
+  inset: 0;
+  /* Above every player name tag: drei's Html stacks them from z-index 16777271 down. */
+  z-index: 16777272;
+  color: var(--ink);
+  font: 15px/1.4 var(--body);
+}
+
+.setup-screen button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.setup-screen :focus-visible {
+  outline: 3px solid var(--ask);
+  outline-offset: 2px;
+}
+
+.setup-scrim {
+  position: absolute;
+  inset: 0;
+  background: rgba(29, 36, 51, 0.35);
+}
+
+.setup-waiting {
+  position: absolute;
+  left: 16px;
+  top: 14px;
+  z-index: 1;
+  padding: 6px 10px;
+  font-weight: 600;
+}
+
+.setup {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(900px, calc(100vw - 32px));
+  height: min(600px, calc(100vh - 32px));
+  display: grid;
+  grid-template-columns: 250px 1fr;
+  overflow: hidden;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+.setup * {
+  box-sizing: border-box;
+  min-width: 0;
+}
+
+.setup nav {
+  background: #f4efe0;
+  border-right: 3px solid var(--ink);
+  padding: 18px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.setup nav h2 {
+  font: 600 22px/1.1 var(--display);
+  margin: 0 0 10px;
+}
+
+.setup nav button {
+  text-align: left;
+  border: 2px solid transparent;
+  background: transparent;
+  border-radius: 10px;
+  padding: 8px 10px;
+  display: grid;
+  grid-template-columns: 22px 1fr;
+  gap: 8px;
+  align-items: center;
+  font-size: 14.5px;
+}
+
+.setup nav button[aria-current='step'] {
+  border-color: var(--ink);
+  background: #fff;
+  font-weight: 600;
+}
+
+.setup-foot-note {
+  margin: auto 0 0;
+}
+
+.setup-body {
+  position: relative;
+  padding: 22px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  overflow: hidden;
+}
+
+.setup-title {
+  font: 600 24px/1.1 var(--display);
+  margin: 2px 0 0;
+}
+
+.setup-field {
+  font-weight: 600;
+  font-size: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.setup input,
+.setup textarea {
+  font: 15px var(--body);
+  border: 3px solid var(--ink);
+  border-radius: 12px;
+  padding: 8px 10px;
+  background: #fff;
+  color: var(--ink);
+}
+
+.setup textarea {
+  min-height: 110px;
+  resize: none;
+  font-size: 14px;
+}
+
+.setup input:disabled,
+.setup textarea:disabled {
+  opacity: 0.55;
+}
+
+.setup-hint {
+  font-size: 13px;
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.setup-eyebrow {
+  font: 600 13px var(--body);
+  color: var(--muted);
+  margin: 0;
+}
+
+.setup-say {
+  background: #f4efe0;
+  border-radius: 10px;
+  padding: 8px 10px;
+  font-size: 13.5px;
+  color: var(--ink);
+  margin: 0;
+}
+
+.setup-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.setup-grow > input {
+  flex: 1;
+}
+
+.setup-check {
+  display: grid;
+  grid-template-columns: 22px 1fr;
+  gap: 8px;
+  align-items: start;
+  font-size: 14px;
+}
+
+.setup-tick {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid var(--ink);
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 700;
+  background: #fff;
+}
+
+.setup-tick.on {
+  background: #2f9e5b;
+  border-color: #2f9e5b;
+  color: #fff;
+}
+
+.setup-errors {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13.5px;
+  color: #b7791f;
+  font-weight: 600;
+}
+
+.setup .btn {
+  min-height: 40px;
+  padding: 0 14px;
+  border: 3px solid var(--ink);
+  border-radius: 12px;
+  background: #fff;
+  font-family: var(--body);
+  font-weight: 600;
+  font-size: 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.setup .btn.primary {
+  background: var(--sun);
+}
+
+.setup .btn.sm {
+  min-height: 34px;
+  padding: 0 10px;
+  font-size: 13px;
+}
+
+.setup .btn.ghost {
+  border-color: transparent;
+  background: transparent;
+  text-decoration: underline;
+  padding: 0 6px;
+}
+
+.setup .btn:disabled,
+.setup nav button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.setup-foot {
+  margin-top: auto;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.setup-seg {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  align-self: start;
+  background: #fffdf6;
+  border: 2px solid var(--ink);
+  border-radius: 14px;
+  padding: 3px;
+}
+
+.setup-seg button {
+  border: 0;
+  background: transparent;
+  border-radius: 10px;
+  padding: 8px 12px;
+  min-height: 40px;
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.setup-seg button[aria-pressed='true'] {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.setup-seg button:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.setup-timeline {
+  display: flex;
+  height: 34px;
+  flex: none;
+  border: 3px solid var(--ink);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.setup-timeline div {
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 600;
+  background: #fff;
+  border-right: 2px solid var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.setup-timeline div.vote {
+  background: #fbe7a6;
+}
+
+.setup-timeline div:last-child {
+  border-right: 0;
+}
+
+.setup-rules {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+}
+
+.setup-rules .setup-field {
+  font-size: 13px;
+}
+
+.setup-linkbox {
+  border: 2px dashed var(--ink);
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13.5px;
+}
+
+.setup-linkbox code {
+  font-size: 12.5px;
+  background: #f4efe0;
+  border-radius: 6px;
+  padding: 4px 6px;
+  overflow-wrap: anywhere;
+}
+
+.setup-confirm {
+  background: var(--paper);
+  border: 3px solid var(--ink);
+  border-radius: 14px;
+  box-shadow: 0 4px 0 var(--ink);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 15px;
+}
+
+.setup-confirm p {
+  margin: 0;
+  font-weight: 600;
+}

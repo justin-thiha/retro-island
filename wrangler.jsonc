@@ -1,0 +1,12 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "retro-island-room",
+  "main": "server/index.ts",
+  "compatibility_date": "2026-10-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "vars": { "ROOM_TTL_MS": "86400000" },
+  "durable_objects": {
+    "bindings": [{ "name": "RetroRoom", "class_name": "RetroRoom" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RetroRoom"] }]
+}

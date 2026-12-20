@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Retro Island</title>
+<meta name="description" content="A one-hour team retrospective you walk through on a 3D island.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Figtree:wght@400;500;600;700&display=swap">
+</head>
+<body>
+<div id="app">
+  <canvas id="c" aria-label="Retro Island 3D world"></canvas>
+
+  <div id="hud" hidden>
+    <div id="top">
+      <button id="boardBtn" class="chip" type="button"><kbd>Tab</kbd><span>Board</span></button>
+      <div id="phase" class="chip" aria-live="polite"></div>
+      <div id="timer" class="chip"><span id="tval">05:00</span><small id="tof">of 5 min</small></div>
+    </div>
+    <div id="goal"></div>
+    <div id="mid">
+      <div id="dock" class="chip">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+          <div><h2>Facilitator dock</h2><p>Only the facilitator sees this</p></div>
+          <button id="dockToggle" class="btn" type="button" aria-expanded="true" aria-controls="dockBody" style="min-height:36px;padding:0 10px">Hide</button>
+        </div>
+        <div id="dockBody">
+          <button id="nextBtn" class="btn dark" type="button">Next stop</button>
+          <div class="row"><button id="prevBtn" class="btn" type="button">Back</button><button id="plusBtn" class="btn" type="button">+2 min</button></div>
+          <button id="revealBtn" class="btn" type="button">Reveal cards</button>
+          <button id="gatherBtn" class="btn" type="button">Gather everyone</button>
+          <label><input id="namesChk" type="checkbox"> Show names on cards</label>
+          <p id="voice"></p>
+        </div>
+      </div>
+    </div>
+    <div id="bottom">
+      <div id="pebbles" class="chip"></div>
+      <button id="prompt" type="button" hidden><kbd>E</kbd><span id="ptext"></span></button>
+      <div class="chip keys" style="padding:8px 12px"><span><kbd>WASD</kbd> walk</span><span><kbd>Drag</kbd> look</span><span><kbd>Space</kbd> jump</span></div>
+    </div>
+    <div id="toast" style="opacity:0"></div>
+    <div id="stick"><i></i></div>
+  </div>
+
+  <div id="start" class="overlay">
+    <div class="panel">
+      <header>Retro Island</header>
+      <div class="in">
+        <p>A one-hour retrospective you walk through. Six stops up one trail: campfire, signposts, monoliths, stacking ground, ridge, summit. This build is a single-player prototype, and the other house-heads are bots standing in for teammates.</p>
+        <div class="field"><label for="nameIn">Your name</label><input id="nameIn" type="text" maxlength="14" value="You" autocomplete="off"></div>
+        <div class="field"><span style="font-size:13px;font-weight:700" id="swl">Your colour</span><div id="swatches" role="group" aria-labelledby="swl" style="display:flex;flex-wrap:wrap;gap:12px;padding:4px"></div></div>
+        <div class="keys"><span><kbd>WASD</kbd> walk</span><span><kbd>Shift</kbd> run</span><span><kbd>Space</kbd> jump</span><span><kbd>Drag</kbd> look</span><span><kbd>E</kbd> interact</span><span><kbd>Tab</kbd> board</span></div>
+        <button id="startBtn" class="btn dark" type="button" style="min-height:52px;font-size:18px">Start walking</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="modal" class="overlay" hidden><div class="panel" id="modalPanel" role="dialog" aria-modal="true"></div></div>
+
+  <div id="board" class="overlay" hidden>
+    <div class="panel" role="dialog" aria-modal="true" aria-label="Board mode">
+      <header><span>Board mode</span><button id="boardClose" class="btn" type="button">Back to the island</button></header>
+      <div id="boardBody"></div>
+    </div>
+  </div>
+</div>
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>

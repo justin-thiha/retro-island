@@ -1,0 +1,612 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#faf9f5;color:#141413}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>House-Head Lab</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: full-height workbench; the 3D stage fills the left, a scrolling control rail sits on the right (stacks below on phones). */
+:root {
+  --bg: #EEF3F1; --rail: #FFFFFF; --ink: #1C2A2B; --muted: #5E6F70; --line: #D7E1DE;
+  --sea: #237A76; --sea-soft: #DCEFEC; --warn: #B7791F; --ok: #3C8A4E; --field: #F3F7F5;
+  --display: "Bricolage Grotesque", "Avenir Next", system-ui, sans-serif;
+  --body: "Instrument Sans", "Helvetica Neue", system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #121A1B; --rail: #1A2526; --ink: #E4ECEA; --muted: #97A8A6; --line: #2B3A3B;
+  --sea: #5FC2BC; --sea-soft: #1D3836; --warn: #E3AE5B; --ok: #7BCB8C; --field: #152021; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #121A1B; --rail: #1A2526; --ink: #E4ECEA; --muted: #97A8A6; --line: #2B3A3B;
+  --sea: #5FC2BC; --sea-soft: #1D3836; --warn: #E3AE5B; --ok: #7BCB8C; --field: #152021; color-scheme: dark }
+* { box-sizing: border-box }
+html, body { height: 100% }
+body { background: var(--bg); color: var(--ink); font: 14px/1.5 var(--body); margin: 0 }
+.app { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 340px }
+.stage { position: relative; min-width: 0; min-height: 0 }
+#view { display: block; width: 100%; height: 100% }
+.hud { position: absolute; left: 16px; top: 16px; right: 16px; display: flex; gap: 8px; flex-wrap: wrap; pointer-events: none }
+.hud > * { pointer-events: auto }
+.chip { background: var(--rail); border: 1px solid var(--line); border-radius: 999px; padding: 4px 10px; font-size: 12.5px; font-variant-numeric: tabular-nums }
+.chip.ok { color: var(--ok); border-color: var(--ok) }
+.chip.warn { color: var(--warn); border-color: var(--warn) }
+.seg { display: inline-flex; background: var(--rail); border: 1px solid var(--line); border-radius: 999px; padding: 2px }
+.seg button { font: 500 12.5px var(--body); color: var(--muted); background: transparent; border: 0; border-radius: 999px; padding: 4px 10px; cursor: pointer }
+.seg button[aria-pressed="true"] { background: var(--sea); color: var(--rail) }
+.rail { background: var(--rail); border-left: 1px solid var(--line); overflow-y: auto; padding: 18px 16px 40px; display: flex; flex-direction: column; gap: 18px; min-width: 0 }
+h1 { font: 800 24px/1.1 var(--display); margin: 0 }
+.sub { color: var(--muted); font-size: 13px; margin: 4px 0 0 }
+fieldset { border: 0; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 10px }
+legend { font: 600 11.5px var(--body); letter-spacing: .08em; text-transform: uppercase; color: var(--sea); margin-bottom: 4px; padding: 0 }
+.ctl { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; align-items: center }
+.ctl label { font-size: 13px }
+.ctl output { font: 12px var(--mono); color: var(--muted); font-variant-numeric: tabular-nums }
+.ctl input[type=range] { grid-column: 1 / -1; width: 100%; accent-color: var(--sea) }
+select, input[type=text] { font: 13px var(--body); color: var(--ink); background: var(--field); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; width: 100% }
+.swatches { display: grid; grid-template-columns: repeat(8, 1fr); gap: 6px }
+.swatches button { aspect-ratio: 1; border-radius: 50%; border: 2px solid transparent; cursor: pointer; padding: 0 }
+.swatches button[aria-pressed="true"] { border-color: var(--ink) }
+.row { display: flex; gap: 8px; flex-wrap: wrap }
+button.btn { font: 500 13px var(--body); color: var(--ink); background: var(--field); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; cursor: pointer }
+button.btn.primary { background: var(--sea); color: var(--rail); border-color: var(--sea) }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--sea); outline-offset: 2px }
+.variants { display: flex; flex-direction: column; gap: 6px }
+.variant { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px }
+.variant.chosen { border-color: var(--ok); background: color-mix(in srgb, var(--ok) 10%, transparent) }
+.variant .dot { width: 14px; height: 14px; border-radius: 50% }
+.variant .nm { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.variant .acts { display: flex; gap: 4px }
+.variant .acts button { font-size: 12px; padding: 3px 7px }
+.cmp { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted) }
+.empty { color: var(--muted); font-size: 13px }
+.note { font-size: 12.5px; color: var(--muted) }
+.toast { position: fixed; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 8px 14px; border-radius: 8px; font-size: 13px; opacity: 0; transition: opacity .2s; pointer-events: none }
+.toast.on { opacity: 1 }
+@media (max-width: 760px) { .app { grid-template-columns: 1fr; grid-template-rows: 55vh auto; height: auto } .rail { border-left: 0; border-top: 1px solid var(--line); padding-inline: 16px } }
+@media (prefers-reduced-motion: reduce) { .toast { transition: none } }
+</style>
+
+<div class="app">
+  <div class="stage">
+    <canvas id="view" aria-label="3D preview of the house-head character"></canvas>
+    <div class="hud">
+      <div class="seg" role="group" aria-label="View">
+        <button data-view="solo" aria-pressed="true">Solo</button>
+        <button data-view="lineup" aria-pressed="false">Lineup of 16</button>
+        <button data-view="compare" aria-pressed="false">Compare</button>
+      </div>
+      <div class="seg" role="group" aria-label="Camera">
+        <button data-cam="close" aria-pressed="true">Close</button>
+        <button data-cam="game" aria-pressed="false">Game distance</button>
+        <button data-cam="far" aria-pressed="false">Max zoom out</button>
+      </div>
+      <div class="seg" role="group" aria-label="Animation">
+        <button data-anim="idle" aria-pressed="true">Idle</button>
+        <button data-anim="walk" aria-pressed="false">Walk</button>
+        <button data-anim="run" aria-pressed="false">Run</button>
+        <button data-anim="jump" aria-pressed="false">Jump</button>
+      </div>
+      <span class="chip" id="tris">0 tris</span>
+    </div>
+  </div>
+
+  <aside class="rail">
+    <div>
+      <h1>House-head lab</h1>
+      <p class="sub">Shape the player character, save variants, compare them, and mark one as chosen. The chosen spec becomes the reference T18 builds the real model from.</p>
+    </div>
+
+    <fieldset>
+      <legend>Variants</legend>
+      <div class="row">
+        <input type="text" id="vName" placeholder="Name this variant" maxlength="40" aria-label="Variant name">
+        <button class="btn primary" id="saveV">Save variant</button>
+      </div>
+      <div class="variants" id="vList"><p class="empty">No variants yet. Shape one below and save it.</p></div>
+      <p class="note" id="store">Connecting to saved variants…</p>
+    </fieldset>
+
+    <fieldset id="f-look">
+      <legend>Preset</legend>
+      <p class="note">The base design is locked. Each colour is its own preset with fixed windows, door, trim, chimney position and window glow.</p>
+      <div class="swatches" id="swatches" aria-label="Preset colour"></div>
+      <p class="note" id="presetInfo"></p>
+    </fieldset>
+    <fieldset id="f-motion"><legend>Motion</legend></fieldset>
+
+    <fieldset>
+      <legend>Hand-off</legend>
+      <div class="row">
+        <button class="btn" id="copySpec">Copy spec JSON</button>
+        <button class="btn" id="reset">Reset to default</button>
+      </div>
+      <p class="note">Mark a saved variant as chosen; Claude reads it from this page and commits it to the repo as <code>art/house-head/spec.json</code> with reference renders.</p>
+    </fieldset>
+  </aside>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"
+} }
+</script>
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { OutlineEffect } from "three/addons/effects/OutlineEffect.js";
+
+const PALETTE = ["#F9E08B","#F7B6C8","#A8E6C4","#C9B8F0","#FBC49A","#A9D8F5","#F4A6A6","#B9E3A0","#FFD6A5","#BDE0FE","#E4C1F9","#FFC8DD","#CDEAC0","#FDE2E4","#A0E7E5","#D7C4A3"];
+// The base design is locked. Only the per-player look fields in VARIABLE change between characters.
+const DEFAULT = {
+  version: 3,
+  body: { height: 0.41, width: 0.4, legLength: 0.17, armLength: 0.32, limbThickness: 0.08, belly: 0.09, stance: 0.19, armSpread: 0.42, shoes: false },
+  house: { width: 0.64, height: 0.41, depth: 0.64, roofPitch: 0.49, roofOverhang: 0.09, roofThickness: 0.105, chimney: true, chimneyX: 0.34, chimneyHeight: 0.15, bevel: 0.07 },
+  face: { eyeStyle: "square", eyeSize: 0.12, eyeSpacing: 0.49, eyeHeight: 0.63, mullions: true, doorStyle: "round", doorWidth: 0.15, doorHeight: 0.155, knob: true },
+  look: { colour: PALETTE[0], roofShade: 0.43, trim: "#FFF8EE", glow: 0.16, toonSteps: 3, outline: true },
+  motion: { bob: 0.04, stride: 0.65, squash: 0.25, chimneySmoke: true, tilt: 0.33, acts: true, actGap: 4, blink: true }
+};
+const EYES = ["square", "round", "arched"], DOORS = ["arched", "square", "round"];
+const TRIM = { cream: "#FFF8EE", white: "#FFFFFF", charcoal: "#3D3A4B", brown: "#8A5A3C" };
+// One preset per palette colour: [window, door, trim, chimney position, window glow]. Dark trims sit on the palest bodies.
+const PRESETS = [
+  ["square", "round", "cream", 0.34, 0.16], ["round", "arched", "white", -0.3, 0.4], ["arched", "square", "brown", 0.12, 0.25], ["round", "round", "charcoal", -0.12, 0.6],
+  ["arched", "arched", "brown", 0.3, 0.3], ["square", "arched", "white", -0.25, 0.1], ["round", "square", "cream", 0.22, 0.45], ["square", "square", "charcoal", -0.32, 0.2],
+  ["round", "arched", "brown", 0.05, 0.7], ["arched", "round", "charcoal", 0.32, 0.35], ["square", "arched", "cream", -0.05, 0.55], ["arched", "round", "white", 0.2, 0.15],
+  ["round", "square", "brown", -0.2, 0.4], ["square", "round", "charcoal", 0.15, 0.8], ["arched", "square", "cream", -0.34, 0.25], ["round", "round", "brown", 0.34, 0.5]
+].map(([eyeStyle, doorStyle, trim, chimneyX, glow], i) => ({ colour: PALETTE[i], eyeStyle, doorStyle, trim: TRIM[trim], chimneyX, glow }));
+function presetSpec(i) {
+  const P = PRESETS[i] || PRESETS[0], out = structuredClone(DEFAULT);
+  Object.assign(out.look, { colour: P.colour, trim: P.trim, glow: P.glow }); Object.assign(out.face, { eyeStyle: P.eyeStyle, doorStyle: P.doorStyle }); out.house.chimneyX = P.chimneyX;
+  return out;
+}
+// A character is fully determined by its colour: the locked base plus that colour's preset.
+function normalize(sp) { return presetSpec(Math.max(0, PALETTE.indexOf(sp?.look?.colour))) }
+const CONTROLS = {};
+let spec = structuredClone(DEFAULT); // replaced by presetSpec(0) at boot
+let view = "solo", cam = "close", anim = "idle";
+let variants = [], chosenId = null, compareIds = new Set(), db = null;
+
+const get = (o, p) => p.split(".").reduce((a, k) => a[k], o);
+const set = (o, p, v) => { const ks = p.split("."); const last = ks.pop(); ks.reduce((a, k) => a[k], o)[last] = v };
+const $ = (id) => document.getElementById(id);
+function toast(m) { const t = $("toast"); t.textContent = m; t.classList.add("on"); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove("on"), 1600) }
+
+/* ---------- controls ---------- */
+function buildControls() {
+  for (const [fid, list] of Object.entries(CONTROLS)) {
+    const fs = $(fid);
+    for (const [path, label, a, b, step] of list) {
+      const id = "c-" + path.replace(".", "-");
+      const wrap = document.createElement("div"); wrap.className = "ctl";
+      if (a === "bool") {
+        wrap.innerHTML = `<label for="${id}">${label}</label><input type="checkbox" id="${id}">`;
+        wrap.querySelector("input").addEventListener("change", e => { set(spec, path, e.target.checked); rebuild() });
+      } else if (Array.isArray(a)) {
+        wrap.innerHTML = `<label for="${id}">${label}</label><span></span><select id="${id}" style="grid-column:1/-1">${a.map(v => `<option value="${v}">${v}</option>`).join("")}</select>`;
+        wrap.querySelector("select").addEventListener("change", e => { set(spec, path, e.target.value); rebuild() });
+      } else {
+        wrap.innerHTML = `<label for="${id}">${label}</label><output for="${id}"></output><input type="range" id="${id}" min="${a}" max="${b}" step="${step}">`;
+        const inp = wrap.querySelector("input"), out = wrap.querySelector("output");
+        inp.addEventListener("input", () => { const v = Number(inp.value); set(spec, path, v); out.textContent = v.toFixed(step >= 1 ? 0 : 2); rebuild() });
+      }
+      fs.appendChild(wrap);
+    }
+  }
+  const sw = $("swatches");
+  PALETTE.forEach(c => {
+    const b = document.createElement("button"); b.style.background = c; b.setAttribute("aria-label", "Colour " + c); b.dataset.c = c;
+    b.addEventListener("click", () => { spec = presetSpec(PALETTE.indexOf(c)); rebuild() });
+    sw.appendChild(b);
+  });
+}
+function syncControls() {
+  for (const list of Object.values(CONTROLS)) for (const [path, , a, , step] of list) {
+    const el = $("c-" + path.replace(".", "-")); const v = get(spec, path);
+    if (a === "bool") el.checked = !!v;
+    else if (Array.isArray(a)) el.value = v;
+    else { el.value = v; el.parentElement.querySelector("output").textContent = Number(v).toFixed(step >= 1 ? 0 : 2) }
+  }
+  document.querySelectorAll("#swatches button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.c === spec.look.colour)));
+  const i = PALETTE.indexOf(spec.look.colour), P = PRESETS[i], trimName = Object.keys(TRIM).find(k => TRIM[k] === P.trim);
+  $("presetInfo").textContent = `Preset ${i + 1}: ${P.eyeStyle} windows, ${P.doorStyle} door, ${trimName} trim, chimney ${P.chimneyX < 0 ? "left" : "right"} (${P.chimneyX}), glow ${P.glow}`;
+}
+
+/* ---------- three ---------- */
+const canvas = $("view");
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+const effect = new OutlineEffect(renderer, { defaultThickness: 0.006, defaultColor: [0.11, 0.16, 0.17] });
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(35, 1, 0.05, 200);
+const controls = new OrbitControls(camera, canvas);
+controls.enableDamping = true;
+scene.add(new THREE.HemisphereLight(0xfff6e8, 0x9fc2b8, 1.4));
+const sun = new THREE.DirectionalLight(0xffffff, 1.8);
+sun.position.set(3, 6, 4); sun.castShadow = true; sun.shadow.mapSize.set(1024, 1024);
+Object.assign(sun.shadow.camera, { left: -12, right: 12, top: 12, bottom: -12 });
+scene.add(sun);
+const ground = new THREE.Mesh(new THREE.CircleGeometry(90, 64), new THREE.MeshToonMaterial({ color: 0xbfe3c9 }));
+ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
+
+function skyTexture() {
+  const c = document.createElement("canvas"); c.width = 2; c.height = 256;
+  const g = c.getContext("2d"); const grd = g.createLinearGradient(0, 0, 0, 256);
+  grd.addColorStop(0, "#9ED3F0"); grd.addColorStop(0.6, "#DDEFF5"); grd.addColorStop(1, "#F8E9D2");
+  g.fillStyle = grd; g.fillRect(0, 0, 2, 256);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+scene.background = skyTexture();
+
+function gradientMap(steps) {
+  const data = new Uint8Array(steps * 4);
+  for (let i = 0; i < steps; i++) { const v = Math.round(90 + (165 * i) / (steps - 1)); data.set([v, v, v, 255], i * 4) }
+  const t = new THREE.DataTexture(data, steps, 1, THREE.RGBAFormat);
+  t.minFilter = t.magFilter = THREE.NearestFilter; t.needsUpdate = true; return t;
+}
+
+function roundedBox(w, h, d, r) {
+  r = Math.min(r, w / 2 - 0.001, h / 2 - 0.001);
+  const s = new THREE.Shape(); const x = -w / 2, y = -h / 2;
+  s.moveTo(x + r, y); s.lineTo(x + w - r, y); s.quadraticCurveTo(x + w, y, x + w, y + r);
+  s.lineTo(x + w, y + h - r); s.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  s.lineTo(x + r, y + h); s.quadraticCurveTo(x, y + h, x, y + h - r);
+  s.lineTo(x, y + r); s.quadraticCurveTo(x, y, x + r, y);
+  const bev = Math.min(r, d / 4);
+  const g = new THREE.ExtrudeGeometry(s, { depth: d - 2 * bev, bevelEnabled: bev > 0, bevelThickness: bev, bevelSize: bev * 0.6, bevelSegments: 2, curveSegments: 4 });
+  g.translate(0, 0, -(d - 2 * bev) / 2); return g;
+}
+function openingShape(style, w, h) {
+  const s = new THREE.Shape();
+  if (style === "round") { s.absellipse(0, 0, w / 2, h / 2, 0, Math.PI * 2); return s }
+  if (style === "arched") {
+    const r = w / 2; const body = h - r;
+    s.moveTo(-r, -h / 2); s.lineTo(r, -h / 2); s.lineTo(r, -h / 2 + body); s.absarc(0, -h / 2 + body, r, 0, Math.PI, false); s.lineTo(-r, -h / 2); return s;
+  }
+  s.moveTo(-w / 2, -h / 2); s.lineTo(w / 2, -h / 2); s.lineTo(w / 2, h / 2); s.lineTo(-w / 2, h / 2); s.lineTo(-w / 2, -h / 2); return s;
+}
+
+function buildCharacter(sp, colour) {
+  const steps = gradientMap(sp.look.toonSteps);
+  const base = new THREE.Color(colour || sp.look.colour);
+  const roofCol = base.clone().multiplyScalar(sp.look.roofShade);
+  const mTint = new THREE.MeshToonMaterial({ color: base, gradientMap: steps });
+  const mRoof = new THREE.MeshToonMaterial({ color: roofCol, gradientMap: steps });
+  const mTrim = new THREE.MeshToonMaterial({ color: sp.look.trim, gradientMap: steps });
+  const mGlass = new THREE.MeshToonMaterial({ color: 0x9ccbe0, emissive: 0xffd27a, emissiveIntensity: sp.look.glow, gradientMap: steps });
+  const mDoor = new THREE.MeshToonMaterial({ color: base.clone().multiplyScalar(0.45), gradientMap: steps });
+  for (const m of [mTint, mRoof, mTrim, mGlass, mDoor]) m.userData.outlineParameters = { visible: sp.look.outline, thickness: 0.006 };
+
+  const B = sp.body, Hs = sp.house, F = sp.face;
+  const root = new THREE.Group(); const rig = new THREE.Group(); root.add(rig);
+  const mesh = (g, m, x = 0, y = 0, z = 0) => { const o = new THREE.Mesh(g, m); o.position.set(x, y, z); o.castShadow = true; return o };
+
+  // Chibi body: pear torso with a forward pot belly and no neck, short arms that taper out to round nub hands,
+  // stubby legs that widen toward little round feet. Lathe profiles are (radius, y) fractions; seam faces backward.
+  const lathe = (pts, rScale, yScale, seg = 14) => new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(Math.max(0.0005, r * rScale), y * yScale)), seg, Math.PI);
+  const T = B.limbThickness;
+  const hipY = B.legLength;
+  const torsoBase = hipY - B.height * 0.12;
+  const torsoTop = torsoBase + B.height;
+  const mFoot = B.shoes ? mDoor : mTint;
+
+  const legs = [-1, 1].map(s => {
+    const pivot = new THREE.Group(); pivot.position.set(s * B.width * B.stance, hipY, 0); pivot.rotation.y = s * 0.14;
+    const span = B.legLength + B.height * 0.1;
+    pivot.add(mesh(lathe([[0, 0], [1.0, 0.02], [1.22, 0.14], [1.24, 0.32], [1.12, 0.66], [1.0, 1.0], [0, 1.0]], T, span, 12), mTint, 0, -B.legLength, 0));
+    const foot = mesh(new THREE.SphereGeometry(T * 1.2, 12, 8), mFoot, 0, -B.legLength + T * 0.6, T * 0.38);
+    foot.scale.set(1, 0.5, 1.3); pivot.add(foot);
+    rig.add(pivot); return pivot;
+  });
+
+  const torsoG = lathe([[0, 0], [0.26, 0.0], [0.4, 0.04], [0.48, 0.13], [0.5, 0.27], [0.47, 0.44], [0.4, 0.6], [0.33, 0.74], [0.3, 0.86], [0.24, 0.95], [0, 1.0]], B.width, B.height, 24);
+  const tp = torsoG.attributes.position;
+  for (let i = 0; i < tp.count; i++) {
+    const x = tp.getX(i), y = tp.getY(i), z = tp.getZ(i);
+    if (z <= 0) continue;
+    const front = (z / (Math.hypot(x, z) || 1)) ** 2;
+    const k = Math.exp(-((((y / B.height) - 0.3) / 0.2) ** 2));
+    tp.setZ(i, z + B.belly * B.width * k * front);
+  }
+  torsoG.computeVertexNormals();
+  const torso = mesh(torsoG, mTint, 0, torsoBase, 0); torso.scale.z = 0.86; rig.add(torso);
+
+  const shoulderY = torsoBase + B.height * 0.8;
+  const arms = [-1, 1].map(s => {
+    const pivot = new THREE.Group(); pivot.position.set(s * B.width * 0.3, shoulderY, 0);
+    pivot.userData.rest = s * B.armSpread; pivot.rotation.z = pivot.userData.rest;
+    const span = Math.max(0.05, B.armLength - T * 1.1);
+    pivot.add(mesh(lathe([[0, 0], [0.95, 0.03], [1.0, 0.18], [0.86, 0.55], [0.74, 0.88], [0.5, 0.98], [0, 1.0]], T, span, 12), mTint, 0, -span, 0));
+    const hand = mesh(new THREE.SphereGeometry(T * 1.12, 12, 8), mTint, 0, -span - T * 0.35, T * 0.05);
+    hand.scale.set(0.95, 1.0, 0.9); pivot.add(hand);
+    pivot.add(mesh(new THREE.SphereGeometry(T * 0.42, 8, 6), mTint, -s * T * 0.15, -span - T * 0.05, T * 0.85));
+    rig.add(pivot); return pivot;
+  });
+
+  const head = new THREE.Group(); head.position.y = torsoTop - 0.035; rig.add(head);
+  head.add(mesh(roundedBox(Hs.width, Hs.height, Hs.depth, Hs.bevel), mTint, 0, Hs.height / 2, 0));
+  const rh = Hs.width / 2 * Hs.roofPitch * 2; const ow = Hs.width / 2 + Hs.roofOverhang;
+  const roofShape = new THREE.Shape(); roofShape.moveTo(-ow, 0); roofShape.lineTo(0, rh); roofShape.lineTo(ow, 0); roofShape.lineTo(ow - Hs.roofThickness, 0); roofShape.lineTo(0, rh - Hs.roofThickness * 1.4); roofShape.lineTo(-ow + Hs.roofThickness, 0); roofShape.lineTo(-ow, 0);
+  const roofDepth = Hs.depth + Hs.roofOverhang * 2;
+  const roofG = new THREE.ExtrudeGeometry(roofShape, { depth: roofDepth, bevelEnabled: false }); roofG.translate(0, 0, -roofDepth / 2);
+  const gable = new THREE.Shape(); gable.moveTo(-Hs.width / 2, 0); gable.lineTo(0, rh - Hs.roofThickness * 1.2); gable.lineTo(Hs.width / 2, 0); gable.lineTo(-Hs.width / 2, 0);
+  const gableG = new THREE.ExtrudeGeometry(gable, { depth: Hs.depth * 0.98, bevelEnabled: false }); gableG.translate(0, 0, -Hs.depth * 0.49);
+  head.add(mesh(gableG, mTint, 0, Hs.height - 0.001, 0));
+  head.add(mesh(roofG, mRoof, 0, Hs.height - 0.01, 0));
+  if (Hs.chimney) {
+    const cx = Hs.chimneyX * Hs.width; const slopeY = Hs.height + rh * (1 - Math.abs(cx) / ow);
+    head.add(mesh(new THREE.BoxGeometry(0.11, Hs.chimneyHeight + 0.1, 0.11), mRoof, cx, slopeY + Hs.chimneyHeight / 2 - 0.04, -Hs.depth * 0.12));
+    head.add(mesh(new THREE.BoxGeometry(0.14, 0.035, 0.14), mTrim, cx, slopeY + Hs.chimneyHeight + 0.01, -Hs.depth * 0.12));
+    head.userData.chimneyTop = new THREE.Vector3(cx, slopeY + Hs.chimneyHeight + 0.05, -Hs.depth * 0.12);
+  }
+  const front = Hs.depth / 2;
+  const eyeW = F.eyeSize, eyeH = F.eyeStyle === "arched" ? F.eyeSize * 1.25 : F.eyeSize;
+  const lids = [];
+  for (const s of [-1, 1]) {
+    const eye = new THREE.Group(); eye.position.set(s * F.eyeSpacing * Hs.width / 2, Hs.height * F.eyeHeight, front); head.add(eye);
+    eye.add(mesh(new THREE.ExtrudeGeometry(openingShape(F.eyeStyle, eyeW + 0.05, eyeH + 0.05), { depth: 0.02, bevelEnabled: false }), mTrim, 0, 0, -0.005));
+    eye.add(mesh(new THREE.ExtrudeGeometry(openingShape(F.eyeStyle, eyeW, eyeH), { depth: 0.012, bevelEnabled: false }), mGlass, 0, 0, 0.012));
+    if (F.mullions) {
+      eye.add(mesh(new THREE.BoxGeometry(0.014, eyeH, 0.01), mTrim, 0, 0, 0.026));
+      eye.add(mesh(new THREE.BoxGeometry(eyeW, 0.014, 0.01), mTrim, 0, 0, 0.026));
+    }
+    // Eyelid = a roller blind that drops from the top of the window frame.
+    const lid = new THREE.Group(); lid.position.set(0, (eyeH + 0.05) / 2, 0.038); lid.scale.y = 0.001; lid.visible = false; eye.add(lid);
+    lid.add(mesh(new THREE.BoxGeometry(eyeW + 0.06, eyeH + 0.06, 0.012), mRoof, 0, -(eyeH + 0.06) / 2, 0));
+    lids.push(lid);
+  }
+  const dy = F.doorHeight / 2 + 0.02;
+  const doorG = new THREE.ExtrudeGeometry(openingShape(F.doorStyle, F.doorWidth, F.doorHeight), { depth: 0.02, bevelEnabled: false });
+  head.add(mesh(doorG, mDoor, 0, dy, front - 0.004));
+  if (F.knob) head.add(mesh(new THREE.SphereGeometry(0.014, 8, 6), mTrim, F.doorWidth * 0.3, dy, front + 0.025));
+
+  // Daydream thought bubbles, on the side away from the chimney so smoke and bubbles never overlap.
+  const bubbles = new THREE.Group(); const bs = Hs.chimneyX >= 0 ? -1 : 1;
+  bubbles.position.set(bs * Hs.width * 0.62, Hs.height * 1.05, Hs.depth * 0.3); head.add(bubbles);
+  [[0, 0, 0.028, 0], [0.07, 0.09, 0.042, 1], [0.17, 0.22, 0.07, 2], [0.25, 0.25, 0.058, 2], [0.12, 0.3, 0.055, 2]].forEach(([x, y, r, i]) => {
+    const b = new THREE.Mesh(puffGeo, smokeMat); b.position.set(bs * x, y, 0); b.scale.setScalar(0.0001);
+    b.userData = { r: r / 0.05, i, y0: y }; bubbles.add(b);
+  });
+
+  root.userData = { rig, legs, arms, head, torso, lids, bubbles, glass: mGlass, glow: sp.look.glow, chimneyTop: head.userData.chimneyTop, headY: head.position.y };
+  return root;
+}
+
+/* ---------- smoke ---------- */
+const smokeMat = new THREE.MeshToonMaterial({ color: 0xf4f1ea, transparent: true, opacity: 0.85 });
+smokeMat.userData.outlineParameters = { visible: false };
+const puffGeo = new THREE.SphereGeometry(0.05, 8, 6);
+
+/* ---------- scene assembly ---------- */
+let figures = [];
+function clearFigures() {
+  for (const f of figures) { scene.remove(f.obj); f.obj.traverse(o => { if (o.geometry && o.geometry !== puffGeo) o.geometry.dispose() }) }
+  figures = [];
+}
+const LINEUP = new Set(["lineup"]);
+function rebuild() {
+  clearFigures();
+  let entries;
+  if (LINEUP.has(view)) entries = PALETTE.map((c, i) => ({ sp: presetSpec(i), colour: c, x: (i % 8 - 3.5) * 1.3, z: Math.floor(i / 8) * -1.6 }));
+  else if (view === "compare") {
+    const chosen = variants.filter(v => compareIds.has(v.id)).slice(0, 3);
+    const list = [{ sp: spec, label: "current" }, ...chosen.map(v => ({ sp: v.spec, label: v.name }))];
+    entries = list.map((e, i) => ({ ...e, x: (i - (list.length - 1) / 2) * 1.6, z: 0 }));
+  } else entries = [{ sp: spec, x: 0, z: 0 }];
+  for (const e of entries) {
+    const sp = normalize(e.sp); const obj = buildCharacter(sp, e.colour); obj.position.set(e.x, 0, e.z); scene.add(obj);
+    figures.push({ obj, sp, puffs: [], phase: Math.random() * 6, act: null, actT: 0, side: 1, next: 1 + Math.random() * 3, blinkIn: 0.5 + Math.random() * 3, blinkT: -1 });
+  }
+  syncControls(); placeCamera(false); countTris();
+}
+function countTris() {
+  let t = 0; figures[0]?.obj.traverse(o => { if (o.isMesh && o.geometry !== puffGeo) { const g = o.geometry; t += (g.index ? g.index.count : g.attributes.position.count) / 3 } });
+  const chip = $("tris"); chip.textContent = `${Math.round(t).toLocaleString()} tris per character · budget 5,000`;
+  chip.className = "chip " + (t <= 5000 ? "ok" : "warn");
+}
+
+const CAMS = { close: [1.1, 3.2], game: [3.2, 8], far: [8, 18] };
+function placeCamera(force = true) {
+  const [h, d] = CAMS[cam];
+  const spread = LINEUP.has(view) ? 2.4 : view === "compare" ? 1.5 : 1;
+  const dist = d * spread, z0 = LINEUP.has(view) ? -0.8 : 0;
+  if (force || !placeCamera.done) { camera.position.set(dist * 0.18, h * spread, dist + z0); placeCamera.done = true }
+  controls.target.set(0, LINEUP.has(view) ? 0.6 : 0.72, LINEUP.has(view) ? -0.8 : 0); controls.update();
+}
+
+function resize() { const r = canvas.parentElement.getBoundingClientRect(); renderer.setSize(r.width, r.height, false); camera.aspect = r.width / Math.max(1, r.height); camera.updateProjectionMatrix() }
+new ResizeObserver(resize).observe(canvas.parentElement);
+
+/* ---------- animation ---------- */
+const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const clock = new THREE.Clock();
+const clamp01 = x => Math.min(1, Math.max(0, x));
+const smooth = x => { x = clamp01(x); return x * x * (3 - 2 * x) };
+const backOut = x => { x = clamp01(x); const c = 1.70158; return 1 + (c + 1) * (x - 1) ** 3 + c * (x - 1) ** 2 };
+// Envelope: ease in over [0,a] (springy overshoot when `spring`), hold, ease out over [b,1].
+const env = (p, a, b, spring) => p < a ? (spring ? backOut(p / a) : smooth(p / a)) : p > b ? 1 - smooth((p - b) / (1 - b)) : 1;
+const keys = (p, ks) => { for (let i = 1; i < ks.length; i++) if (p <= ks[i][0]) { const [p0, v0] = ks[i - 1], [p1, v1] = ks[i]; return v0 + (v1 - v0) * smooth((p - p0) / (p1 - p0)) } return 0 };
+
+// Idle acts: seconds each, and how often the auto-picker reaches for them.
+const ACTS = { tilt: 2.6, daydream: 7, look: 3.4, wiggle: 1.5, rock: 3 };
+const ACT_WEIGHTS = [["tilt", 3], ["daydream", 2], ["look", 2], ["wiggle", 1], ["rock", 1]];
+function pickAct() { let r = Math.random() * 9; for (const [n, w] of ACT_WEIGHTS) if ((r -= w) < 0) return n; return "tilt" }
+function startAct(f, name) { f.act = name; f.actT = 0; f.side = Math.random() < 0.5 ? -1 : 1 }
+function playAct(name) {
+  anim = "idle"; document.querySelectorAll("[data-anim]").forEach(x => x.setAttribute("aria-pressed", String(x.dataset.anim === "idle")));
+  figures.forEach(f => startAct(f, name));
+}
+
+function animate() {
+  const dt = Math.min(clock.getDelta(), 0.05); const t = clock.elapsedTime;
+  for (const f of figures) {
+    const u = f.obj.userData, M = f.sp.motion, tt = t + f.phase;
+    let rx = 0, ry = 0, rz = 0, px = 0, py = 0, sq = 1, hx = 0, hy = 0, hz = 0, hLift = 0;
+    let breath = 0, lid = 0, glow = 0, spreadMul = 1, bubbleP = -1;
+    const armX = [0, 0], armZ = [0, 0], legX = [0, 0];
+
+    if (!reduced && anim === "idle") {
+      breath = Math.sin(tt * 2.1);
+      const ws = Math.sin(tt * 0.85);
+      px = ws * 0.012; rz = ws * 0.025; hz = -ws * 0.035; hLift = breath * M.bob * 0.12;
+      armZ[0] = -breath * 0.03; armZ[1] = breath * 0.03;
+
+      if (!f.act) { f.next -= dt; if (f.next <= 0 && M.acts) startAct(f, pickAct()) }
+      if (f.act) {
+        f.actT += dt; const p = f.actT / ACTS[f.act], s = f.side;
+        if (p >= 1) { f.act = null; f.next = M.actGap * (0.6 + Math.random() * 0.8) }
+        else if (f.act === "tilt") {
+          // Puppy tilt: springy lean to one side, a second smaller "hm?" re-tilt, then settle.
+          const k = env(p, 0.14, 0.78, true), k2 = Math.sin(clamp01((p - 0.42) / 0.14) * Math.PI) * 0.3;
+          hz += s * M.tilt * (k + k2); hx += 0.07 * k; rz -= s * 0.035 * k; px -= s * 0.01 * k;
+          armZ[s < 0 ? 0 : 1] += s * 0.14 * k;
+        } else if (f.act === "daydream") {
+          // Gaze up and away, blinds half down, windows glow warm, hands drift behind the back, gentle heel rock.
+          const k = env(p, 0.2, 0.86, false), sway = Math.sin(f.actT * 1.4);
+          hx -= 0.3 * k; hy += s * 0.12 * k; hz += s * 0.16 * k + sway * 0.05 * k;
+          rx += (-0.03 + Math.sin(f.actT * 1.8) * 0.03) * k;
+          armX[0] += 0.45 * k; armX[1] += 0.45 * k; spreadMul = 1 - 0.55 * k;
+          lid = 0.45 * k; glow = 0.65 * k; bubbleP = p;
+        } else if (f.act === "look") {
+          const v = keys(p, [[0, 0], [0.14, 1], [0.38, 1], [0.52, -1], [0.78, -1], [1, 0]]);
+          hy += s * 0.55 * v; ry += s * 0.12 * v; hz += s * 0.05 * v;
+        } else if (f.act === "wiggle") {
+          // Happy shimmy: quick side wiggle, little bounces, arms flap out, eyes squint.
+          const e = Math.sin(p * Math.PI), w = Math.sin(p * Math.PI * 7);
+          rz += w * 0.09 * e; hz -= w * 0.12 * e; py += Math.abs(w) * 0.025 * e;
+          armZ[0] -= (0.35 + w * 0.2) * e; armZ[1] += (0.35 - w * 0.2) * e; lid = 0.3 * e;
+        } else if (f.act === "rock") {
+          // Heel-toe rock with the head lagging behind the body.
+          const e = Math.sin(p * Math.PI), w = Math.sin(p * Math.PI * 4);
+          rx += w * 0.07 * e; hx -= w * 0.06 * e; armX[0] -= w * 0.25 * e; armX[1] -= w * 0.25 * e;
+        }
+      }
+    } else if (!reduced && (anim === "walk" || anim === "run")) {
+      // Toddler waddle: body rolls onto the planted leg, head lags the roll.
+      const run = anim === "run", f0 = run ? 12 : 7;
+      const swing = Math.sin(tt * f0) * M.stride * (run ? 1.2 : 0.8);
+      py = Math.abs(Math.cos(tt * f0)) * M.bob * (run ? 2.2 : 1.4); rx = run ? 0.2 : 0.05;
+      rz = Math.sin(tt * f0) * (run ? 0.05 : 0.08); hz = -rz * 0.6;
+      legX[0] = swing; legX[1] = -swing; armX[0] = -swing * 0.9; armX[1] = swing * 0.9;
+    } else if (!reduced && anim === "jump") {
+      const c = (tt % 1.4) / 1.4; let lift = 0;
+      if (c < 0.15) sq = 1 - M.squash * Math.sin(c / 0.15 * Math.PI);
+      else if (c < 0.75) { const k = (c - 0.15) / 0.6; lift = Math.sin(k * Math.PI) * 0.8; sq = 1 + M.squash * 0.5 * Math.sin(k * Math.PI) }
+      else sq = 1 - M.squash * 0.7 * Math.sin((c - 0.75) / 0.25 * Math.PI);
+      const air = lift > 0.05 ? 1 : 0; py = lift;
+      legX[0] = legX[1] = 0.6 * air; armZ[0] = -0.6 * air; armZ[1] = 0.6 * air; hx = -0.12 * air;
+    }
+
+    if (!reduced && M.blink) {
+      f.blinkIn -= dt;
+      if (f.blinkIn <= 0) { f.blinkT = 0; f.blinkIn = Math.random() < 0.22 ? 0.28 : 2.2 + Math.random() * 3.2 }
+      if (f.blinkT >= 0) { f.blinkT += dt; const q = f.blinkT / 0.17; if (q >= 1) f.blinkT = -1; else lid = Math.max(lid, Math.sin(q * Math.PI)) }
+    }
+
+    u.rig.position.set(px, py, 0); u.rig.rotation.set(rx, ry, rz); u.rig.scale.set(1 / Math.sqrt(sq), sq, 1 / Math.sqrt(sq));
+    const b = breath * M.bob; u.torso.scale.set(1 + b * 0.5, 1 + b * 0.25, 0.86 * (1 + b * 0.9));
+    u.head.position.y = u.headY + hLift; u.head.rotation.set(hx, hy, hz);
+    u.arms.forEach((a, i) => { a.rotation.x = armX[i]; a.rotation.z = a.userData.rest * spreadMul + armZ[i] });
+    u.legs.forEach((l, i) => { l.rotation.x = legX[i] });
+    for (const l of u.lids) { l.scale.y = Math.max(0.001, lid); l.visible = lid > 0.02 }
+    u.glass.emissiveIntensity = u.glow + glow;
+    for (const bb of u.bubbles.children) {
+      const d = bb.userData;
+      const sc = bubbleP < 0 ? 0 : backOut((bubbleP - 0.22 - d.i * 0.08) / 0.1) * (1 - smooth((bubbleP - 0.84) / 0.1));
+      bb.scale.setScalar(Math.max(0.0001, sc * d.r)); bb.position.y = d.y0 + Math.sin(t * 2 + d.r) * 0.01 * sc;
+    }
+
+    if (f.sp.motion.chimneySmoke && u.chimneyTop && !reduced && !LINEUP.has(view)) {
+      f.acc = (f.acc || 0) + dt;
+      if (f.acc > 0.35) { f.acc = 0; const p = new THREE.Mesh(puffGeo, smokeMat); p.position.copy(u.chimneyTop); u.head.add(p); f.puffs.push({ p, age: 0 }) }
+      for (const pf of f.puffs) { pf.age += dt; pf.p.position.y += dt * 0.25; pf.p.position.x += dt * 0.06; pf.p.scale.setScalar(1 + pf.age * 1.6) }
+      f.puffs = f.puffs.filter(pf => { if (pf.age > 1.6) { u.head.remove(pf.p); return false } return true });
+    }
+  }
+  controls.update();
+  effect.enabled = figures.some(f => f.sp.look.outline);
+  if (figures[0]?.sp.look.outline) effect.render(scene, camera); else renderer.render(scene, camera);
+  requestAnimationFrame(animate);
+}
+
+/* ---------- hud buttons ---------- */
+function bindSeg(attr, apply) {
+  document.querySelectorAll(`[data-${attr}]`).forEach(b => b.addEventListener("click", () => {
+    document.querySelectorAll(`[data-${attr}]`).forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+    apply(b.dataset[attr]);
+  }));
+}
+bindSeg("view", v => { view = v; if (v === "compare" && !compareIds.size) toast("Tick variants below to compare them with the current one"); rebuild(); placeCamera(true) });
+bindSeg("cam", c => { cam = c; placeCamera(true) });
+bindSeg("anim", a => { anim = a });
+
+/* ---------- variants ---------- */
+function renderVariants() {
+  const host = $("vList");
+  if (!variants.length) { host.innerHTML = `<p class="empty">No variants yet. Shape one below and save it.</p>`; return }
+  host.innerHTML = "";
+  for (const v of variants) {
+    const el = document.createElement("div"); el.className = "variant" + (v.id === chosenId ? " chosen" : "");
+    el.innerHTML = `<span class="dot"></span><span class="nm"></span><span class="acts"><label class="cmp"><input type="checkbox"> compare</label><button class="btn" data-a="load">Load</button><button class="btn" data-a="choose"></button><button class="btn" data-a="del" aria-label="Delete">✕</button></span>`;
+    el.querySelector(".dot").style.background = v.spec.look.colour;
+    el.querySelector(".nm").textContent = v.name + (v.id === chosenId ? " · chosen" : "");
+    const cb = el.querySelector("input"); cb.checked = compareIds.has(v.id);
+    cb.addEventListener("change", () => { cb.checked ? compareIds.add(v.id) : compareIds.delete(v.id); if (view === "compare") rebuild() });
+    el.querySelector('[data-a="load"]').addEventListener("click", () => { spec = normalize(v.spec); rebuild(); toast("Loaded " + v.name) });
+    const ch = el.querySelector('[data-a="choose"]'); ch.textContent = v.id === chosenId ? "Chosen" : "Choose";
+    ch.addEventListener("click", () => choose(v.id));
+    el.querySelector('[data-a="del"]').addEventListener("click", () => removeVariant(v.id));
+    host.appendChild(el);
+  }
+}
+async function saveVariant() {
+  const name = $("vName").value.trim() || `Variant ${variants.length + 1}`;
+  const v = { id: "v" + Date.now().toString(36), name, spec: structuredClone(spec), savedAt: new Date().toISOString() };
+  $("vName").value = "";
+  if (db) { try { await db.collection("variants").doc(v.id).set({ name: v.name, spec: v.spec, savedAt: v.savedAt }); toast("Saved " + name) } catch { toast("Could not save; try again") } }
+  else { variants.push(v); lsSave(); renderVariants(); toast("Saved in this browser only") }
+}
+async function removeVariant(id) {
+  if (db) { try { await db.collection("variants").doc(id).delete(); if (chosenId === id) await db.doc("choice/current").delete() } catch { toast("Could not delete") } }
+  else { variants = variants.filter(v => v.id !== id); if (chosenId === id) chosenId = null; lsSave(); renderVariants() }
+  compareIds.delete(id);
+}
+async function choose(id) {
+  const v = variants.find(x => x.id === id); if (!v) return;
+  if (db) { try { await db.doc("choice/current").set({ variantId: id, name: v.name, spec: v.spec, chosenAt: new Date().toISOString() }); toast(v.name + " marked as chosen") } catch { toast("Could not save the choice") } }
+  else { chosenId = id; lsSave(); renderVariants(); toast(v.name + " chosen (this browser only)") }
+}
+function lsSave() { try { localStorage.setItem("house-head-lab", JSON.stringify({ variants, chosenId })) } catch {} }
+function lsLoad() { try { const d = JSON.parse(localStorage.getItem("house-head-lab") || "{}"); variants = d.variants || []; chosenId = d.chosenId || null } catch {} }
+
+$("saveV").addEventListener("click", saveVariant);
+$("vName").addEventListener("keydown", e => { if (e.key === "Enter") saveVariant() });
+$("copySpec").addEventListener("click", async () => {
+  const text = JSON.stringify({ base: DEFAULT, presets: PRESETS, selected: PALETTE.indexOf(spec.look.colour) }, null, 2);
+  try { await navigator.clipboard.writeText(text); toast("Spec copied") } catch { toast("Copy blocked by this view") }
+});
+$("reset").addEventListener("click", () => { spec = presetSpec(0); rebuild() });
+
+/* ---------- boot ---------- */
+buildControls(); spec = presetSpec(0);
+{
+  const row = document.createElement("div"); row.className = "row";
+  row.innerHTML = `<span class="note" style="width:100%">Play an idle act now</span>` + Object.keys(ACTS).map(a => `<button class="btn" data-act="${a}">${a[0].toUpperCase() + a.slice(1)}</button>`).join("");
+  row.querySelectorAll("[data-act]").forEach(b => b.addEventListener("click", () => playAct(b.dataset.act)));
+  $("f-motion").appendChild(row);
+}
+resize(); rebuild(); placeCamera(true); animate();
+(async () => {
+  try { db = await window.claude?.use?.("db") } catch { db = null }
+  if (!db) { lsLoad(); renderVariants(); $("store").textContent = "Variants are kept in this browser only."; return }
+  $("store").textContent = "Variants save to this page, and Claude can read the chosen one.";
+  db.collection("variants").onSnapshot(snap => {
+    variants = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (a.savedAt || "").localeCompare(b.savedAt || ""));
+    renderVariants(); if (view === "compare") rebuild();
+  }, () => { $("store").textContent = "Lost the connection to saved variants." });
+  db.doc("choice/current").onSnapshot(s => { chosenId = s.exists ? s.data().variantId : null; renderVariants() });
+})();
+</script>
+
+</body></html>

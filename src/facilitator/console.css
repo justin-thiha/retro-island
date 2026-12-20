@@ -1,0 +1,315 @@
+/* T78's console, built to art/facilitator/lab.html (layout C, .console rules). Buttons, checks,
+   lines and the confirm come from commandBar.css; colours and type from board.css. */
+
+.console {
+  position: fixed;
+  inset: 0;
+  overflow: auto;
+  background: #f6f2e7;
+  display: grid;
+  grid-template-rows: 44px 1fr;
+  min-height: 600px;
+  color: var(--ink);
+  font: 15px/1.4 var(--body);
+}
+
+.console h3 {
+  font: 600 16px var(--display);
+  margin: 0;
+}
+
+.console-chrome {
+  background: #d9d3c2;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px;
+  border-bottom: 3px solid var(--ink);
+  font-size: 13px;
+}
+
+.console-tab {
+  background: #f6f2e7;
+  border: 2px solid var(--ink);
+  border-bottom: 0;
+  border-radius: 10px 10px 0 0;
+  padding: 6px 14px;
+  margin-top: 10px;
+  font: 600 13px var(--body);
+}
+
+.console-tab.off {
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.console-hint {
+  margin-left: auto;
+  color: var(--muted);
+}
+
+.console-cols {
+  display: grid;
+  grid-template-columns: 270px 1fr 310px;
+  gap: 16px;
+  padding: 16px;
+  min-height: 0;
+}
+
+.console-pane {
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: auto;
+  min-height: 0;
+}
+
+.console-waiting {
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+
+.console-waiting .console-pane {
+  max-width: 520px;
+}
+
+.console-waiting p {
+  margin: 0;
+}
+
+/* Agenda */
+.console-agenda {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.console-ag {
+  display: grid;
+  grid-template-columns: 26px 1fr auto;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 8px;
+  border-radius: 10px;
+  font-size: 14px;
+  border: 2px solid transparent;
+}
+
+.console-ag.now {
+  background: var(--sun);
+  border-color: var(--ink);
+}
+
+.console-n {
+  width: 24px;
+  height: 24px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: 2px solid var(--ink);
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 700;
+  background: #fff;
+}
+
+.console-ag.past .console-n {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.console-m {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.console [data-agenda-status] {
+  margin-top: 4px;
+}
+
+.console-thumb {
+  margin-top: auto;
+  border: 3px solid var(--ink);
+  border-radius: 12px;
+  aspect-ratio: 16 / 10;
+  flex: none;
+  background-size: cover;
+  background-position: center;
+  position: relative;
+}
+
+.console-thumb span {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  background: var(--paper);
+  border: 2px solid var(--ink);
+  border-radius: 8px;
+  padding: 2px 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+/* Run sheet */
+.console-sheet {
+  gap: 14px;
+}
+
+.console-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: end;
+  gap: 12px;
+}
+
+.console-title {
+  font: 600 30px/1.1 var(--display);
+  margin: 2px 0 0;
+}
+
+.console-timer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.console-timer .command-time {
+  font-size: 34px;
+  margin-right: auto;
+}
+
+.console-timer .btn {
+  min-height: 34px;
+  padding: 0 10px;
+  font-size: 13px;
+}
+
+.console-say {
+  font-size: 15px;
+}
+
+.console-checks,
+.console-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.console-actions {
+  margin-top: auto;
+  align-items: start;
+}
+
+.console .btn.big {
+  min-height: 50px;
+  font-size: 16px;
+  padding: 0 18px;
+  width: 100%;
+  justify-content: center;
+}
+
+.console .command-irr .btn.big {
+  align-self: stretch;
+}
+
+.console-feed {
+  font-size: 13.5px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--muted);
+  border-top: 2px solid #d9d4c4;
+  padding-top: 8px;
+  min-height: 2.5em;
+}
+
+.console-feed b {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Room */
+.console-people {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.console-person {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  background: #fff;
+  border: 2px solid var(--ink);
+  border-radius: 10px;
+  padding: 4px 6px 4px 8px;
+}
+
+.console-person .btn {
+  min-height: 28px;
+  padding: 0 8px;
+  font-size: 12.5px;
+  border-width: 2px;
+  margin-left: auto;
+}
+
+.console-menu {
+  padding: 6px 0 2px 8px;
+}
+
+.console-more {
+  align-self: flex-start;
+  border: 0;
+  background: none;
+  padding: 0;
+}
+
+.console-tools {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.console-tools > .btn,
+.console-grid .btn {
+  justify-content: center;
+}
+
+.console-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.console-tools .command-irr .btn {
+  align-self: stretch;
+  justify-content: center;
+}
+
+/* A confirm over the console, as in the lab. */
+.console-scrim {
+  position: fixed;
+  inset: 0;
+  background: rgba(29, 36, 51, 0.35);
+}
+
+.console-dialog {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(600px, calc(100vw - 32px));
+}

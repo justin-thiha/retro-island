@@ -1,0 +1,7 @@
+**
+!package.json
+!package-lock.json
+!server
+!src
+!art/island/look.json
+!scripts/build-room.mjs

@@ -1,0 +1,159 @@
+.gather {
+  container-type: inline-size;
+  display: grid;
+  gap: 12px;
+}
+
+.gather-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.gather-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+@container (min-width: 400px) {
+  .gather-columns {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.gather-column {
+  display: grid;
+  gap: 10px;
+  padding: 0 8px 8px;
+  border: 3px solid var(--ink);
+  border-radius: 14px;
+  background: #fff;
+}
+
+.gather-column h3 {
+  margin: 0 -8px;
+  padding: 8px 10px;
+  border-radius: 10px 10px 0 0;
+  background: var(--col);
+  box-shadow: inset 0 -3px 0 var(--shade);
+  color: #fff;
+  font-family: var(--display);
+  font-weight: 600;
+  font-size: 16px;
+}
+
+.gather-cards {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.gather-cards:empty {
+  display: none;
+}
+
+.gather-card {
+  display: grid;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--col);
+  box-shadow: 0 3px 0 var(--shade);
+  color: #fff;
+}
+
+.gather-card.pending {
+  background: var(--paper);
+  border: 2px dashed var(--col);
+  box-shadow: none;
+  color: var(--ink);
+}
+
+.gather-text {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.gather-status {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.gather-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.gather .btn.small {
+  min-height: 32px;
+  padding: 0 10px;
+  border-width: 2px;
+  border-radius: 9px;
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.gather .btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.gather-field {
+  display: grid;
+  gap: 4px;
+}
+
+.gather-field textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 58px;
+  padding: 6px 8px;
+  border: 2px solid var(--ink);
+  border-radius: 9px;
+  background: #fff;
+  color: var(--ink);
+  font: 14px/1.35 var(--body);
+  resize: vertical;
+}
+
+.gather-field textarea:disabled {
+  background: var(--paper);
+  cursor: not-allowed;
+}
+
+.gather-count {
+  margin: 0;
+  text-align: right;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.gather-card:not(.pending) .gather-count {
+  color: #fff;
+}
+
+.gather-face-down {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.gather-tile {
+  width: 26px;
+  height: 34px;
+  box-sizing: border-box;
+  border: 2px solid var(--ink);
+  border-radius: 6px;
+  background: repeating-linear-gradient(45deg, var(--shade) 0 4px, var(--col) 4px 8px);
+}

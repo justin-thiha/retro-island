@@ -1,0 +1,307 @@
+{
+  "version": 1,
+  "name": "Big Walk bold",
+  "chosen": "2026-10-07",
+  "source": "art/island/lab.html is the page this look was set in. Where this file and the lab disagree, the lab wins and this file is the bug.",
+  "units": "Colours are sRGB hex. Distances are metres in the game's world space (src/world/ground). Minutes are retro minutes, 0 to 60.",
+  "palette": {
+    "sand": "#FFD98A",
+    "wetSand": "#F0BE66",
+    "grassLow": "#78CC5C",
+    "grassMid": "#66C04F",
+    "grassHigh": "#55B046",
+    "alpine": "#A3D86A",
+    "cliff": "#A58BC4",
+    "snow": "#FFFFFF",
+    "path": "#FFE9B8",
+    "sea": "#2DB3D3",
+    "shallows": "#6EDCCF",
+    "foliage": "#4FB85A",
+    "foliageDark": "#2E9A57",
+    "trunk": "#8A5638",
+    "rock": "#9C8AAF",
+    "wood": "#B5774A",
+    "card": "#FFFDF5",
+    "flame": "#FFB31F",
+    "ember": "#FF6A2B",
+    "flag": "#FF6B8B",
+    "cave": "#2E2440",
+    "wentWell": "#4CC37A",
+    "improve": "#FF7A5C",
+    "question": "#4AA8F0",
+    "candyPink": "#FF7EB9",
+    "candyBlush": "#FFB0D6",
+    "candyPurple": "#A57BE8",
+    "candyLilac": "#C9A6F5",
+    "candyTeal": "#2FCFC1",
+    "candyMint": "#7BE8C8",
+    "candyOrange": "#FF9846",
+    "candyYellow": "#FFD84A"
+  },
+  "shading": {
+    "toonSteps": 2,
+    "shadowFloor": 0.55,
+    "ambient": 1.1,
+    "sun": 1.9,
+    "gradientMap": [
+      140,
+      255
+    ],
+    "notes": "One MeshToonMaterial-style ramp for every surface: terrain, kit pieces and the character. gradientMap is the ramp's texel values (nearest filter). ambient is the hemisphere light intensity, sun the directional light at full day."
+  },
+  "outline": {
+    "props": true,
+    "terrain": true,
+    "thickness": 0.006,
+    "widthPx": 1.5,
+    "farWidthPx": 0.6,
+    "thinFrom": 20,
+    "thinTo": 160,
+    "colour": "#1E2430",
+    "notes": "thickness is three.js OutlineEffect's inverted-hull factor, which the lab uses. The game draws the same hull in screen space: widthPx is the ink width in CSS pixels (multiplied by the device pixel ratio) for anything nearer than thinFrom metres, easing to farWidthPx at thinTo metres and beyond, so far silhouettes thin out instead of growing into halos. A postprocessing edge pass should match that weight and ink. props covers kit pieces, plants, clouds and characters; terrain covers the ground's silhouette against the sky and sea. Water, sky and flames are never outlined."
+  },
+  "sky": {
+    "dawn": {
+      "top": "#5C8FE0",
+      "horizon": "#FFC2A8",
+      "sun": "#FF9E6B"
+    },
+    "day": {
+      "top": "#3DA9F2",
+      "horizon": "#BDE9FA",
+      "sun": "#FFF1C9"
+    },
+    "golden": {
+      "top": "#5872CF",
+      "horizon": "#FFB066",
+      "sun": "#FF7F3A"
+    },
+    "fogNear": 120,
+    "fogFar": 420,
+    "sunSize": 0.016,
+    "clouds": true,
+    "keys": {
+      "dawn": 0,
+      "day": 30,
+      "golden": 60
+    },
+    "notes": "Colours interpolate linearly dawn to day over minutes 0 to 30 and day to golden over 30 to 60. Fog colour is the horizon colour at that minute; fog runs linear from fogNear to fogFar."
+  },
+  "light": {
+    "sunPath": "t = minute / 60; elevation = 7 + 53 sin(pi t) - 4 t degrees; azimuth = 140 - 200 t degrees, with direction (cos e cos a, sin e, cos e sin a). The sun rises over the beach and sets beyond the summit side.",
+    "sunIntensity": "shading.sun * (0.75 + 0.25 sin(pi t))",
+    "sunColour": "sky sun colour at that minute, mixed 35 percent toward white",
+    "hemisphere": "sky colour = zenith mixed 55 percent toward white; ground colour = horizon mixed 50 percent toward palette.grassMid"
+  },
+  "terrainBands": [
+    {
+      "role": "shallows",
+      "when": "height < -1.3 (seen through the sea)"
+    },
+    {
+      "role": "wetSand",
+      "when": "height < 0.25"
+    },
+    {
+      "role": "sand",
+      "when": "height < 0.9"
+    },
+    {
+      "role": "snow",
+      "when": "height > 31"
+    },
+    {
+      "role": "cliff",
+      "when": "normal.y < 0.74 and height > 7"
+    },
+    {
+      "role": "alpine",
+      "when": "height > 19"
+    },
+    {
+      "role": "grassLow | grassMid | grassHigh",
+      "when": "otherwise, by k = sin(0.7x) cos(0.9z): > 0.3, > -0.3, else"
+    },
+    {
+      "note": "Each triangle is flat shaded and its lightness jittered by up to 3.5 percent; sand bands included, shallows and snow excluded."
+    }
+  ],
+  "trees": {
+    "crowns": [
+      "candyPink",
+      "candyBlush",
+      "candyPurple",
+      "candyLilac",
+      "candyTeal",
+      "candyMint",
+      "candyOrange",
+      "candyYellow"
+    ],
+    "notes": "Every tree's crown (round and pine alike) takes one of these palette roles, picked per tree by a seeded draw, so the island always grows the same candy forest. Trunks stay trunk. Per tree kind the trunks are one instanced draw and the crowns another, tinted per tree by an instance colour, under the same toon ramp and ink as every prop."
+  },
+  "sea": {
+    "role": "sea",
+    "opacity": 0.84
+  },
+  "horizonIslands": {
+    "notes": "Low-poly islands on the horizon, beyond the main island's terrain square (every footprint stays outside |x| and |z| of 142). Each is a rounded cone of the terrain heightfield, peak metres above the sea plane at its centre, falling to the sea floor at r, painted with the same terrainBands and outlined like the terrain. trees is how many round trees grow on it. They are always visible; the sea only lets players swim out to them once the retro reaches the summit.",
+    "seaFloor": -2.2,
+    "islands": [
+      {
+        "name": "Gull Key",
+        "x": 20,
+        "z": 215,
+        "r": 30,
+        "peak": 9,
+        "trees": 6
+      },
+      {
+        "name": "Long Shoal",
+        "x": 220,
+        "z": 70,
+        "r": 26,
+        "peak": 7,
+        "trees": 4
+      },
+      {
+        "name": "Far Crag",
+        "x": -215,
+        "z": -40,
+        "r": 34,
+        "peak": 12,
+        "trees": 7
+      },
+      {
+        "name": "Low Sand",
+        "x": 120,
+        "z": -205,
+        "r": 24,
+        "peak": 6,
+        "trees": 3
+      },
+      {
+        "name": "Little Hump",
+        "x": -170,
+        "z": 175,
+        "r": 22,
+        "peak": 8,
+        "trees": 4
+      }
+    ]
+  },
+  "whirlpool": {
+    "notes": "The way out of the retro, in the deep water nearest the summit stop (the game finds the spot). A low-poly funnel of rings narrowing and sinking to its throat, each ring turned twist radians further than the one above, striped in foam along the spiral and darkening from water to throat. The sea has a hole where it turns. radius is the rim in metres, core how close to the centre a swimmer must stroke to dive, depth how far the throat sits below the sea plane (above the sea floor), spin its turn in radians per second. Like all water it has no ink.",
+    "radius": 7,
+    "core": 1.6,
+    "depth": 1.8,
+    "twist": 2.4,
+    "spin": 1.3,
+    "water": "sea",
+    "foam": "snow",
+    "throat": "cave"
+  },
+  "shed": {
+    "notes": "A little tool shed off the trail west of the signposts, clear of the line players walk from the beach spawn, its door turned to face the nearest trail point. Sizes are metres: the walls' footprint and height, how far the roof's ridge rises above them and how far the roof overhangs. It stands on a stone footing that reaches into the slope, and blocks the player like a rock.",
+    "x": -46,
+    "z": 30,
+    "width": 3.2,
+    "depth": 2.6,
+    "wall": 2.2,
+    "ridge": 1.3,
+    "overhang": 0.3,
+    "walls": "wood",
+    "roof": "flag",
+    "door": "trunk",
+    "trim": "card",
+    "footing": "rock"
+  },
+  "stations": {
+    "fire": {
+      "name": "Campfire",
+      "phase": "context",
+      "minutes": [
+        0,
+        5
+      ],
+      "studyMinute": 2.5,
+      "reference": "stations/fire.png",
+      "props": "Stone ring, log teepee and flame, four log benches, mood logs in player colours"
+    },
+    "signs": {
+      "name": "Signposts",
+      "phase": "review",
+      "minutes": [
+        5,
+        10
+      ],
+      "studyMinute": 7.5,
+      "reference": "stations/signs.png",
+      "props": "One signpost per previous action: post in wood, arrow boards in card; a knocked-down post means done"
+    },
+    "meadow": {
+      "name": "Monoliths",
+      "phase": "gather",
+      "minutes": [
+        10,
+        20
+      ],
+      "studyMinute": 15.0,
+      "reference": "stations/meadow.png",
+      "props": "Three giant rounded monoliths in wentWell, improve and question on rock plinths, face-down card blocks banded in their colour"
+    },
+    "stack": {
+      "name": "Stacking ground",
+      "phase": "cluster",
+      "minutes": [
+        20,
+        30
+      ],
+      "studyMinute": 25.0,
+      "reference": "stations/stack.png",
+      "props": "One tower of card blocks per theme; height is the signal"
+    },
+    "ridge": {
+      "name": "Ridge",
+      "phase": "vote",
+      "minutes": [
+        30,
+        50
+      ],
+      "studyMinute": 40.0,
+      "reference": "stations/ridge.png",
+      "props": "A brazier per discussed topic (flame shrinks as it burns down), pebble piles in card, the parking cave mouth in cave set into a rock",
+      "cave": {
+        "notes": "The parking cave rock, in metres from the ridge stop: its centre beside the trail on the side away from the crystal, its mouth (yaw radians, facing +z when 0) turned to the trail, its kit scale, and the radius it blocks. Benches that would stand inside it are left out.",
+        "x": -6.1,
+        "z": -4.6,
+        "yaw": 0.93,
+        "scale": [
+          7.5,
+          6.5,
+          6.5
+        ],
+        "r": 3.4
+      }
+    },
+    "summit": {
+      "name": "Summit",
+      "phase": "actions",
+      "minutes": [
+        50,
+        60
+      ],
+      "studyMinute": 55.0,
+      "reference": "stations/summit.png",
+      "props": "Stone cairn, one flag per action in flag cloth on wood poles, the facilitator compass on a rock plinth"
+    }
+  },
+  "references": {
+    "island": "island.png",
+    "trail": "trail.png",
+    "sky": [
+      "sky-00.png",
+      "sky-30.png",
+      "sky-60.png"
+    ]
+  }
+}

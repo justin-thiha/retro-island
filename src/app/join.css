@@ -1,0 +1,95 @@
+.join {
+  box-sizing: border-box;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: #9fd4ef;
+  font: 16px/1.4 system-ui, sans-serif;
+  color: #2b2a33;
+}
+.join form, .join .closed {
+  width: min(100%, 420px);
+  display: grid;
+  gap: 16px;
+  padding: 24px;
+  border-radius: 16px;
+  background: #fff8ee;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.12);
+}
+.join h1 { margin: 0; font-size: 24px; }
+.join label, .join legend { font-weight: 600; }
+.join input[type='text'] {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 6px;
+  padding: 10px 12px;
+  border: 2px solid #c8c0b4;
+  border-radius: 8px;
+  font: inherit;
+}
+.join fieldset { margin: 0; padding: 0; border: 0; }
+.join .swatches {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 8px;
+  margin-top: 8px;
+}
+.join .swatches input {
+  appearance: none;
+  margin: 0;
+  aspect-ratio: 1;
+  width: 100%;
+  border-radius: 50%;
+  border: 2px solid rgb(0 0 0 / 0.15);
+  cursor: pointer;
+}
+.join .swatches input:checked { border: 3px solid #2b2a33; }
+.join .swatches input:disabled { opacity: 0.2; cursor: not-allowed; }
+.join .closed h1 + p { margin: 0; }
+.join input:focus-visible, .join button:focus-visible {
+  outline: 3px solid #3d6fd9;
+  outline-offset: 2px;
+}
+.join button {
+  padding: 12px;
+  border: 0;
+  border-radius: 8px;
+  background: #2b2a33;
+  color: #fff;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.join button:disabled { opacity: 0.5; cursor: not-allowed; }
+.join .hint { margin: 0; font-size: 14px; color: #5b5866; overflow-wrap: anywhere; }
+.join .fac-link {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 2px dashed #a3261b;
+  border-radius: 8px;
+}
+.join .fac-link h2 { margin: 0; font-size: 16px; }
+.join .fac-link p { margin: 0; font-size: 14px; }
+.join .fac-link code { font-size: 13px; overflow-wrap: anywhere; user-select: all; }
+.join .room-link { display: grid; gap: 8px; }
+.join .room-link .hint:empty { display: none; }
+.join .secondary,
+.join .fac-link button { background: #fff; color: #2b2a33; border: 2px solid #2b2a33; }
+.join .error { margin: 0; color: #a3261b; font-weight: 600; }
+.room-status {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: #fff8ee;
+  font: 600 14px system-ui, sans-serif;
+  color: #2b2a33;
+}
+.join input.initials { width: 6ch; text-transform: uppercase; }
+.join input[aria-invalid='true'] { border-color: #b3261e; }
+.join .field-hint { display: block; margin-top: 4px; font-weight: 400; font-size: 14px; color: #5c574f; }

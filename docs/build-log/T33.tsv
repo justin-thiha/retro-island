@@ -1,0 +1,8 @@
+ts	phase	decision	why	evidence	result
+2026-10-07T06:52:00Z	T33	start	look-dev runs before T19; T32 is chosen so the island is judged with the character in it	tickets.md T33	started
+2026-10-07T06:52:00Z	T33	lab runs on the real terrain, not a stand-in	the look has to hold on the actual slopes, bands and trail the game ships	art/island/lab.html ports src/world/ground/procedural.ts	twelve house-heads, two per station
+2026-10-07T06:52:00Z	T33	four starting directions plus side-by-side compare	choosing between directions is faster than tuning one from blank	art/island/lab.html DIRECTIONS	Peak pastel, Big Walk bold, Storybook dusk, Current build
+2026-10-07T07:09:00Z	T33	chose Big Walk bold	The maintainer judged it the best of the four in the lab	art/island/look.json	two toon steps, heavy ink outline, saturated palette
+2026-10-07T07:20:00Z	T33	island ramp and outline also shade the character	one shader across the world; spec.json toonSteps describes the T32 lab only	art/island/README.md	T31 prompt updated
+2026-10-07T07:20:00Z	T33	terrain outline kept on	the look was chosen with its slope lines visible; T19 limits it to the silhouette if the edge pass draws them too heavily	art/island/stations/meadow.png	noted in README
+2026-10-07T07:25:00Z	T33	done	hand-off committed	art/island/	elapsed 38m, interventions 1

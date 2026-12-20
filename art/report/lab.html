@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Report look-dev</title>
+  </head>
+  <body>
+    <script type="module">
+      // Shows the file a facilitator downloads, built by the game's own code. ?empty for a retro with nothing in it.
+      import { reportFile } from '/src/report/reportFile.ts';
+      import { EMPTY, SAMPLE } from './sample.ts';
+      const html = reportFile(location.search === '?empty' ? EMPTY : SAMPLE);
+      document.open();
+      document.write(html);
+      document.close();
+    </script>
+  </body>
+</html>

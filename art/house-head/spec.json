@@ -1,0 +1,360 @@
+{
+  "version": 3,
+  "source": "art/house-head/lab.html (buildCharacter builds the mesh, animate drives every motion). Where this file and the lab disagree, the lab wins and this file is the bug.",
+  "units": "Scene units are metres. Origin at the ground between the feet, +Y up, +Z is the face.",
+  "base": {
+    "version": 3,
+    "body": {
+      "height": 0.41,
+      "width": 0.4,
+      "legLength": 0.17,
+      "armLength": 0.32,
+      "limbThickness": 0.08,
+      "belly": 0.09,
+      "stance": 0.19,
+      "armSpread": 0.42,
+      "shoes": false
+    },
+    "house": {
+      "width": 0.64,
+      "height": 0.41,
+      "depth": 0.64,
+      "roofPitch": 0.49,
+      "roofOverhang": 0.09,
+      "roofThickness": 0.105,
+      "chimney": true,
+      "chimneyX": 0.34,
+      "chimneyHeight": 0.15,
+      "bevel": 0.07
+    },
+    "face": {
+      "eyeStyle": "square",
+      "eyeSize": 0.12,
+      "eyeSpacing": 0.49,
+      "eyeHeight": 0.63,
+      "mullions": true,
+      "doorStyle": "round",
+      "doorWidth": 0.15,
+      "doorHeight": 0.155,
+      "knob": true
+    },
+    "look": {
+      "colour": "#F9E08B",
+      "roofShade": 0.43,
+      "trim": "#FFF8EE",
+      "glow": 0.16,
+      "toonSteps": 3,
+      "outline": true
+    },
+    "motion": {
+      "bob": 0.04,
+      "stride": 0.65,
+      "squash": 0.25,
+      "chimneySmoke": true,
+      "tilt": 0.33,
+      "acts": true,
+      "actGap": 4,
+      "blink": true
+    }
+  },
+  "variable": [
+    "look.colour",
+    "face.eyeStyle",
+    "face.doorStyle",
+    "look.trim",
+    "house.chimneyX",
+    "look.glow"
+  ],
+  "options": {
+    "eyeStyle": [
+      "square",
+      "round",
+      "arched"
+    ],
+    "doorStyle": [
+      "arched",
+      "square",
+      "round"
+    ],
+    "trim": {
+      "cream": "#FFF8EE",
+      "white": "#FFFFFF",
+      "charcoal": "#3D3A4B",
+      "brown": "#8A5A3C"
+    }
+  },
+  "presets": [
+    {
+      "id": 1,
+      "name": "butter",
+      "colour": "#F9E08B",
+      "eyeStyle": "square",
+      "doorStyle": "round",
+      "trim": "#FFF8EE",
+      "trimName": "cream",
+      "chimneyX": 0.34,
+      "glow": 0.16,
+      "triangles": 2472
+    },
+    {
+      "id": 2,
+      "name": "pink",
+      "colour": "#F7B6C8",
+      "eyeStyle": "round",
+      "doorStyle": "arched",
+      "trim": "#FFFFFF",
+      "trimName": "white",
+      "chimneyX": -0.3,
+      "glow": 0.4,
+      "triangles": 2816
+    },
+    {
+      "id": 3,
+      "name": "mint",
+      "colour": "#A8E6C4",
+      "eyeStyle": "arched",
+      "doorStyle": "square",
+      "trim": "#8A5A3C",
+      "trimName": "brown",
+      "chimneyX": 0.12,
+      "glow": 0.25,
+      "triangles": 2756
+    },
+    {
+      "id": 4,
+      "name": "lavender",
+      "colour": "#C9B8F0",
+      "eyeStyle": "round",
+      "doorStyle": "round",
+      "trim": "#3D3A4B",
+      "trimName": "charcoal",
+      "chimneyX": -0.12,
+      "glow": 0.6,
+      "triangles": 2808
+    },
+    {
+      "id": 5,
+      "name": "peach",
+      "colour": "#FBC49A",
+      "eyeStyle": "arched",
+      "doorStyle": "arched",
+      "trim": "#8A5A3C",
+      "trimName": "brown",
+      "chimneyX": 0.3,
+      "glow": 0.3,
+      "triangles": 2848
+    },
+    {
+      "id": 6,
+      "name": "sky",
+      "colour": "#A9D8F5",
+      "eyeStyle": "square",
+      "doorStyle": "arched",
+      "trim": "#FFFFFF",
+      "trimName": "white",
+      "chimneyX": -0.25,
+      "glow": 0.1,
+      "triangles": 2480
+    },
+    {
+      "id": 7,
+      "name": "coral",
+      "colour": "#F4A6A6",
+      "eyeStyle": "round",
+      "doorStyle": "square",
+      "trim": "#FFF8EE",
+      "trimName": "cream",
+      "chimneyX": 0.22,
+      "glow": 0.45,
+      "triangles": 2724
+    },
+    {
+      "id": 8,
+      "name": "lime",
+      "colour": "#B9E3A0",
+      "eyeStyle": "square",
+      "doorStyle": "square",
+      "trim": "#3D3A4B",
+      "trimName": "charcoal",
+      "chimneyX": -0.32,
+      "glow": 0.2,
+      "triangles": 2388
+    },
+    {
+      "id": 9,
+      "name": "apricot",
+      "colour": "#FFD6A5",
+      "eyeStyle": "round",
+      "doorStyle": "arched",
+      "trim": "#8A5A3C",
+      "trimName": "brown",
+      "chimneyX": 0.05,
+      "glow": 0.7,
+      "triangles": 2816
+    },
+    {
+      "id": 10,
+      "name": "baby blue",
+      "colour": "#BDE0FE",
+      "eyeStyle": "arched",
+      "doorStyle": "round",
+      "trim": "#3D3A4B",
+      "trimName": "charcoal",
+      "chimneyX": 0.32,
+      "glow": 0.35,
+      "triangles": 2840
+    },
+    {
+      "id": 11,
+      "name": "lilac",
+      "colour": "#E4C1F9",
+      "eyeStyle": "square",
+      "doorStyle": "arched",
+      "trim": "#FFF8EE",
+      "trimName": "cream",
+      "chimneyX": -0.05,
+      "glow": 0.55,
+      "triangles": 2480
+    },
+    {
+      "id": 12,
+      "name": "bubblegum",
+      "colour": "#FFC8DD",
+      "eyeStyle": "arched",
+      "doorStyle": "round",
+      "trim": "#FFFFFF",
+      "trimName": "white",
+      "chimneyX": 0.2,
+      "glow": 0.15,
+      "triangles": 2840
+    },
+    {
+      "id": 13,
+      "name": "sage",
+      "colour": "#CDEAC0",
+      "eyeStyle": "round",
+      "doorStyle": "square",
+      "trim": "#8A5A3C",
+      "trimName": "brown",
+      "chimneyX": -0.2,
+      "glow": 0.4,
+      "triangles": 2724
+    },
+    {
+      "id": 14,
+      "name": "blush",
+      "colour": "#FDE2E4",
+      "eyeStyle": "square",
+      "doorStyle": "round",
+      "trim": "#3D3A4B",
+      "trimName": "charcoal",
+      "chimneyX": 0.15,
+      "glow": 0.8,
+      "triangles": 2472
+    },
+    {
+      "id": 15,
+      "name": "aqua",
+      "colour": "#A0E7E5",
+      "eyeStyle": "arched",
+      "doorStyle": "square",
+      "trim": "#FFF8EE",
+      "trimName": "cream",
+      "chimneyX": -0.34,
+      "glow": 0.25,
+      "triangles": 2756
+    },
+    {
+      "id": 16,
+      "name": "sand",
+      "colour": "#D7C4A3",
+      "eyeStyle": "round",
+      "doorStyle": "round",
+      "trim": "#8A5A3C",
+      "trimName": "brown",
+      "chimneyX": 0.34,
+      "glow": 0.5,
+      "triangles": 2808
+    }
+  ],
+  "palette": [
+    "#F9E08B",
+    "#F7B6C8",
+    "#A8E6C4",
+    "#C9B8F0",
+    "#FBC49A",
+    "#A9D8F5",
+    "#F4A6A6",
+    "#B9E3A0",
+    "#FFD6A5",
+    "#BDE0FE",
+    "#E4C1F9",
+    "#FFC8DD",
+    "#CDEAC0",
+    "#FDE2E4",
+    "#A0E7E5",
+    "#D7C4A3"
+  ],
+  "materials": {
+    "Tint": "walls, gable, torso, limbs, hands, feet: preset colour",
+    "Roof": "roof, chimney stack, window blinds: preset colour x base.look.roofShade",
+    "Door": "door: preset colour x 0.45",
+    "Trim": "window frames, mullions, chimney cap, door knob: preset trim",
+    "Glass": "colour #9CCBE0, emissive #FFD27A, emissive intensity = preset glow (+0.65 at the peak of daydream)",
+    "Smoke": "#F4F1EA at 0.85 opacity, no outline: chimney puffs and daydream thought bubbles"
+  },
+  "shading": {
+    "toonSteps": 3,
+    "gradient": "steps evenly spaced from 90 to 255 grey, nearest filtered",
+    "outline": "OutlineEffect thickness 0.006, colour rgb(0.11, 0.16, 0.17); smoke has none"
+  },
+  "idle": {
+    "breathing": "torso scales x by 1 + b*0.5, y by 1 + b*0.25, z by 0.86*(1 + b*0.9) with b = sin(t*2.1)*motion.bob; head rises by b*0.12",
+    "weightShift": "w = sin(t*0.85): rig x += w*0.012, rig roll += w*0.025, head roll -= w*0.035",
+    "acts": {
+      "tilt": {
+        "seconds": 2.6,
+        "weight": 3,
+        "sided": true
+      },
+      "daydream": {
+        "seconds": 7,
+        "weight": 2,
+        "sided": true
+      },
+      "look": {
+        "seconds": 3.4,
+        "weight": 2,
+        "sided": true
+      },
+      "wiggle": {
+        "seconds": 1.5,
+        "weight": 1,
+        "sided": false
+      },
+      "rock": {
+        "seconds": 3,
+        "weight": 1,
+        "sided": false
+      }
+    },
+    "actGap": "after an act ends, wait base.motion.actGap x uniform(0.6, 1.4) seconds; first act after uniform(1, 4) seconds; each player schedules independently",
+    "blink": {
+      "seconds": 0.17,
+      "intervalSeconds": [
+        2.2,
+        5.4
+      ],
+      "doubleBlinkChance": 0.22,
+      "doubleBlinkGapSeconds": 0.28,
+      "shape": "blind drops from the top of the window frame, lid = sin(pi*q); the lid value is max(blink, act lid)"
+    },
+    "bubbles": "five Smoke spheres on the side away from the chimney (x sign = -sign(chimneyX)), growing in three waves from 22% of the daydream and gone by 94%; positions and timing in lab.html"
+  },
+  "budget": {
+    "trianglesPerCharacter": 5000,
+    "maxPresetTriangles": 2848,
+    "note": "counted per visible preset, smoke and bubbles excluded, as the lab's counter does"
+  },
+  "reference": "art/house-head/reference/: close.png, game.png, far.png (preset 1 at the lab's three cameras), presets/01.png to 16.png (close camera), lineup-game.png and lineup-far.png, and act-<name>.png at each idle act's peak"
+}

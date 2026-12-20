@@ -1,0 +1,31 @@
+#!/bin/sh
+here=$(git rev-parse --show-toplevel)/.forbidden-terms
+main=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/.forbidden-terms
+if [ -s "$here" ]; then
+  terms=$here
+elif [ -s "$main" ]; then
+  terms=$main
+else
+  echo "pre-commit: no forbidden-terms list, so this commit cannot be checked. Looked for:" >&2
+  echo "  $here" >&2
+  echo "  $main" >&2
+  echo "Copy .forbidden-terms from a checkout that has it, or ask the maintainer for it." >&2
+  exit 1
+fi
+diff=$(git diff --cached -U0 --no-color) || { echo "pre-commit: cannot read the staged changes" >&2; exit 1; }
+hits=$(printf '%s\n' "$diff" | awk '
+  /^\+\+\+ / { file = substr($0, 7); next }
+  /^\+/ { print file ":" substr($0, 2) }
+' | grep -iwF -f "$terms")
+# grep exits 1 for no match and above 1 when it could not scan, such as a list it cannot read.
+if [ $? -gt 1 ]; then
+  echo "pre-commit: could not scan the staged changes against $terms" >&2
+  exit 1
+fi
+[ -z "$hits" ] && exit 0
+echo "pre-commit: forbidden terms in staged changes:" >&2
+printf '%s\n' "$hits" | while IFS= read -r line; do
+  term=$(printf '%s\n' "${line#*:}" | grep -iwoF -f "$terms" | head -n 1)
+  echo "  ${line%%:*}: $term" >&2
+done
+exit 1

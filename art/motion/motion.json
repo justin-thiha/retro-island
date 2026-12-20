@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "name": "Card motion",
+  "chosen": "2026-12-18",
+  "source": "art/motion/lab.html is the page these values were tuned in. Its defaults match this file; where they disagree, this file wins.",
+  "units": "Times in milliseconds unless the key says seconds. Distances in CSS pixels at board scale; the world view scales them to its card size.",
+  "reveal": {
+    "order": "column",
+    "stagger": "fixed",
+    "gapMs": 110,
+    "maxTotalMs": 2000,
+    "flipMs": 420,
+    "ease": "expo.out",
+    "liftPx": 14,
+    "landingWobble": 0.3,
+    "breathingGlow": true,
+    "notes": "order column: columns flip in board order (went well, to improve, questions), cards within a column in a fresh server shuffle. Gap is fixed for every card and shrinks evenly when the batch would exceed maxTotalMs. Card text is swapped in when the eased rotation passes edge-on (90 degrees), not at half the duration. Landing wobble is a decaying scale and rotation over 400 ms; 0.3 is about 12% scale and 6 degrees at peak. The breathing glow is identical in phase and strength on every face-down card."
+  },
+  "anonymity": {
+    "rule": "D5",
+    "notes": "The server picks the flip order and sends text only at reveal. Never order flips by write order, and never let a gap or any per-card cue depend on author, write time, text length or content."
+  },
+  "spring": {
+    "durationS": 0.4,
+    "bounce": 0.3,
+    "stiffness": 246.7,
+    "damping": 21.99,
+    "mass": 1,
+    "motion": "spring",
+    "whileDragging": "trail",
+    "leanPerSpeed": 1.1,
+    "maxLeanDeg": 14,
+    "notes": "Apple duration and bounce model: stiffness = (2 pi / duration)^2, damping = 4 pi (1 - bounce) / duration, mass 1. This gives about 4% overshoot and settles within 1% of the target at about 410 ms. Trail follows the pointer on a critically damped 0.14 s spring. Lean is velocity in px per frame times leanPerSpeed, clamped to maxLeanDeg, smoothed by a 0.25 s spring with 0.2 bounce."
+  },
+  "reducedMotion": "flip becomes a 150 ms crossfade in the same order, no wobble, no glow, no lean; springs settle without overshoot within 250 ms"
+}

@@ -1,0 +1,8 @@
+ts	phase	decision	why	evidence	result
+2026-12-16T06:30:40Z	T56	start	the D1 guard passes silently in every worktree	origin/main 2136324, issue #14	started
+2026-12-16T06:36:16Z	T56	the worktree list first, then the main checkout list, then refuse	a fresh worktree has no copy of a git-ignored file	.githooks/pre-commit	one list serves every worktree
+2026-12-16T06:36:16Z	T56	an empty list counts as missing	it would match nothing and pass every commit	scripts/check-hook.sh, case "empty list"	refused
+2026-12-16T06:36:16Z	T56	keep the check as a script in a throwaway repository	it needs no real term and cannot leave a commit behind	sh scripts/check-hook.sh	exit 0 with 9 of 9 cases; the old hook fails 3 of the first 7
+2026-12-16T06:36:16Z	T56	core.hooksPath runs the main checkout copy in every worktree	it is an absolute path in the shared config	git config core.hooksPath	the fix is live only once the main checkout has it; recommend a relative .githooks
+2026-12-17T05:48:51Z	T56	refuse when the scan itself cannot run	a list the hook cannot read gave no hits, which read as clean	scripts/check-hook.sh, case "unreadable list"	refused
+2026-12-17T05:48:51Z	T56	done	no commit passes unchecked	sh scripts/check-hook.sh	ready for review

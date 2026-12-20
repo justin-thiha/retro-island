@@ -1,0 +1,55 @@
+name: Deploy room server
+
+on:
+  push:
+    branches: [main]
+    # Every file the Worker bundles, kept honest by server/deploy-paths.test.ts.
+    paths:
+      - server/**
+      - src/net/**
+      - src/retro/**
+      - src/toys/**
+      - src/world/ground/**
+      - src/world/vec3.ts
+      - art/island/look.json
+      - wrangler.jsonc
+      - package.json
+      - package-lock.json
+      - .github/workflows/worker.yml
+      - '!**/*.test.ts'
+      # The Node host is a second adapter the Worker never bundles, and a deploy restarts every live room.
+      - '!server/node/**'
+      - '!server/contractHosts.ts'
+      - '!server/testClient.ts'
+      - '!server/roomkit.ts'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: worker-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      # A fork or a copy without the Cloudflare secrets still typechecks and tests, then skips the deploy.
+      # Only this flag leaves the step, and the secrets reach no step but the deploy.
+      - id: cloudflare
+        run: |
+          echo "configured=${{ secrets.CLOUDFLARE_API_TOKEN != '' && secrets.CLOUDFLARE_ACCOUNT_ID != '' }}" >> "$GITHUB_OUTPUT"
+          grep -q 'configured=true' "$GITHUB_OUTPUT" || echo "::notice::Deploy skipped: no Cloudflare secrets in this repository"
+      - if: steps.cloudflare.outputs.configured == 'true'
+        run: npx wrangler deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

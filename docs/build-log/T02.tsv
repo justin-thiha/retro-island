@@ -1,0 +1,10 @@
+ts	phase	decision	why	evidence	result
+2026-10-06T15:15:07Z	T02	start	blocker T26 has a done row on main; T02 is not gate-limited	git show main:docs/build-log/T26.tsv	started
+2026-10-06T15:28:34Z	T02	architect base candidate 1 (opus registry), grafts from candidate 2 (sonnet partition)	cross-judge (sonnet) agreed on base; graft moves authorship out of revealed cards into its own map	scratchpad arena SYNTHESIS.md	design settled
+2026-10-06T15:28:34Z	T02	delegate implementation to opus in its own worktree on t02-impl	feature playbook step 4; review separation	delegate-brief.md	running
+2026-10-06T15:46:54Z	T02	rebuild branch on current main without the start-log commit	that commit was made from an empty worktree index and deleted 55 files; branch was unpushed	git ls-tree 8cdfc64 lists 1 file	clean 4-commit stack
+2026-10-06T15:46:54Z	T02	lead verified npm test and npm run typecheck	independent of the delegate report	npm test; npm run typecheck	61 tests pass (1 boundary, 45 reduce, 15 project); typecheck clean
+2026-10-06T15:46:54Z	T02	lead mutation: reveal without shuffle	check the anonymity tests detect it	src/retro/rules.ts cards/reveal	2 tests failed, restored
+2026-10-06T15:46:54Z	T02	WebSocket frame capture not run	T02 sends nothing over the wire; T06 owns the frame assertions	-	n/a
+2026-10-06T15:46:54Z	T02	interrogate skipped	cross-judge agreed with the lead on the base; design not contested	-	skipped
+2026-10-06T15:46:54Z	T02	done	61 tests, typecheck clean, PR opened for review	this log	elapsed 31m, interventions 0

@@ -1,0 +1,5 @@
+ts	phase	decision	why	evidence	result
+2026-10-16T12:30:00Z	T53	start	coordinator ticket, stacked on t47-crystal-low	coordinator message	started
+2026-10-16T12:45:00Z	T53	the parking cave rock (fixtures.tsx Cave, no collider) moved to look.json stations.ridge.cave at ridge + (-6.1, -4.6): 7.4 m off the trail line on the side away from the crystal, on the mound, mouth to the trail, collider r 3.4; the one bench inside it dropped	the bench ring and the trail leave no full-size gap otherwise	src/world/stations/cave.test.ts	chosen
+2026-10-16T13:14:15Z	T53	ridge-approach and ridge shots: stepping stones clear past the rock, mouth facing the trail; island verify asserts no rock position	coordinator ask	/tmp/claude-0/-home-claude/2fa068ad-ab92-5f5c-9786-7d4856a57221/scratchpad/vwt/verify-evidence/island/2026-10-16T13-14-14-953Z/ridge-approach.png	pass
+2026-10-17T01:16:00Z	T53	done	typecheck clean, 761 tests, build	branch t53-ridge-rock	elapsed 35m, interventions 0

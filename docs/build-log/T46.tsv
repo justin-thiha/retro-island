@@ -1,0 +1,8 @@
+ts	phase	decision	why	evidence	result
+2026-10-16T07:35:00Z	T46	start	stacked on t45-whirlpool	BRIEF.md	started
+2026-10-16T07:40:00Z	T46	eight candy palette roles and trees.crowns in look.json; crown picked per tree from its own seed so placement is unchanged	deterministic, look.json source of truth	src/world/ground/island.test.ts	chosen
+2026-10-16T08:05:00Z	T46	crowns tinted per instance (crown parts painted white, instanceColor) with trunks as a second draw per kind, instead of a draw per colour	a draw per colour cost up to 36 calls over the 96 the summit already used	src/world/look/KitInstances.tsx	chosen
+2026-10-16T07:50:00Z	T46	shed at (-36, 52) between campfire and signposts, 10 m off the trail, door to the nearest trail point, stone footing sunk into the slope, collider, trees through it dropped	searched dry gentle spots off the trail and stations	island.test.ts shed test	chosen
+2026-10-17T01:00:00Z	T46	shed moved from (-36, 52) to (-46, 30): it stood on the walk line from the beach spawn and frame-rate and walk-capsule walked into it	frame-rate normal run 13.8 m in 3 s	island.test.ts spawn-line test	fixed
+2026-10-16T13:14:15Z	T46	island verify: candy crowns and shed in the station shots; solo budget summit 106, trail 92 calls (T19: 96, 92)	D12 150-call budget	/tmp/claude-0/-home-claude/2fa068ad-ab92-5f5c-9786-7d4856a57221/scratchpad/vwt/verify-evidence/island/2026-10-16T13-14-14-953Z	pass
+2026-10-17T01:05:00Z	T46	done	typecheck clean, tests green, build	branch t46-trees-shed	elapsed 70m, interventions 0

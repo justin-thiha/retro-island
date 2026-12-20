@@ -1,0 +1,13 @@
+ts	phase	decision	why	evidence	result
+2026-10-06T16:18:08Z	T04	start	blocker T02 has a done row on main; T04 is not gate-limited	git show main:docs/build-log/T02.tsv	started
+2026-10-06T16:35:43Z	T04	delegate implementation to opus in its own worktree	feature playbook step 4; review separation; data shape fixed in the brief (Room seam, LocalRoom, zustand store, mode store, PHASE_INFO table)	scratchpad brief.md	4 commits
+2026-10-06T16:35:43Z	T04	Tab opens the board from the world; inside the board Tab cycles a focus trap; Escape or Back to the island closes	the ticket wants Tab to toggle and also every board control reachable by Tab; both cannot hold if Tab always closes	src/board/Board.tsx	both acceptance lines hold
+2026-10-06T16:35:43Z	T04	timer Start and Pause sit on the HUD for the facilitator until T07 moves them to the dock	the prompt makes the local player facilitator so verify can start the timer through the real UI	src/board/Timer.tsx	verify drives it by keyboard
+2026-10-06T16:35:43Z	T04	timer helpers named clock.ts, not timer.ts	timer.ts and Timer.tsx collide on the case-insensitive macOS filesystem (TS1149)	src/board/clock.ts	build passes
+2026-10-06T16:35:43Z	T04	lead verified npm test, typecheck and the board-shell verify feature	independent of the delegate report	verify-evidence/board-shell/2026-10-06T16-34-49-352Z/focus.png, board.png, result.json	110 tests pass; PASS board-shell
+2026-10-06T16:35:43Z	T04	lead mutation: Timer never ticks	check the 2 s countdown reading detects a frozen clock	verify.mjs board-shell	FAIL: timer went from 5:00 to 5:00 in 2 s; restored
+2026-10-06T16:35:43Z	T04	sea-respawn flakes 1 in 3 on head and on the base commit	mid-fade screenshot catches the fade at about 0.7 opacity; harness timing, not T04	delegate runs on ed7a6eb and head	open: needs its own ticket
+2026-10-06T16:35:43Z	T04	typed-input survival not scripted	board stays mounted while hidden, but no field exists until the phase tickets add one	.claude/skills/verify/features/board-shell.md keep-input	open
+2026-10-06T16:35:43Z	T04	WebSocket frame capture not run	T04 sends nothing over the wire	-	n/a
+2026-10-06T16:35:43Z	T04	interrogate skipped	design fixed in the brief and not contested	-	skipped
+2026-10-06T16:35:43Z	T04	done	acceptance verified locally; PR opened for review	this log	elapsed 17m, interventions 0

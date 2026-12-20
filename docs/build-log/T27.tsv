@@ -1,0 +1,10 @@
+ts	phase	decision	why	evidence	result
+2026-10-07T04:49:46Z	T27	start	blockers T04 and T07 have done rows on main; no gate applies to T27	docs/build-log/T04.tsv, docs/build-log/T07.tsv	started
+2026-10-07T05:23:12Z	T27	data shape: batches on PlayerView, gatherColumns(view) per column	draft status needs to know if a reveal happened; deriving it from cards.length breaks once revealed cards are deleted; batch count is public	src/retro/project.ts, src/board/phases/gather/columns.ts	adopted
+2026-10-07T05:23:12Z	T27	acceptance box 4 (stepped pending counts) deferred to T36	T27 and T36 prompts both assign stepped counts to T36; panel renders view.pending as held	prompts/T27-reflections.md, prompts/T36-reveal-authors.md	deferred
+2026-10-07T05:23:12Z	T27	verify reflections, three contexts, frame capture	no foreign text before its batch, no player id in any card, no author key, no foreign mood across 95 received frames; shuffled order identical on all clients; late card face down until batch 2	verify-evidence/reflections/2026-10-07T05-21-19-986Z	PASS
+2026-10-07T05:23:12Z	T27	regression: typecheck, 438 tests, build, board-shell, facilitator-dock	facilitator-dock failed 4 times then passed under load average 21 to 43; same failures reproduced on dd58090, before the gather panel mounts	verify-evidence/facilitator-dock/2026-10-07T05-18-31-767Z	flaky, not a T27 fault (inferred)
+2026-10-07T05:23:12Z	T27	open: unsaved edit lost at reveal	a pending card mid-edit gets a fresh id at reveal and remounts	src/board/phases/gather/GatherPanel.tsx	left for the maintainer
+2026-10-07T05:23:12Z	T27	open: player name tags draw over the board	drei Html default zIndexRange beats the board z-index; a remote name shows on the shared board	src/world/RemotePlayers.tsx, verify-evidence/reflections/2026-10-07T05-21-19-986Z/b-before.png	left for the maintainer
+2026-10-07T05:23:13Z	T27	interrogate skipped	no contested design; only reducer-side change is a public count	-	skipped
+2026-10-07T05:23:13Z	T27	done	acceptance boxes 1 to 3 verified on the local stack; box 4 is T36 by prompt	this log	elapsed 33m, interventions 0

@@ -1,0 +1,110 @@
+.actions {
+  display: grid;
+  gap: 12px;
+}
+
+.actions h3 {
+  margin: 4px 0 0;
+  font-family: var(--display);
+  font-size: 16px;
+}
+
+.actions-note,
+.actions-next {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.actions-note {
+  color: var(--muted);
+}
+
+.actions-list {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.flag {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 3px solid var(--ink);
+  border-radius: 12px;
+  background: #fff;
+}
+
+.flag p {
+  margin: 0;
+}
+
+.flag-outcome {
+  font-weight: 600;
+}
+
+.flag-meta {
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.flag-rejected {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.flag-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.actions-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px;
+}
+
+.actions-add label {
+  flex: 1 1 240px;
+}
+
+.flag-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 8px;
+}
+
+.flag-wide {
+  grid-column: 1 / -1;
+}
+
+.actions-add label,
+.flag-form label {
+  display: grid;
+  gap: 4px;
+  font-weight: 600;
+}
+
+.actions-add input,
+.flag-form input,
+.flag-form select {
+  min-height: 32px;
+  padding: 0 8px;
+  border: 3px solid var(--ink);
+  border-radius: 10px;
+  background: #fff;
+  font: inherit;
+  font-weight: 400;
+}
+
+.flag-warning {
+  margin: 0;
+  padding: 4px 8px;
+  border-left: 6px solid var(--sun);
+  background: #fff4cc;
+  color: var(--ink);
+}

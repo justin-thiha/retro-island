@@ -1,0 +1,7 @@
+ts	phase	decision	why	evidence	result
+2026-10-16T07:00:00Z	T45	start	stacked on t44-open-sea	BRIEF.md	started
+2026-10-16T07:10:00Z	T45	the whirlpool sits in the nearest deep water to the summit stop, found by widening rings (73, -78); look.json whirlpool holds its look; the sea disc has a hole so the funnel shows	brief: the sea spot closest to the summit	src/world/whirlpool.test.ts, ?study=whirlpool	chosen
+2026-10-16T07:20:00Z	T45	only a swimmer stroking toward the centre is pulled in and dives at the core; adrift or heading away drifts out; airborne is blown out; dive is a diving mode (1.6 s spiral, sink, spin, fade)	brief: move into it, never thrown or knocked in	controller.test.ts whirlpool block	chosen
+2026-10-16T07:25:00Z	T45	leave = closing the room socket (the leave the client supports; others get left), then window.close(), then a dived screen with Rejoin as the same player; no kill flag: the brief gates it on the open sea and it only affects the diver	brief	src/app/App.tsx	chosen
+2026-10-16T10:00:09Z	T45	whirlpool verify: closed prompt, open prompt, Ana dives (diving frame, dived screen, Ben sees her leave), rejoins as the same id; Ben (facilitator) dives, room carries on, secret link restores the dock	brief	/tmp/claude-0/-home-claude/2fa068ad-ab92-5f5c-9786-7d4856a57221/scratchpad/vwt/verify-evidence/whirlpool/2026-10-16T10-00-09-404Z	pass
+2026-10-16T10:01:00Z	T45	done	typecheck clean, 752 tests, build	branch t45-whirlpool	elapsed 120m, interventions 0

@@ -1,0 +1,11 @@
+ts	phase	decision	why	evidence	result
+2026-10-06T15:28:50Z	T18	start	blockers T01 and T32 done on main, no gate missed	docs/build-log/T01.tsv, docs/build-log/T32.tsv	started
+2026-10-06T15:54:29Z	T18	port three r169 generators in Python instead of calling three from Blender	the prompt asks for a Blender-only rebuild; r169 drops a closing contour point only when it exactly equals the first, which is what makes counts match	art/house-head/build.py	all 16 presets equal spec.json triangles
+2026-10-06T15:54:29Z	T18	every bone points up with roll 0	bone axes equal lab axes, so lab TRS keys map one to one and GLB rest rotations are identity	GLB JSON assert in build.py	identity rest rotations
+2026-10-06T15:54:29Z	T18	arched blinds on extra bones lid_arched.L and lid_arched.R, blinds as Lids_<style> meshes	arched frame top is 0.015 higher, one pivot cannot serve both; separate meshes let the app hide a closed blind	art/house-head/README.md	deviation documented
+2026-10-06T15:54:29Z	T18	idle loop 14.96 s, weight shift 0.84 rad/s instead of 0.85	breath and weight shift have no short common period	art/house-head/README.md	1.2% slower weight shift
+2026-10-06T15:54:29Z	T18	triangle counts from the script	built and re-imported counts printed by build.py	blender -b -P art/house-head/build.py	2472 2816 2756 2808 2848 2480 2724 2388 2816 2840 2480 2840 2724 2472 2756 2808 (presets 1 to 16), max 2848 under 5000
+2026-10-06T15:54:29Z	T18	rebuild from scratch	deleted the GLB and reran	sha256 a3b017c1305bb16a30028c25df8481f81f852127e47f3059198f9fe7e2b5ec42	identical bytes, same counts
+2026-10-06T15:54:29Z	T18	three.js load check	GLTFLoader and AnimationMixer from three 0.186: names, 13 clip durations, Chimney offset, lids closed at load, additive tilt and blink over idle, idle to walk cross-fade	session scratch check-glb.mjs	all checks pass
+2026-10-06T15:54:29Z	T18	previews against reference	read side by side	art/house-head/preview/	match except lighting, Freestyle outline weight (darkens windows at lineup scale), and app-side smoke and bubbles
+2026-10-06T15:54:29Z	T18	done	boxes 1 to 4 met; box 5 shown by the game and far previews, the in-app dev route is T31	this log	elapsed 25m, interventions 2

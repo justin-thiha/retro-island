@@ -1,0 +1,142 @@
+.vote {
+  display: grid;
+  gap: 12px;
+  flex: 1 1 420px;
+}
+
+.vote-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.vote-left {
+  margin: 0;
+  font-family: var(--display);
+  font-weight: 600;
+  font-size: 20px;
+}
+
+.vote-themes,
+.vote-ranking {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.vote-ranking {
+  counter-reset: rank;
+}
+
+.vote-theme,
+.vote-rank {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border: 3px solid var(--ink);
+  border-radius: 14px;
+  background: #fff;
+}
+
+.vote-rank::before {
+  counter-increment: rank;
+  content: counter(rank);
+  font-family: var(--display);
+  font-weight: 600;
+  font-size: 20px;
+  min-width: 1.4em;
+}
+
+.vote-name {
+  flex: 1 1 160px;
+  font-weight: 700;
+}
+
+.vote-mine {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--muted);
+  letter-spacing: 2px;
+}
+
+.vote-count {
+  margin-left: 6px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+}
+
+.vote-buttons {
+  display: flex;
+  gap: 6px;
+}
+
+.vote-tally {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.vote-standing {
+  padding: 2px 8px;
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.vote-rank[data-standing='agenda'] .vote-standing,
+.vote-rank[data-standing='running'] .vote-standing {
+  background: var(--sun);
+}
+
+.vote-rank[data-standing='tied'] .vote-standing {
+  background: #ffe7a3;
+}
+
+.vote-rank[data-standing='discussed'],
+.vote-rank[data-standing='off'] {
+  background: var(--paper);
+  color: var(--muted);
+}
+
+.vote-rule {
+  margin: 0;
+  padding: 10px 12px;
+  border: 3px dashed var(--ink);
+  border-radius: 14px;
+  font-size: 14px;
+}
+
+.vote-topic-cards {
+  flex: 1 1 100%;
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.vote-topic-cards li {
+  padding: 6px 10px;
+  border: 2px solid var(--ink);
+  border-left: 8px solid var(--col);
+  border-radius: 10px;
+  background: var(--paper);
+  font-size: 14px;
+  font-weight: 600;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.vote-topic-column {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}

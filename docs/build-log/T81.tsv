@@ -1,0 +1,9 @@
+ts	phase	decision	why	evidence	result
+2026-12-16T06:30:00Z	T81	start	a writer's own revealed cards looked different on their screen	origin/main 2136324	started
+2026-12-16T22:10:41Z	T81	refuse edits before looking the card up	one answer for every card and every asker says nothing about who wrote it	src/retro/rules.ts onOwnCard	card-locked
+2026-12-16T22:10:41Z	T81	myCards lists drafts only until reveal-authors	the server decides what a client can know (D5)	src/retro/project.ts, src/retro/project.test.ts	a writer's and a bystander's views differ only in you and mood
+2026-12-16T22:10:41Z	T81	compare the cards' HTML across pages	a field check cannot see a difference the screen shows	verify.mjs sameCardDom, reflections and card-preview	alike in gather, cluster, vote and the hover preview
+2026-12-16T22:10:41Z	T81	run author-cubes and card-preview on Metal with the name tag fix applied	the name tag takes the canvas click, and software rendering starves two pages on this machine; unchanged main fails both the same way	verify-evidence/author-cubes, verify-evidence/card-preview	PASS
+2026-12-17T05:56:30Z	T81	the clarify toast still names the card to its writer	D5 asks for a private clarify ping and T81 lists only controls, style and order	src/board/Nudges.tsx	open question for the maintainer
+2026-12-17T05:56:30Z	T81	author-cubes sometimes counts more new meshes than plates	the characters blink between the two samples, so eye and lid meshes come and go	three runs with mesh names logged in a scratch copy	a fault in the check that main has too, for T74
+2026-12-17T05:56:30Z	T81	done	revealed cards are locked and look the same to everyone	reflections and reveal-authors on SwiftShader, author-cubes and card-preview on Metal	ready for review

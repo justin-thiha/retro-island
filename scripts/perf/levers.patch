@@ -1,0 +1,488 @@
+diff --git a/src/app/App.tsx b/src/app/App.tsx
+index ffd2009..01fd15e 100644
+--- a/src/app/App.tsx
++++ b/src/app/App.tsx
+@@ -1,5 +1,6 @@
+ import { useCallback, useEffect, useRef, useState } from 'react';
+ import { Canvas } from '@react-three/fiber';
++import { PF } from '../perfFlags';
+ import { Board } from '../board/Board';
+ import { World } from '../world/World';
+ import { ShaderWarmup } from '../world/ShaderWarmup';
+@@ -199,11 +200,14 @@ function Island({
+     <>
+       <Canvas
+         camera={{ near: 0.15, far: 800 }}
+-        shadows="percentage"
++        shadows={PF.shadow ? 'percentage' : false}
++        dpr={PF.dpr ?? [1, 2]}
++        gl={{ antialias: PF.aa }}
+         flat
+         frameloop={warm ? 'always' : 'never'}
+         onCreated={({ gl }) => {
+           gl.domElement.tabIndex = 0;
++          (window as any).__gl = gl;
+           setCanvas(gl.domElement);
+         }}
+       >
+diff --git a/src/app/main.tsx b/src/app/main.tsx
+index 591d6ff..43c30b7 100644
+--- a/src/app/main.tsx
++++ b/src/app/main.tsx
+@@ -3,7 +3,7 @@ import { mountRetroIsland } from '../embed';
+ const el = document.getElementById('root');
+ if (!el) throw new Error('index.html is missing #root');
+ 
+-if (import.meta.env.DEV && location.hash === '#/dev/character') {
++if (true && location.hash === '#/dev/character') {
+   void Promise.all([import('react-dom/client'), import('../world/character/CharacterLab')]).then(([{ createRoot }, { CharacterLab }]) => createRoot(el).render(<CharacterLab />));
+ } else {
+   mountRetroIsland(el);
+diff --git a/src/app/useInputMode.ts b/src/app/useInputMode.ts
+index 75947f9..c3dbe48 100644
+--- a/src/app/useInputMode.ts
++++ b/src/app/useInputMode.ts
+@@ -67,7 +67,7 @@ export function useInputMode(canvas: HTMLCanvasElement | null) {
+     document.addEventListener('keydown', onKeyDown);
+     canvas.addEventListener('click', onCanvasClick);
+     const unsubscribe = store.subscribe(reconcile);
+-    if (import.meta.env.DEV) window.__input = () => store.getState().input;
++    if (true) window.__input = () => store.getState().input;
+     return () => {
+       document.removeEventListener('pointerlockchange', onLockChange);
+       document.removeEventListener('pointerlockerror', onLockError);
+diff --git a/src/net/room.ts b/src/net/room.ts
+index 4d3d43e..824bfe0 100644
+--- a/src/net/room.ts
++++ b/src/net/room.ts
+@@ -313,8 +313,8 @@ export function joinRoom({ host, roomId, identity, facToken: token, onClaimRejec
+       listeners.clear();
+       teleportListeners.clear();
+       launchListeners.clear();
+-      if (import.meta.env.DEV && window.__room === hook) delete window.__room;
+-      if (import.meta.env.DEV && window.__retro === retroHook) delete window.__retro;
++      if (true && window.__room === hook) delete window.__room;
++      if (true && window.__retro === retroHook) delete window.__retro;
+     },
+   };
+ 
+@@ -339,7 +339,7 @@ export function joinRoom({ host, roomId, identity, facToken: token, onClaimRejec
+     view: () => remote?.view() ?? null,
+     dispatch: (event) => remote?.dispatch(event) ?? Promise.resolve({ code: 'offline' }),
+   };
+-  if (import.meta.env.DEV) {
++  if (true) {
+     window.__room = hook;
+     window.__retro = retroHook;
+   }
+diff --git a/src/perfFlags.ts b/src/perfFlags.ts
+new file mode 100644
+index 0000000..9a35b81
+--- /dev/null
++++ b/src/perfFlags.ts
+@@ -0,0 +1,24 @@
++// Lever toggles read from the page URL (for example ?shadow=0&dpr=1), for a scratch build only:
++// patch.mjs copies this into the scratch copy's src/. Never imported by the app.
++const q = new URLSearchParams(window.location.search);
++const on = (k: string) => q.get(k) !== '0';
++export const PF = {
++  dpr: q.has('dpr') ? Number(q.get('dpr')) : undefined,
++  aa: on('aa'),
++  shadow: on('shadow'),
++  smap: q.has('smap') ? Number(q.get('smap')) : 2048,
++  shadowEvery: q.has('shadowEvery') ? Number(q.get('shadowEvery')) : 1,
++  ink: on('ink'),
++  horizon: on('horizon'),
++  sea: on('sea'),
++  clouds: on('clouds'),
++  scatter: on('scatter'),
++  remote: on('remote'),
++  stations: on('stations'),
++  count: q.get('count') === '1',
++  cull: q.get('cull') === '1',
++  tags: on('tags'),
++  smoke: on('smoke'),
++  aim: on('aim'),
++};
++(window as any).__PF = PF;
+diff --git a/src/world/AimRay.tsx b/src/world/AimRay.tsx
+index d92b0c1..e357945 100644
+--- a/src/world/AimRay.tsx
++++ b/src/world/AimRay.tsx
+@@ -1,3 +1,4 @@
++import { PF } from '../perfFlags';
+ import { useEffect, useRef, type RefObject } from 'react';
+ import { useFrame, useThree } from '@react-three/fiber';
+ import { useClientStore } from '../app/clientStore';
+@@ -18,7 +19,7 @@ export function AimRay({ player }: { player: RefObject<PlayerState> }) {
+   const scene = useThree((s) => s.scene);
+ 
+   useEffect(() => {
+-    if (!import.meta.env.DEV) return;
++    if (!true) return;
+     window.__aim = () => useClientStore.getState().aim;
+     return () => {
+       delete window.__aim;
+@@ -26,7 +27,7 @@ export function AimRay({ player }: { player: RefObject<PlayerState> }) {
+   }, []);
+ 
+   useFrame(() => {
+-    useClientStore.getState().setAim(castAim(raycaster, camera, scene, eyeOf(player.current.position)));
++    if (PF.aim) useClientStore.getState().setAim(castAim(raycaster, camera, scene, eyeOf(player.current.position)));
+   });
+ 
+   return null;
+diff --git a/src/world/WhirlpoolTracker.tsx b/src/world/WhirlpoolTracker.tsx
+index 32df742..d8460f1 100644
+--- a/src/world/WhirlpoolTracker.tsx
++++ b/src/world/WhirlpoolTracker.tsx
+@@ -13,7 +13,7 @@ declare global {
+ /** Publishes whether the player is near the whirlpool, for the DOM prompt beside it. */
+ export function WhirlpoolTracker({ player }: { player: RefObject<PlayerState> }) {
+   useEffect(() => {
+-    if (!import.meta.env.DEV) return;
++    if (!true) return;
+     window.__whirlpool = () => WHIRLPOOL;
+     return () => {
+       delete window.__whirlpool;
+diff --git a/src/world/World.tsx b/src/world/World.tsx
+index 4e6733e..b151abe 100644
+--- a/src/world/World.tsx
++++ b/src/world/World.tsx
+@@ -12,6 +12,7 @@ import type { Ground } from './ground/ground';
+ import { islandGround, ISLAND } from './ground/island';
+ import { Terrain } from './ground/Terrain';
+ import { InkHull } from './look/InkHull';
++import { PF } from '../perfFlags';
+ import { SkyAndLight } from './look/SkyAndLight';
+ import { StudyCamera } from './look/StudyCamera';
+ import { spawnAt } from './player/controller';
+@@ -236,7 +237,7 @@ function notesState(sheet: Object3D): NonNullable<WorldDevSnapshot['notes']> {
+ function useWorldDevHook(fx: RefObject<{ teleports: number; horns: number; yanks: number }>) {
+   const scene = useThree((s) => s.scene);
+   useEffect(() => {
+-    if (!import.meta.env.DEV) return;
++    if (!true) return;
+     window.__world = () => {
+       const count = (name: string) => (scene.getObjectByName(name) as InstancedMesh | undefined)?.count ?? 0;
+       const beam = scene.getObjectByName('beacon');
+@@ -295,7 +296,7 @@ export function World({ fade, room, colour, name, spawn: stop, onDive }: WorldPr
+   const teleportedAt = useRef<number | null>(null);
+   const motion = useRef<Motion>(STILL);
+   const fx = useRef({ teleports: 0, horns: 0, yanks: 0 });
+-  const probes = useRef(placeProbes(spawn, ground, probeDistances(window.location.search, import.meta.env.DEV))).current;
++  const probes = useRef(placeProbes(spawn, ground, probeDistances(window.location.search, true))).current;
+   const view = useRetroView(room);
+   const flights = useCrystalCubes(view, ground.heightAt);
+   const carried = useCarriedCards(room.getView().retro?.toys ?? null);
+@@ -335,7 +336,7 @@ export function World({ fade, room, colour, name, spawn: stop, onDive }: WorldPr
+   );
+ 
+   useEffect(() => {
+-    if (!import.meta.env.DEV) return;
++    if (!true) return;
+     window.__ground = ground;
+     return () => {
+       delete window.__ground;
+@@ -346,7 +347,7 @@ export function World({ fade, room, colour, name, spawn: stop, onDive }: WorldPr
+     <>
+       <SkyAndLight startedAt={view?.startedAt ?? null} />
+       <Terrain ground={ground} island={ISLAND} />
+-      {view && (
++      {view && PF.stations && (
+         <>
+           {STATIONS.map(({ id, Render }) => (
+             <Render key={id} view={view} ground={ground} crystal={crystal} />
+@@ -372,7 +373,7 @@ export function World({ fade, room, colour, name, spawn: stop, onDive }: WorldPr
+       />
+       <WhirlpoolVortex />
+       <WhirlpoolTracker player={player} />
+-      <RemotePlayers room={room} ground={ground} />
++      {PF.remote && <RemotePlayers room={room} ground={ground} />}
+       <CameraRig ground={ground} player={player} yaw={yaw} />
+       <FirstPersonArms room={room} colour={colour} motion={motion} />
+       {view && <Holdables room={room} view={view} />}
+@@ -380,7 +381,7 @@ export function World({ fade, room, colour, name, spawn: stop, onDive }: WorldPr
+       <AimRay player={player} />
+       <GrabKeys room={room} />
+       <Probes probes={probes} />
+-      {import.meta.env.DEV && <StudyCamera ground={ground} />}
++      {true && <StudyCamera ground={ground} />}
+       <InkHull />
+     </>
+   );
+diff --git a/src/world/camera/CameraRig.tsx b/src/world/camera/CameraRig.tsx
+index defee5d..f24f44c 100644
+--- a/src/world/camera/CameraRig.tsx
++++ b/src/world/camera/CameraRig.tsx
+@@ -78,7 +78,7 @@ export function CameraRig({ ground, player, yaw }: CameraRigProps) {
+   }, [canvas, yaw]);
+ 
+   useEffect(() => {
+-    if (!import.meta.env.DEV) return;
++    if (!true) return;
+     window.__camera = {
+       position: () => camera.position.toArray(),
+       target: () => {
+diff --git a/src/world/camera/Hands.tsx b/src/world/camera/Hands.tsx
+index cc498ca..cf9213c 100644
+--- a/src/world/camera/Hands.tsx
++++ b/src/world/camera/Hands.tsx
+@@ -93,7 +93,7 @@ export function Hands({ preset, visible, motion, hold, gesture }: HandsProps) {
+   );
+ 
+   useEffect(() => {
+-    if (!import.meta.env.DEV) return;
++    if (!true) return;
+     window.__hands = () => last.current!;
+     return () => {
+       delete window.__hands;
+diff --git a/src/world/character/HouseHead.tsx b/src/world/character/HouseHead.tsx
+index 6738989..fd10466 100644
+--- a/src/world/character/HouseHead.tsx
++++ b/src/world/character/HouseHead.tsx
+@@ -1,3 +1,4 @@
++import { PF } from '../../perfFlags';
+ import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react';
+ import { useFrame } from '@react-three/fiber';
+ import { Html } from '@react-three/drei';
+@@ -139,7 +140,7 @@ function buildInstance(gltf: GLTFLike, preset: Preset): Instance {
+     if (!m) throw new Error(`house-head.glb mesh ${o.name} has an unknown material`);
+     o.material = m;
+     // Skinned bounds go stale as the clips move the bones; a dozen characters are cheap to always draw.
+-    o.frustumCulled = false;
++    o.frustumCulled = PF.cull;
+     o.castShadow = true;
+   });
+ 
+@@ -166,14 +167,14 @@ function buildInstance(gltf: GLTFLike, preset: Preset): Instance {
+     cloud.add(b);
+     return b;
+   });
+-  head.add(cloud);
++  if (PF.smoke) head.add(cloud);
+ 
+   const puffs = Array.from({ length: PUFF_POOL }, () => {
+     const p = new Mesh(PUFF, SMOKE);
+     p.visible = false;
+     p.layers.set(NO_INK);
+     p.userData.age = 0;
+-    head.add(p);
++    if (PF.smoke) head.add(p);
+     return p;
+   });
+ 
+@@ -304,7 +305,7 @@ export function HouseHead({ preset, moving, running, airborne, name, tag = true,
+   }, [loco, rig]);
+ 
+   useEffect(() => {
+-    if (!import.meta.env.DEV) return;
++    if (!true) return;
+     const info = (): CharacterInfo => {
+       const { act } = anim.current;
+       const running = act?.isRunning() ? act : null;
+@@ -370,7 +371,7 @@ export function HouseHead({ preset, moving, running, airborne, name, tag = true,
+   return (
+     <group>
+       <primitive object={inst.root} />
+-      {tag && tagReady && (
++      {PF.tags && tag && tagReady && (
+         // The click that captures the mouse must reach the canvas through the tag.
+         <Html position={[0, inst.tagY, 0]} center style={{ pointerEvents: 'none' }}>
+           <span style={TAG_STYLE}>{name}</span>
+diff --git a/src/world/ground/Terrain.tsx b/src/world/ground/Terrain.tsx
+index c98dbfd..37f3700 100644
+--- a/src/world/ground/Terrain.tsx
++++ b/src/world/ground/Terrain.tsx
+@@ -3,6 +3,7 @@ import { useFrame } from '@react-three/fiber';
+ import { BufferAttribute, BufferGeometry, Color, Object3D, Path, PlaneGeometry, Quaternion, Shape, ShapeGeometry, Vector3, type InstancedMesh } from 'three';
+ import { inkOnly, noInk } from '../look/InkHull';
+ import { KitInstances, place } from '../look/KitInstances';
++import { PF } from '../../perfFlags';
+ import { LOOK, PALETTE, type PaletteRole } from '../look/palette';
+ import { toonMaterial } from '../look/toon';
+ import { WHIRLPOOL } from '../whirlpool';
+@@ -240,15 +241,15 @@ export function Terrain({ ground, island }: { ground: Ground; island: IslandScat
+     <>
+       <mesh geometry={geometry} material={toonMaterial('white', { vertexColors: true })} receiveShadow onUpdate={noInk} />
+       <mesh geometry={hull} onUpdate={inkOnly} />
+-      <mesh name="horizon-islands" geometry={horizon.painted} material={toonMaterial('white', { vertexColors: true })} receiveShadow onUpdate={noInk} />
+-      <mesh geometry={horizon.ink} onUpdate={inkOnly} />
+-      <mesh rotation-x={-Math.PI / 2} geometry={sea} material={toonMaterial('sea', { opacity: LOOK.sea.opacity })} receiveShadow onUpdate={noInk} />
++      {PF.horizon && <mesh name="horizon-islands" geometry={horizon.painted} material={toonMaterial('white', { vertexColors: true })} receiveShadow onUpdate={noInk} />}
++      {PF.horizon && <mesh geometry={horizon.ink} onUpdate={inkOnly} />}
++      {PF.sea && <mesh rotation-x={-Math.PI / 2} geometry={sea} material={toonMaterial('sea', { opacity: LOOK.sea.opacity })} receiveShadow onUpdate={noInk} />}
+       <TrailStones ground={ground} />
+       <ShedMesh shed={island.shed} />
+       <Suspense fallback={null}>
+-        <Scatter island={island} />
++        {PF.scatter && <Scatter island={island} />}
+       </Suspense>
+-      <Clouds clouds={island.clouds} />
++      {PF.clouds && <Clouds clouds={island.clouds} />}
+     </>
+   );
+ }
+diff --git a/src/world/look/InkHull.tsx b/src/world/look/InkHull.tsx
+index f694937..0cbd1ab 100644
+--- a/src/world/look/InkHull.tsx
++++ b/src/world/look/InkHull.tsx
+@@ -1,3 +1,4 @@
++import { PF } from '../../perfFlags';
+ import { useEffect, useMemo } from 'react';
+ import { useFrame, useThree } from '@react-three/fiber';
+ import { BackSide, Color, ShaderMaterial, UniformsLib, UniformsUtils, Vector2, type Material, type Mesh } from 'three';
+@@ -112,7 +113,7 @@ export function InkHull() {
+ 
+   useEffect(() => {
+     gl.info.autoReset = false;
+-    if (import.meta.env.DEV) window.__renderInfo = () => ({ ...last });
++    if (true) window.__renderInfo = () => ({ ...last });
+     return () => {
+       gl.info.autoReset = true;
+       delete window.__renderInfo;
+@@ -122,16 +123,19 @@ export function InkHull() {
+ 
+   const hulls = useMemo(() => new WeakMap<Material, ShaderMaterial>(), []);
+   const swapped = useMemo(() => [] as [Mesh, Material][], []);
++  const frameNo = useMemo(() => ({ n: 0 }), []);
+ 
+   useFrame(({ scene, camera }) => {
+     const u = material.uniforms as { buffer: { value: Vector2 }; pixelRatio: { value: number } };
+     gl.getDrawingBufferSize(u.buffer.value);
+     u.pixelRatio.value = gl.getPixelRatio();
+     gl.info.reset();
++    frameNo.n++;
++    if (PF.shadowEvery > 1) { gl.shadowMap.autoUpdate = false; gl.shadowMap.needsUpdate = frameNo.n % PF.shadowEvery === 0; }
+     camera.layers.enable(NO_INK);
+     gl.render(scene, camera);
+     const sceneCalls = gl.info.render.calls;
+-    if (import.meta.env.DEV) {
++    if (PF.count) {
+       let meshes = 0;
+       let casters = 0;
+       scene.traverseVisible((o) => {
+@@ -151,7 +155,7 @@ export function InkHull() {
+     gl.shadowMap.autoUpdate = false;
+     camera.layers.disable(NO_INK);
+     camera.layers.enable(INK_ONLY);
+-    scene.traverseVisible((o) => {
++    if (PF.ink) scene.traverseVisible((o) => {
+       const mesh = o as Mesh;
+       if (!mesh.isMesh || Array.isArray(mesh.material) || !mesh.layers.test(camera.layers)) return;
+       let hull = hulls.get(mesh.material);
+@@ -163,7 +167,7 @@ export function InkHull() {
+       swapped.push([mesh, mesh.material]);
+       mesh.material = hull;
+     });
+-    gl.render(scene, camera);
++    if (PF.ink) gl.render(scene, camera);
+     for (const [mesh, m] of swapped) mesh.material = m;
+     swapped.length = 0;
+     camera.layers.disable(INK_ONLY);
+diff --git a/src/world/look/SkyAndLight.tsx b/src/world/look/SkyAndLight.tsx
+index 146441f..f43f870 100644
+--- a/src/world/look/SkyAndLight.tsx
++++ b/src/world/look/SkyAndLight.tsx
+@@ -2,6 +2,7 @@ import { useMemo, useRef } from 'react';
+ import { useFrame } from '@react-three/fiber';
+ import { BackSide, Color, Vector3, type DirectionalLight, type Fog, type HemisphereLight, type Mesh, ShaderMaterial } from 'three';
+ import { noInk } from './InkHull';
++import { PF } from '../../perfFlags';
+ import { LOOK } from './palette';
+ import { retroMinute, skyAt } from './sky';
+ 
+@@ -58,7 +59,7 @@ function skyMaterial() {
+  */
+ export function SkyAndLight({ startedAt }: { startedAt: number | null }) {
+   // Dev only: `?minute=<0..60>` pins the hour, to compare with the lab's sky renders.
+-  const pinned = import.meta.env.DEV ? new URLSearchParams(window.location.search).get('minute') : null;
++  const pinned = true ? new URLSearchParams(window.location.search).get('minute') : null;
+   const dome = useRef<Mesh>(null);
+   const hemi = useRef<HemisphereLight>(null);
+   const sun = useRef<DirectionalLight>(null);
+@@ -98,8 +99,8 @@ export function SkyAndLight({ startedAt }: { startedAt: number | null }) {
+       <hemisphereLight ref={hemi} intensity={LOOK.shading.ambient} />
+       <directionalLight
+         ref={sun}
+-        castShadow
+-        shadow-mapSize={[2048, 2048]}
++        castShadow={PF.shadow}
++        shadow-mapSize={[PF.smap, PF.smap]}
+         shadow-bias={-0.0006}
+         shadow-normalBias={0.09}
+         shadow-camera-left={-SHADOW_REACH}
+diff --git a/src/world/player/Player.tsx b/src/world/player/Player.tsx
+index 144d03b..7de938a 100644
+--- a/src/world/player/Player.tsx
++++ b/src/world/player/Player.tsx
+@@ -132,7 +132,7 @@ export function Player({ ground, state, yaw, fade, teleportedAt, room, colour, n
+   const dived = useRef(false);
+ 
+   useEffect(() => {
+-    if (!import.meta.env.DEV) return;
++    if (!true) return;
+     window.__player = {
+       position: () => {
+         const { x, y, z } = state.current.position;
+diff --git a/src/world/spawn.ts b/src/world/spawn.ts
+index 8d30cb6..5683339 100644
+--- a/src/world/spawn.ts
++++ b/src/world/spawn.ts
+@@ -25,7 +25,7 @@ export function arrivalAt(stop: Point, random: () => number = Math.random): Spaw
+ 
+ export function initialSpawn(search: string, stop: Point): Spawn {
+   const arrival = arrivalAt(stop);
+-  if (!import.meta.env.DEV) return arrival;
++  if (!true) return arrival;
+   const at = new URLSearchParams(search).get('at');
+   if (!at || !isStopId(at)) return arrival;
+   return { ...DEFAULT_SPAWN, x: STOPS[at].x, z: STOPS[at].z };
+diff --git a/src/world/stations/StationTracker.tsx b/src/world/stations/StationTracker.tsx
+index 2dd23f2..02dd16a 100644
+--- a/src/world/stations/StationTracker.tsx
++++ b/src/world/stations/StationTracker.tsx
+@@ -13,7 +13,7 @@ declare global {
+ /** Publishes the station the player stands in, for the DOM prompt and the interact key. */
+ export function StationTracker({ player }: { player: RefObject<PlayerState> }) {
+   useEffect(() => {
+-    if (!import.meta.env.DEV) return;
++    if (!true) return;
+     window.__stations = () => SPOTS.map((s) => ({ id: s.id, phase: s.phase, x: s.position.x, z: s.position.z, radius: s.radius }));
+     return () => {
+       delete window.__stations;
+diff --git a/src/world/toys/GrabKeys.tsx b/src/world/toys/GrabKeys.tsx
+index 924feeb..3d794a8 100644
+--- a/src/world/toys/GrabKeys.tsx
++++ b/src/world/toys/GrabKeys.tsx
+@@ -108,7 +108,7 @@ export function GrabKeys({ room }: { room: RoomClient }) {
+ 
+     window.addEventListener('keydown', down);
+     window.addEventListener('mousedown', click);
+-    if (import.meta.env.DEV) {
++    if (true) {
+       window.__carry = () => ({
+         you: room.getView().you,
+         riders: [...(room.getView().retro?.toys.get().riders ?? [])],
+@@ -120,7 +120,7 @@ export function GrabKeys({ room }: { room: RoomClient }) {
+     return () => {
+       window.removeEventListener('keydown', down);
+       window.removeEventListener('mousedown', click);
+-      if (import.meta.env.DEV) delete window.__carry;
++      if (true) delete window.__carry;
+     };
+   }, [room, camera]);
+ 
+diff --git a/src/world/toys/Holdables.tsx b/src/world/toys/Holdables.tsx
+index 06f7af2..22ae2af 100644
+--- a/src/world/toys/Holdables.tsx
++++ b/src/world/toys/Holdables.tsx
+@@ -81,7 +81,7 @@ export function Holdables({ room, view }: { room: RoomClient; view: PlayerView }
+   );
+ 
+   useEffect(() => {
+-    if (!import.meta.env.DEV) return;
++    if (!true) return;
+     window.__toys = () => {
+       const state = toys?.get() ?? NONE;
+       return { on: state.on, carried: state.carried, drawn: drawn.current, rules: DEV_RULES };

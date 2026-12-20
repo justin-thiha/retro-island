@@ -1,0 +1,834 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light}body{margin:0}</style></head><body>
+<title>Island Look Lab</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: same workbench as the house-head lab. The island fills the left, a scrolling control rail sits on the right (stacks below on phones). */
+:root {
+  --bg: #EEF3F1; --rail: #FFFFFF; --ink: #1C2A2B; --muted: #5E6F70; --line: #D7E1DE;
+  --sea: #237A76; --sea-soft: #DCEFEC; --warn: #B7791F; --ok: #3C8A4E; --field: #F3F7F5;
+  --display: "Bricolage Grotesque", "Avenir Next", system-ui, sans-serif;
+  --body: "Instrument Sans", "Helvetica Neue", system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #121A1B; --rail: #1A2526; --ink: #E4ECEA; --muted: #97A8A6; --line: #2B3A3B;
+  --sea: #5FC2BC; --sea-soft: #1D3836; --warn: #E3AE5B; --ok: #7BCB8C; --field: #152021; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #121A1B; --rail: #1A2526; --ink: #E4ECEA; --muted: #97A8A6; --line: #2B3A3B;
+  --sea: #5FC2BC; --sea-soft: #1D3836; --warn: #E3AE5B; --ok: #7BCB8C; --field: #152021; color-scheme: dark }
+* { box-sizing: border-box }
+html, body { height: 100% }
+body { background: var(--bg); color: var(--ink); font: 14px/1.5 var(--body); margin: 0 }
+.app { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 360px }
+.stage { position: relative; min-width: 0; min-height: 0 }
+#view { display: block; width: 100%; height: 100% }
+.hud { position: absolute; left: 16px; top: 16px; right: 16px; display: flex; gap: 8px; flex-wrap: wrap; pointer-events: none; align-items: center }
+.hud > * { pointer-events: auto }
+.labels { position: absolute; inset: 0; pointer-events: none }
+.slice-label { position: absolute; bottom: 16px; transform: translateX(-50%); background: var(--rail); border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; font-size: 12.5px; white-space: nowrap }
+.chip { background: var(--rail); border: 1px solid var(--line); border-radius: 999px; padding: 4px 10px; font-size: 12.5px; font-variant-numeric: tabular-nums }
+.chip.ok { color: var(--ok); border-color: var(--ok) }
+.chip.warn { color: var(--warn); border-color: var(--warn) }
+.seg { display: inline-flex; flex-wrap: wrap; background: var(--rail); border: 1px solid var(--line); border-radius: 18px; padding: 2px }
+.seg button { font: 500 12.5px var(--body); color: var(--muted); background: transparent; border: 0; border-radius: 999px; padding: 4px 10px; cursor: pointer }
+.seg button[aria-pressed="true"] { background: var(--sea); color: var(--rail) }
+.rail { background: var(--rail); border-left: 1px solid var(--line); overflow-y: auto; padding: 18px 16px 40px; display: flex; flex-direction: column; gap: 20px; min-width: 0 }
+h1 { font: 800 24px/1.1 var(--display); margin: 0; text-wrap: balance }
+.sub { color: var(--muted); font-size: 13px; margin: 4px 0 0 }
+fieldset { border: 0; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 10px; min-width: 0 }
+legend { font: 600 11.5px var(--body); letter-spacing: .08em; text-transform: uppercase; color: var(--sea); margin-bottom: 4px; padding: 0 }
+h3 { font: 600 12.5px var(--body); color: var(--muted); margin: 4px 0 -4px }
+.ctl { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; align-items: center }
+.ctl label { font-size: 13px }
+.ctl output { font: 12px var(--mono); color: var(--muted); font-variant-numeric: tabular-nums }
+.ctl input[type=range] { grid-column: 1 / -1; width: 100%; accent-color: var(--sea) }
+.check { display: flex; gap: 8px; align-items: center; font-size: 13px }
+.check input { accent-color: var(--sea) }
+input[type=text] { font: 13px var(--body); color: var(--ink); background: var(--field); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; flex: 1; min-width: 0 }
+.colours { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px }
+.colour { display: grid; grid-template-columns: 26px 1fr; gap: 6px; align-items: center; min-width: 0 }
+.colour input[type=color] { width: 26px; height: 26px; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: none; cursor: pointer }
+.colour input[type=color]::-webkit-color-swatch-wrapper { padding: 0 }
+.colour input[type=color]::-webkit-color-swatch { border: 0; border-radius: 5px }
+.colour span { font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.skygrid { display: grid; grid-template-columns: 64px repeat(3, 1fr); gap: 6px; align-items: center; font-size: 12.5px }
+.skygrid .hd { color: var(--muted); font-size: 11.5px; text-align: center }
+.skygrid input[type=color] { width: 100%; height: 24px; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: none; cursor: pointer }
+.directions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px }
+.dir { text-align: left; font: 500 13px var(--body); color: var(--ink); background: var(--field); border: 1px solid var(--line); border-radius: 8px; padding: 8px; cursor: pointer; display: flex; flex-direction: column; gap: 6px }
+.dir[aria-pressed="true"] { border-color: var(--sea); box-shadow: inset 0 0 0 1px var(--sea) }
+.dir .strip { display: flex; height: 10px; border-radius: 3px; overflow: hidden }
+.dir .strip i { flex: 1 }
+.dir small { color: var(--muted); font-size: 11.5px; line-height: 1.35 }
+.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center }
+button.btn { font: 500 13px var(--body); color: var(--ink); background: var(--field); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; cursor: pointer }
+button.btn.primary { background: var(--sea); color: var(--rail); border-color: var(--sea) }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--sea); outline-offset: 2px }
+.variants { display: flex; flex-direction: column; gap: 6px }
+.variant { display: grid; grid-template-columns: auto 1fr; gap: 4px 8px; align-items: center; border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px }
+.variant.chosen { border-color: var(--ok); background: color-mix(in srgb, var(--ok) 10%, transparent) }
+.variant .strip { display: flex; width: 36px; height: 14px; border-radius: 3px; overflow: hidden }
+.variant .strip i { flex: 1 }
+.variant .nm { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.variant .acts { grid-column: 1 / -1; display: flex; gap: 4px; flex-wrap: wrap; align-items: center }
+.variant .acts button { font-size: 12px; padding: 3px 7px }
+.cmp { display: flex; align-items: center; gap: 4px; font-size: 12.5px; color: var(--muted); margin-right: auto }
+.empty, .note { color: var(--muted); font-size: 12.5px; margin: 0 }
+.study { font-size: 12.5px; color: var(--muted); background: var(--field); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin: 0 }
+.study b { color: var(--ink); font-weight: 600 }
+.toast { position: fixed; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 8px 14px; border-radius: 8px; font-size: 13px; opacity: 0; transition: opacity .2s; pointer-events: none }
+.toast.on { opacity: 1 }
+@media (max-width: 760px) { .app { grid-template-columns: 1fr; grid-template-rows: 60vh auto; height: auto } .rail { border-left: 0; border-top: 1px solid var(--line); padding-inline: 16px } }
+@media (prefers-reduced-motion: reduce) { .toast { transition: none } }
+</style>
+
+<div class="app">
+  <div class="stage">
+    <canvas id="view" aria-label="3D view of the island in the current look"></canvas>
+    <div class="labels" id="labels"></div>
+    <div class="hud">
+      <div class="seg" role="group" aria-label="View" id="views"></div>
+      <div class="seg" role="group" aria-label="Compare">
+        <button id="cmpBtn" aria-pressed="false">Compare</button>
+      </div>
+      <span class="chip" id="clock">Minute 0</span>
+    </div>
+  </div>
+
+  <aside class="rail">
+    <div>
+      <h1>Island look lab</h1>
+      <p class="sub">Set the island's palette, toon shading, outline and sky on the real terrain, check each station up close, then mark one look as chosen. The chosen look becomes <code>art/island/look.json</code>, the reference T19 builds the kits against.</p>
+    </div>
+
+    <fieldset>
+      <legend>Starting directions</legend>
+      <div class="directions" id="dirs"></div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Saved looks</legend>
+      <div class="row">
+        <input type="text" id="vName" placeholder="Name this look" maxlength="40" aria-label="Look name">
+        <button class="btn primary" id="saveV">Save look</button>
+      </div>
+      <div class="variants" id="vList"><p class="empty">No saved looks yet. Start from a direction, tune it, and save it.</p></div>
+      <p class="note" id="store">Connecting to saved looks…</p>
+    </fieldset>
+
+    <fieldset>
+      <legend>Station study</legend>
+      <p class="study" id="studyNote"></p>
+    </fieldset>
+
+    <fieldset>
+      <legend>Sky across the hour</legend>
+      <div class="ctl"><label for="minute">Retro minute</label><output id="minuteOut">0</output><input type="range" id="minute" min="0" max="60" step="0.5" value="15"></div>
+      <div class="row"><button class="btn" id="play">Play the hour in 30 s</button></div>
+      <div class="skygrid" id="skygrid"></div>
+      <div id="skyCtl"></div>
+    </fieldset>
+
+    <fieldset id="f-shade"><legend>Toon shading</legend></fieldset>
+    <fieldset id="f-outline"><legend>Outline</legend></fieldset>
+
+    <fieldset>
+      <legend>Palette</legend>
+      <div id="palette"></div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Hand-off</legend>
+      <div class="row">
+        <button class="btn" id="copy">Copy look JSON</button>
+      </div>
+      <p class="note">Mark a saved look as chosen. Claude reads it from this page, renders a reference per station and commits both to <code>art/island/</code> for T19.</p>
+    </fieldset>
+  </aside>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"
+} }
+</script>
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { OutlineEffect } from "three/addons/effects/OutlineEffect.js";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+
+const $ = (id) => document.getElementById(id);
+function toast(m) { const t = $("toast"); t.textContent = m; t.classList.add("on"); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove("on"), 1700) }
+const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/* ================= the look ================= */
+// Every colour the island uses, by role. T19 maps kit materials onto these names.
+const COLOUR_GROUPS = [
+  ["Ground", [["sand", "Dry sand"], ["wetSand", "Wet sand"], ["grassLow", "Grass light"], ["grassMid", "Grass mid"], ["grassHigh", "Grass deep"], ["alpine", "High meadow"], ["cliff", "Cliff"], ["snow", "Snow cap"], ["path", "Trail stones"]]],
+  ["Water", [["sea", "Sea"], ["shallows", "Sea bed"]]],
+  ["Plants and rock", [["foliage", "Foliage"], ["foliageDark", "Foliage dark"], ["trunk", "Trunk"], ["rock", "Rock"]]],
+  ["Station props", [["wood", "Wood"], ["card", "Card blocks"], ["flame", "Flame"], ["ember", "Ember"], ["flag", "Flag cloth"], ["cave", "Cave mouth"]]],
+  ["Monoliths", [["wentWell", "Went well"], ["improve", "Could improve"], ["question", "Questions"]]],
+];
+const SKY_ROWS = [["top", "Zenith"], ["horizon", "Horizon"], ["sun", "Sun"]];
+const SKY_KEYS = [["dawn", "Dawn · 0"], ["day", "Day · 30"], ["golden", "Golden · 60"]];
+
+const DIRECTIONS = [
+  { id: "peak", name: "Peak pastel", blurb: "Soft mint and lilac, three steps, thin slate outline on props only.",
+    palette: { sand: "#F6E3B4", wetSand: "#E6CB95", grassLow: "#AEDD92", grassMid: "#9FD488", grassHigh: "#8FC97E", alpine: "#C6E4AA", cliff: "#CDC1DC", snow: "#FFFFFF", path: "#FFF4D6",
+      sea: "#79CFE0", shallows: "#A9E3D9", foliage: "#8FCF7E", foliageDark: "#6DB57A", trunk: "#9C7458", rock: "#BCB0CB",
+      wood: "#C99A6E", card: "#FFF8EE", flame: "#FFC65C", ember: "#FF8A5B", flag: "#F7B6C8", cave: "#4B3F5C", wentWell: "#8ED6A0", improve: "#F6A08E", question: "#8EC5F0" },
+    shading: { toonSteps: 3, shadowFloor: 0.45, ambient: 1.25, sun: 1.7 },
+    outline: { props: true, terrain: false, thickness: 0.004, colour: "#2B3A44" },
+    sky: { dawn: { top: "#8FB4E6", horizon: "#FBD5C2", sun: "#FFB98A" }, day: { top: "#6EC1F0", horizon: "#D9F0F6", sun: "#FFF4DC" }, golden: { top: "#7B98D6", horizon: "#FFC98B", sun: "#FF9A55" },
+      fogNear: 90, fogFar: 340, sunSize: 0.012, clouds: true } },
+  { id: "bigwalk", name: "Big Walk bold", blurb: "Saturated chunky colour, two hard steps, heavy ink outline on everything.",
+    palette: { sand: "#FFD98A", wetSand: "#F0BE66", grassLow: "#78CC5C", grassMid: "#66C04F", grassHigh: "#55B046", alpine: "#A3D86A", cliff: "#A58BC4", snow: "#FFFFFF", path: "#FFE9B8",
+      sea: "#2DB3D3", shallows: "#6EDCCF", foliage: "#4FB85A", foliageDark: "#2E9A57", trunk: "#8A5638", rock: "#9C8AAF",
+      wood: "#B5774A", card: "#FFFDF5", flame: "#FFB31F", ember: "#FF6A2B", flag: "#FF6B8B", cave: "#2E2440", wentWell: "#4CC37A", improve: "#FF7A5C", question: "#4AA8F0" },
+    shading: { toonSteps: 2, shadowFloor: 0.55, ambient: 1.1, sun: 1.9 },
+    outline: { props: true, terrain: true, thickness: 0.006, colour: "#1E2430" },
+    sky: { dawn: { top: "#5C8FE0", horizon: "#FFC2A8", sun: "#FF9E6B" }, day: { top: "#3DA9F2", horizon: "#BDE9FA", sun: "#FFF1C9" }, golden: { top: "#5872CF", horizon: "#FFB066", sun: "#FF7F3A" },
+      fogNear: 120, fogFar: 420, sunSize: 0.016, clouds: true } },
+  { id: "storybook", name: "Storybook dusk", blurb: "Muted warm paper tones, four soft steps, fine brown outline.",
+    palette: { sand: "#EBD9B4", wetSand: "#D5BE93", grassLow: "#B7CC93", grassMid: "#A6BF85", grassHigh: "#94B078", alpine: "#C9D3A2", cliff: "#B9A9A6", snow: "#FBF6EC", path: "#F3E6CC",
+      sea: "#86BFC4", shallows: "#B4D6C8", foliage: "#93B57A", foliageDark: "#6F9A6A", trunk: "#86634C", rock: "#AEA09C",
+      wood: "#B48863", card: "#FBF3E4", flame: "#FFC870", ember: "#F08A5D", flag: "#E9A1A1", cave: "#4A3B3A", wentWell: "#9CC79A", improve: "#E79C86", question: "#94B7D6" },
+    shading: { toonSteps: 4, shadowFloor: 0.35, ambient: 1.35, sun: 1.5 },
+    outline: { props: true, terrain: false, thickness: 0.003, colour: "#4A3428" },
+    sky: { dawn: { top: "#A9B6D6", horizon: "#F4D2BC", sun: "#F7B48B" }, day: { top: "#9CC6E0", horizon: "#E8EEE6", sun: "#FFF1D8" }, golden: { top: "#9A93C2", horizon: "#F6BF92", sun: "#F09160" },
+      fogNear: 70, fogFar: 300, sunSize: 0.01, clouds: true } },
+  { id: "current", name: "Current build", blurb: "What the game draws today: Terrain.tsx colours, smooth light, flat sky, no outline.",
+    palette: { sand: "#F3E2AE", wetSand: "#E3D197", grassLow: "#A6DC8A", grassMid: "#98D482", grassHigh: "#8BCB7B", alpine: "#BCE0A2", cliff: "#B2A4BF", snow: "#FFFFFF", path: "#FFF6DA",
+      sea: "#62C6DC", shallows: "#E3D197", foliage: "#98D482", foliageDark: "#8BCB7B", trunk: "#A99C8C", rock: "#A99C8C",
+      wood: "#A99C8C", card: "#FFF6DA", flame: "#FFC65C", ember: "#FF8A5B", flag: "#F7B6C8", cave: "#4B3F5C", wentWell: "#8ED6A0", improve: "#F6A08E", question: "#8EC5F0" },
+    shading: { toonSteps: 8, shadowFloor: 0.15, ambient: 1.4, sun: 1.6 },
+    outline: { props: false, terrain: false, thickness: 0.004, colour: "#2B3A44" },
+    sky: { dawn: { top: "#AEDDF3", horizon: "#AEDDF3", sun: "#FFFFFF" }, day: { top: "#AEDDF3", horizon: "#AEDDF3", sun: "#FFFFFF" }, golden: { top: "#AEDDF3", horizon: "#AEDDF3", sun: "#FFFFFF" },
+      fogNear: 90, fogFar: 330, sunSize: 0.0, clouds: false } },
+];
+const lookFrom = (d, name) => ({ version: 1, name: name || d.name, from: d.id, palette: { ...d.palette }, shading: { ...d.shading }, outline: { ...d.outline }, sky: structuredClone(d.sky) });
+let look = lookFrom(DIRECTIONS[0]);
+
+/* ================= the island (ported from src/world/ground/procedural.ts) ================= */
+const STOP_ORDER = ["fire", "signs", "meadow", "stack", "ridge", "summit"];
+const STOPS = { fire: { x: -55, z: 55, r: 10 }, signs: { x: -32, z: 36, r: 8 }, meadow: { x: -6, z: 14, r: 17 }, stack: { x: 16, z: -8, r: 10 }, ridge: { x: 31, z: -26, r: 11 }, summit: { x: 46, z: -46, r: 8 } };
+// Phase windows in the 60-minute retro, from docs/design.md. A study shows its station at the middle of its window.
+const STATION = {
+  fire: { name: "Campfire", phase: "Set the context", from: 0, to: 5, dist: 12, side: 0.35, h: 4.5,
+    note: "Dawn on the beach. Log benches round a stone ring; the fire takes the mood logs. The flame and ember colours carry the whole scene, so judge them here." },
+  signs: { name: "Signposts", phase: "Review previous actions", from: 5, to: 10, dist: 11, side: -0.5, h: 4,
+    note: "One signpost per prior action: standing, knocked down (done) and carried uphill. Wood and card colours should separate cleanly." },
+  meadow: { name: "Monoliths", phase: "Gather reflections", from: 10, to: 20, dist: 19, side: 0.3, h: 6,
+    note: "Three giant monoliths for went well, could improve and questions, with face-down card blocks at their feet. They must read apart at a glance, also for colour-blind teammates." },
+  stack: { name: "Stacking ground", phase: "Cluster and clarify", from: 20, to: 30, dist: 14, side: -0.4, h: 5,
+    note: "One tower of card blocks per theme. Tower height is the signal, so blocks need a clear edge against the sky and each other." },
+  ridge: { name: "Ridge", phase: "Vote and discuss", from: 30, to: 50, dist: 16, side: 0.45, h: 5,
+    note: "Pebble piles at each tower, a brazier per discussed topic, and the parking cave in the rock. Check the cave mouth reads as a place you can walk into." },
+  summit: { name: "Summit", phase: "Agree actions", from: 50, to: 60, dist: 13, side: -0.3, h: 4,
+    note: "Golden hour. A flag per action round a stone cairn and the facilitator compass. The flag cloth has to hold up against the warm sky." },
+};
+
+function smoothstep(a, b, x) { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
+function rawHeight(x, z) {
+  const island = 1 - smoothstep(72, 104, Math.hypot(x, z));
+  const noise = Math.sin(x * 0.09 + 1.3) * Math.cos(z * 0.08) * 1.6 + Math.sin(x * 0.21 + z * 0.17) * 0.7;
+  const mountain = 38 * Math.exp(-((x - 46) ** 2 + (z + 46) ** 2) / 1568);
+  const hill = 9 * Math.exp(-((x + 50) ** 2 + (z + 30) ** 2) / 500);
+  return island * (3.4 + noise + mountain + hill) - 2.2;
+}
+const STOP_LIST = STOP_ORDER.map((id) => ({ ...STOPS[id], h: rawHeight(STOPS[id].x, STOPS[id].z) }));
+function heightAt(x, z) {
+  let h = rawHeight(x, z);
+  for (const s of STOP_LIST) { const w = 1 - smoothstep(s.r * 0.65, s.r * 1.5, Math.hypot(x - s.x, z - s.z)); if (w > 0) h += (s.h - h) * w }
+  return h;
+}
+const trail = new THREE.CatmullRomCurve3(STOP_ORDER.map((id) => new THREE.Vector3(STOPS[id].x, 0, STOPS[id].z))).getSpacedPoints(120).map((p) => ({ x: p.x, z: p.z }));
+function mulberry32(seed) { let a = seed; return () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296 } }
+function clearOfPaths(x, z, pad) { return STOP_LIST.every((s) => Math.hypot(x - s.x, z - s.z) >= s.r * 1.5 + pad) && trail.every((p) => Math.hypot(x - p.x, z - p.z) >= 5 + pad) }
+const colliders = (() => {
+  const random = mulberry32(11); const out = [{ x: 41, z: -16, r: 2.4 }, { x: 20, z: -36, r: 2.4 }];
+  for (let guard = 0; out.length < 16 && guard < 4000; guard++) {
+    const x = (random() - 0.5) * 180, z = (random() - 0.5) * 180, r = 1.2 + random() * 1.4, h = heightAt(x, z);
+    if (h > 1.4 && h < 24 && clearOfPaths(x, z, r)) out.push({ x, z, r });
+  }
+  return out;
+})();
+
+/* ================= renderer, lights, sky ================= */
+const canvas = $("view");
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
+const effect = new OutlineEffect(renderer, { defaultThickness: 0.004 });
+const scene = new THREE.Scene();
+scene.fog = new THREE.Fog(0xffffff, 90, 340);
+const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 2500);
+const controls = new OrbitControls(camera, canvas);
+controls.enableDamping = true; controls.maxPolarAngle = Math.PI * 0.49;
+const hemi = new THREE.HemisphereLight(0xffffff, 0xcccccc, 1.2); scene.add(hemi);
+const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.04;
+scene.add(sun, sun.target);
+
+const skyMat = new THREE.ShaderMaterial({
+  side: THREE.BackSide, depthWrite: false, fog: false,
+  uniforms: { top: { value: new THREE.Color() }, horizon: { value: new THREE.Color() }, sunCol: { value: new THREE.Color() }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, sunSize: { value: 0.01 } },
+  vertexShader: `varying vec3 vDir; void main(){ vDir = normalize(position); vec4 p = modelViewMatrix * vec4(position,1.); gl_Position = projectionMatrix * p; gl_Position.z = gl_Position.w; }`,
+  fragmentShader: `uniform vec3 top; uniform vec3 horizon; uniform vec3 sunCol; uniform vec3 sunDir; uniform float sunSize; varying vec3 vDir;
+    void main(){ vec3 d = normalize(vDir); float h = max(d.y, 0.);
+      vec3 c = mix(horizon, top, pow(smoothstep(0., 1., h), 0.55));
+      float s = dot(d, normalize(sunDir));
+      c = mix(c, sunCol, smoothstep(1. - sunSize * 14., 1., s) * 0.45 * step(0.0001, sunSize));
+      c = mix(c, mix(sunCol, vec3(1.), 0.55), step(1. - sunSize, s) * step(0.0001, sunSize));
+      gl_FragColor = vec4(c, 1.);
+      #include <colorspace_fragment>
+    }`,
+});
+skyMat.userData.outlineParameters = { visible: false };
+const skyDome = new THREE.Mesh(new THREE.SphereGeometry(1800, 32, 16), skyMat); skyDome.frustumCulled = false; skyDome.renderOrder = -1; scene.add(skyDome);
+
+/* ================= materials by role ================= */
+const toon = [];   // every toon material, so the gradient map can be swapped in one pass
+const roles = {};  // role -> materials whose colour is that palette role
+const outlined = { props: [], terrain: [], none: [] };
+function mat(role, opts = {}, kind = "props") {
+  const m = new THREE.MeshToonMaterial(opts); toon.push(m); outlined[kind].push(m);
+  if (role) (roles[role] ||= []).push(m);
+  return m;
+}
+const M = {
+  terrain: mat(null, { vertexColors: true }, "terrain"),
+  sea: mat("sea", { transparent: true, opacity: 0.84 }, "none"),
+  path: mat("path"), foliage: mat("foliage"), foliageDark: mat("foliageDark"), trunk: mat("trunk"), rock: mat("rock"),
+  wood: mat("wood"), card: mat("card"), flag: mat("flag", { side: THREE.DoubleSide }), cave: mat("cave"),
+  wentWell: mat("wentWell"), improve: mat("improve"), question: mat("question"),
+  cloud: mat(null, { color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 0.25 }, "props"),
+  flame: mat("flame", { emissiveIntensity: 1 }, "none"), ember: mat("ember", { emissiveIntensity: 0.9 }, "none"),
+};
+M.snowCap = mat("snow");
+const gradients = new Map();
+function gradient(steps, floor) {
+  const key = steps + ":" + floor; if (gradients.has(key)) return gradients.get(key);
+  const data = new Uint8Array(steps * 4);
+  for (let i = 0; i < steps; i++) { const v = Math.round(255 * (floor + (1 - floor) * (steps === 1 ? 1 : i / (steps - 1)))); data.set([v, v, v, 255], i * 4) }
+  const t = new THREE.DataTexture(data, steps, 1, THREE.RGBAFormat); t.minFilter = t.magFilter = THREE.NearestFilter; t.needsUpdate = true;
+  gradients.set(key, t); return t;
+}
+
+/* ================= geometry helpers ================= */
+function part(geo, { x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1 } = {}) {
+  const g = geo.index ? geo.toNonIndexed() : geo.clone();
+  g.deleteAttribute("uv");
+  g.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new THREE.Vector3(sx, sy, sz)));
+  return g;
+}
+function merged(parts, material, faceted = true, shadow = true) {
+  const g = mergeGeometries(parts); if (faceted) g.computeVertexNormals();
+  const m = new THREE.Mesh(g, material); m.castShadow = shadow; m.receiveShadow = true; return m;
+}
+function roundedBox(w, h, d, r) {
+  r = Math.min(r, w / 2 - 0.001, h / 2 - 0.001);
+  const s = new THREE.Shape(); const x = -w / 2, y = -h / 2;
+  s.moveTo(x + r, y); s.lineTo(x + w - r, y); s.quadraticCurveTo(x + w, y, x + w, y + r); s.lineTo(x + w, y + h - r); s.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  s.lineTo(x + r, y + h); s.quadraticCurveTo(x, y + h, x, y + h - r); s.lineTo(x, y + r); s.quadraticCurveTo(x, y, x + r, y);
+  const bev = Math.min(r, d / 4);
+  const g = new THREE.ExtrudeGeometry(s, { depth: d - 2 * bev, bevelEnabled: bev > 0, bevelThickness: bev, bevelSize: bev * 0.6, bevelSegments: 2, curveSegments: 4 });
+  g.translate(0, 0, -(d - 2 * bev) / 2); return g;
+}
+const G = {
+  box: new THREE.BoxGeometry(1, 1, 1), cyl: new THREE.CylinderGeometry(1, 1, 1, 8), cone: new THREE.ConeGeometry(1, 1, 7),
+  ico: new THREE.IcosahedronGeometry(1, 1), ico0: new THREE.IcosahedronGeometry(1, 0), dodec: new THREE.DodecahedronGeometry(1, 0),
+};
+
+/* ================= terrain ================= */
+const SIZE = 280, SEG = 140;
+const terrainGeo = (() => {
+  const idx = new THREE.PlaneGeometry(SIZE, SIZE, SEG, SEG); idx.rotateX(-Math.PI / 2);
+  const p = idx.attributes.position; for (let i = 0; i < p.count; i++) p.setY(i, heightAt(p.getX(i), p.getZ(i)));
+  const g = idx.toNonIndexed(); g.computeVertexNormals(); return g;
+})();
+// Each triangle keeps its band and a small jitter, so a new palette recolours without re-sampling the terrain.
+const BANDS = ["shallows", "wetSand", "sand", "snow", "cliff", "alpine", "grassLow", "grassMid", "grassHigh"];
+const triBand = new Uint8Array(terrainGeo.attributes.position.count / 3), triJit = new Float32Array(triBand.length);
+{
+  const pos = terrainGeo.attributes.position, nor = terrainGeo.attributes.normal;
+  for (let t = 0; t < triBand.length; t++) {
+    const i = t * 3, y = (pos.getY(i) + pos.getY(i + 1) + pos.getY(i + 2)) / 3, x = pos.getX(i), z = pos.getZ(i), ny = nor.getY(i);
+    const k = Math.sin(x * 0.7) * Math.cos(z * 0.9);
+    let b;
+    if (y < -1.3) b = "shallows"; else if (y < 0.25) b = "wetSand"; else if (y < 0.9) b = "sand";
+    else if (y > 31) b = "snow"; else if (ny < 0.74 && y > 7) b = "cliff"; else if (y > 19) b = "alpine";
+    else b = k > 0.3 ? "grassLow" : k > -0.3 ? "grassMid" : "grassHigh";
+    triBand[t] = BANDS.indexOf(b); triJit[t] = (Math.sin(x * 1.7 + z * 2.3) * 0.5 + Math.sin(x * 0.31 - z * 0.47) * 0.5) * 0.035;
+  }
+}
+const terrainColours = new Map();
+function terrainColourAttr(palette) {
+  const key = BANDS.map((b) => palette[b]).join();
+  if (terrainColours.has(key)) return terrainColours.get(key);
+  const cols = BANDS.map((b) => new THREE.Color(palette[b]));
+  const arr = new Float32Array(triBand.length * 9); const c = new THREE.Color();
+  for (let t = 0; t < triBand.length; t++) {
+    const band = BANDS[triBand[t]];
+    c.copy(cols[triBand[t]]); if (band !== "shallows" && band !== "snow") c.offsetHSL(0, 0, triJit[t]);
+    for (let j = 0; j < 3; j++) c.toArray(arr, t * 9 + j * 3);
+  }
+  const a = new THREE.BufferAttribute(arr, 3); if (terrainColours.size > 8) terrainColours.clear(); terrainColours.set(key, a); return a;
+}
+terrainGeo.setAttribute("color", terrainColourAttr(look.palette));
+const terrain = new THREE.Mesh(terrainGeo, M.terrain); terrain.receiveShadow = true; scene.add(terrain);
+const sea = new THREE.Mesh(new THREE.CircleGeometry(900, 64), M.sea); sea.rotation.x = -Math.PI / 2; sea.receiveShadow = true; scene.add(sea);
+
+/* ================= scatter: trail stones, rocks, trees, clouds ================= */
+{
+  // Stones lie on the slope instead of floating level over it.
+  const stones = trail.map((p, i) => {
+    const ox = i % 2 ? 0.5 : -0.5, s = 0.8 + ((i * 37) % 10) / 25, x = p.x + ox, z = p.z;
+    const n = new THREE.Vector3(heightAt(x - 0.5, z) - heightAt(x + 0.5, z), 1, heightAt(x, z - 0.5) - heightAt(x, z + 0.5)).normalize();
+    const g = part(G.cyl, { ry: i, sx: 0.8 * s, sy: 0.3, sz: 0.8 * s });
+    g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), n)); g.translate(x, heightAt(x, z) + 0.04, z); return g;
+  });
+  scene.add(merged(stones, M.path, true, false));
+  const rocks = colliders.map((c, i) => part(G.dodec, { x: c.x, y: heightAt(c.x, c.z) + c.r * 0.35, z: c.z, ry: i * 1.3, rx: i * 0.4, sx: c.r, sy: c.r * 0.85, sz: c.r * 0.95 }));
+  scene.add(merged(rocks, M.rock));
+  const rnd = mulberry32(7), trunks = [], light = [], dark = [];
+  for (let g = 0, n = 0; g < 3000 && n < 150; g++) {
+    const x = (rnd() - 0.5) * 200, z = (rnd() - 0.5) * 200, h = heightAt(x, z);
+    if (h < 1.3 || h > 27 || !clearOfPaths(x, z, 1.5) || colliders.some((c) => Math.hypot(x - c.x, z - c.z) < c.r + 2)) continue;
+    const slope = Math.abs(heightAt(x + 1, z) - heightAt(x - 1, z)) + Math.abs(heightAt(x, z + 1) - heightAt(x, z - 1)); if (slope > 2.2) continue;
+    const s = 0.8 + rnd() * 0.7, bucket = rnd() < 0.5 ? light : dark; n++;
+    trunks.push(part(G.cyl, { x, y: h + 0.9 * s, z, sx: 0.22 * s, sy: 1.9 * s, sz: 0.22 * s }));
+    if (h > 12) { // pines up the mountain
+      bucket.push(part(G.cone, { x, y: h + 2.4 * s, z, ry: rnd() * 3, sx: 1.4 * s, sy: 2.4 * s, sz: 1.4 * s }), part(G.cone, { x, y: h + 3.6 * s, z, ry: rnd() * 3, sx: 1.0 * s, sy: 1.9 * s, sz: 1.0 * s }));
+    } else {   // round lowland trees, two blobs
+      bucket.push(part(G.ico0, { x, y: h + 2.6 * s, z, ry: rnd() * 3, sx: 1.6 * s, sy: 1.4 * s, sz: 1.6 * s }), part(G.ico0, { x: x + 0.6 * s, y: h + 3.4 * s, z: z - 0.3 * s, ry: rnd() * 3, sx: 1.0 * s, sy: 0.95 * s, sz: 1.0 * s }));
+    }
+  }
+  scene.add(merged(trunks, M.trunk), merged(light, M.foliage), merged(dark, M.foliageDark));
+}
+const clouds = new THREE.Group(); scene.add(clouds);
+{
+  const rnd = mulberry32(3);
+  for (let i = 0; i < 9; i++) {
+    const puffs = []; const n = 4 + Math.floor(rnd() * 3);
+    for (let j = 0; j < n; j++) { const r = 5 + rnd() * 5; puffs.push(part(G.ico, { x: (j - n / 2) * 6 + rnd() * 3, y: rnd() * 2, z: rnd() * 5, sx: r, sy: r * 0.7, sz: r })) }
+    const c = merged(puffs, M.cloud, false, false); const a = (i / 9) * Math.PI * 2 + rnd();
+    c.position.set(Math.cos(a) * (150 + rnd() * 120), 70 + rnd() * 30, Math.sin(a) * (150 + rnd() * 120)); c.userData.speed = 0.6 + rnd() * 0.8; clouds.add(c);
+  }
+}
+
+/* ================= stations ================= */
+const anims = []; // per-frame callbacks for flames and flags
+function stationGroup(id) { const s = STOPS[id]; const g = new THREE.Group(); g.position.set(s.x, heightAt(s.x, s.z), s.z); scene.add(g); return g }
+const groundAt = (g, x, z) => heightAt(g.position.x + x, g.position.z + z) - g.position.y;
+function flame(parent, x, y, z, size) {
+  const f = new THREE.Group(); f.position.set(x, y, z); parent.add(f);
+  const outer = new THREE.Mesh(G.cone, M.flame); outer.scale.set(0.55 * size, 1.4 * size, 0.55 * size); outer.position.y = 0.7 * size;
+  const inner = new THREE.Mesh(G.cone, M.ember); inner.scale.set(0.32 * size, 0.85 * size, 0.32 * size); inner.position.y = 0.45 * size;
+  f.add(outer, inner);
+  const seed = Math.random() * 10;
+  anims.push((t) => { const k = 1 + Math.sin(t * 9 + seed) * 0.08 + Math.sin(t * 13.7 + seed) * 0.05; outer.scale.y = 1.4 * size * k; inner.scale.y = 0.85 * size * (2 - k); outer.rotation.y = t * 0.8 });
+  return f;
+}
+const PLAYER = ["#F9E08B", "#F7B6C8", "#A8E6C4", "#C9B8F0", "#FBC49A", "#A9D8F5", "#F4A6A6", "#B9E3A0", "#FFD6A5", "#BDE0FE", "#E4C1F9", "#FFC8DD", "#CDEAC0", "#FDE2E4", "#A0E7E5", "#D7C4A3"];
+function cardBlock(parent, x, y, z, accent, ry = 0, s = 0.62) {
+  const b = new THREE.Mesh(roundedBox(s, s * 0.62, s, 0.06), M.card); b.position.set(x, y + s * 0.31, z); b.rotation.y = ry; b.castShadow = b.receiveShadow = true; parent.add(b);
+  if (accent) { const band = new THREE.Mesh(G.box, accent); band.scale.set(s * 1.02, s * 0.14, s * 1.02); band.position.y = -s * 0.12; b.add(band) }
+  return b;
+}
+
+// Campfire: stone ring, log teepee, flame, four log benches, mood logs tossed in.
+{
+  const g = stationGroup("fire");
+  const ring = []; for (let i = 0; i < 9; i++) { const a = (i / 9) * Math.PI * 2; ring.push(part(G.dodec, { x: Math.cos(a) * 1.25, y: 0.18, z: Math.sin(a) * 1.25, ry: i, sx: 0.36, sy: 0.28, sz: 0.36 })) }
+  g.add(merged(ring, M.rock));
+  const logs = []; for (let i = 0; i < 4; i++) { const a = (i / 4) * Math.PI * 2; logs.push(part(G.cyl, { x: Math.cos(a) * 0.35, y: 0.45, z: Math.sin(a) * 0.35, ry: -a, rz: 0.6, sx: 0.12, sy: 1.1, sz: 0.12 })) }
+  g.add(merged(logs, M.wood));
+  const benches = []; for (let i = 0; i < 4; i++) { const a = (i / 4) * Math.PI * 2 + 0.4; const x = Math.cos(a) * 4, z = Math.sin(a) * 4; benches.push(part(G.cyl, { x, y: groundAt(g, x, z) + 0.28, z, ry: -a, rx: Math.PI / 2, sx: 0.3, sy: 2.2, sz: 0.3 })) }
+  g.add(merged(benches, M.wood));
+  flame(g, 0, 0.25, 0, 1.0);
+  [0, 3, 6].forEach((p, i) => { const m = mat(null, { color: PLAYER[p] }); const l = new THREE.Mesh(G.cyl, m); l.scale.set(0.09, 0.7, 0.09); l.position.set(0.7 * Math.cos(i * 2), 0.25, 0.7 * Math.sin(i * 2)); l.rotation.set(1.2, i * 2, 0.3); l.castShadow = true; g.add(l) });
+}
+// Signposts: three standing, one knocked down. Board colour = card, post = wood.
+{
+  const g = stationGroup("signs");
+  const spots = [[-3, -1.5, 0.3], [-0.5, -3, -0.2], [2.5, -1.8, 0.5], [1, 2.4, 0]];
+  spots.forEach(([x, z, ry], i) => {
+    const y = groundAt(g, x, z); const sp = new THREE.Group(); sp.position.set(x, y, z); sp.rotation.y = ry; g.add(sp);
+    const post = new THREE.Mesh(G.box, M.wood); post.scale.set(0.18, 2.4, 0.18); post.position.y = 1.2; post.castShadow = true; sp.add(post);
+    const sh = new THREE.Shape(); sh.moveTo(-0.7, -0.22); sh.lineTo(0.55, -0.22); sh.lineTo(0.8, 0); sh.lineTo(0.55, 0.22); sh.lineTo(-0.7, 0.22); sh.lineTo(-0.7, -0.22);
+    const board = new THREE.Mesh(new THREE.ExtrudeGeometry(sh, { depth: 0.08, bevelEnabled: false }), M.card); board.position.set(0.15, 1.95, 0.05); board.castShadow = true; sp.add(board);
+    const board2 = new THREE.Mesh(board.geometry, M.card); board2.position.set(-0.1, 1.45, -0.13); board2.rotation.y = Math.PI; board2.scale.setScalar(0.8); sp.add(board2);
+    if (i === 3) { sp.rotation.z = Math.PI / 2 - 0.08; sp.position.y = y + 0.12 } // knocked down: done
+  });
+}
+// Monoliths: three giant rounded stones in the reflection colours, card blocks at their feet.
+{
+  const g = stationGroup("meadow");
+  [["wentWell", -7], ["improve", 0], ["question", 7]].forEach(([role, x], i) => {
+    const z = -3 + Math.abs(x) * 0.25, y = groundAt(g, x, z);
+    const m = new THREE.Mesh(roundedBox(2.4, 5.4, 1.3, 0.45), M[role]); m.position.set(x, y + 2.55, z); m.rotation.set(0.03 * (i - 1), -x * 0.03, (i - 1) * -0.03); m.castShadow = m.receiveShadow = true; g.add(m);
+    const plinth = new THREE.Mesh(G.dodec, M.rock); plinth.scale.set(1.9, 0.45, 1.2); plinth.position.set(x, y + 0.05, z); plinth.castShadow = true; g.add(plinth);
+    for (let k = 0; k < 4; k++) { const cx = x + (k - 1.5) * 0.85, cz = z + 2.0 + (k % 2) * 0.6; cardBlock(g, cx, groundAt(g, cx, cz), cz, M[role], k * 0.4) }
+  });
+  const flowers = []; const rnd = mulberry32(5);
+  for (let i = 0; i < 60; i++) { const a = rnd() * Math.PI * 2, r = 9 + rnd() * 10, x = Math.cos(a) * r, z = Math.sin(a) * r; flowers.push(part(G.ico0, { x, y: groundAt(g, x, z) + 0.15, z, sx: 0.16, sy: 0.16, sz: 0.16 })) }
+  const fm = merged(flowers, M.flag, true, false); g.add(fm);
+}
+// Stacking ground: one tower of card blocks per theme, heights differ.
+{
+  const g = stationGroup("stack");
+  [[-3.5, -1, 4, "wentWell"], [-0.8, -2.6, 7, "improve"], [2.2, -1.2, 3, "question"], [4.6, 0.6, 5, "improve"]].forEach(([x, z, n, role]) => {
+    const y = groundAt(g, x, z);
+    for (let k = 0; k < n; k++) cardBlock(g, x + Math.sin(k * 2.1) * 0.06, y + k * 0.41, z + Math.cos(k * 1.7) * 0.06, M[role], k * 0.35 + x, 0.66);
+  });
+}
+// Ridge: braziers by the towers, pebble piles, the parking cave cut into a rock.
+{
+  const g = stationGroup("ridge");
+  [[-3, -2], [0.5, -3.5], [4, -2]].forEach(([x, z], i) => {
+    const y = groundAt(g, x, z); const b = new THREE.Group(); b.position.set(x, y, z); g.add(b);
+    const legs = [0, 1, 2].map((k) => part(G.cyl, { x: Math.cos(k * 2.09) * 0.32, y: 0.5, z: Math.sin(k * 2.09) * 0.32, rz: Math.cos(k * 2.09) * 0.25, rx: -Math.sin(k * 2.09) * 0.25, sx: 0.05, sy: 1.0, sz: 0.05 }));
+    b.add(merged(legs, M.wood));
+    const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.32, 0.35, 10), M.rock); bowl.position.y = 1.05; bowl.castShadow = true; b.add(bowl);
+    flame(b, 0, 1.15, 0, 0.55 - i * 0.12); // later topics have burned down further
+    const pebbles = []; for (let k = 0; k < 3 + i * 2; k++) pebbles.push(part(G.ico0, { x: 1 + (k % 3) * 0.28, y: 0.12 + Math.floor(k / 3) * 0.2, z: 0.6 + (k % 2) * 0.2, ry: k, sx: 0.17, sy: 0.12, sz: 0.17 }));
+    b.add(merged(pebbles, M.card, true, true));
+  });
+  const cx = -5, cz = 4, cy = groundAt(g, cx, cz);
+  const cave = new THREE.Group(); cave.position.set(cx, cy, cz); cave.rotation.y = 0.9; g.add(cave);
+  const hill = new THREE.Mesh(G.dodec, M.rock); hill.scale.set(3.6, 2.8, 3.2); hill.position.set(0, 1.0, -1.2); hill.castShadow = hill.receiveShadow = true; cave.add(hill);
+  const mouthShape = new THREE.Shape(); mouthShape.moveTo(-1, 0); mouthShape.lineTo(1, 0); mouthShape.lineTo(1, 1.0); mouthShape.absarc(0, 1.0, 1, 0, Math.PI, false); mouthShape.lineTo(-1, 0);
+  const mouth = new THREE.Mesh(new THREE.ExtrudeGeometry(mouthShape, { depth: 0.2, bevelEnabled: false }), M.cave); mouth.position.set(0, 0, 1.85); mouth.scale.set(1.15, 1.1, 1); cave.add(mouth);
+}
+// Summit: stone cairn, a flag per action, the facilitator's compass on a plinth.
+{
+  const g = stationGroup("summit");
+  const cairn = []; [[0, 0.3, 0.9], [0.1, 0.85, 0.7], [-0.05, 1.3, 0.5], [0.05, 1.65, 0.32]].forEach(([x, y, s], i) => cairn.push(part(G.dodec, { x, y, z: 0, ry: i, sx: s, sy: s * 0.6, sz: s })));
+  g.add(merged(cairn, M.rock));
+  for (let i = 0; i < 5; i++) {
+    const a = -0.4 + i * 0.55, x = Math.cos(a) * 3.6, z = Math.sin(a) * 3.6 - 1, y = groundAt(g, x, z);
+    const pole = new THREE.Mesh(G.cyl, M.wood); pole.scale.set(0.05, 3, 0.05); pole.position.set(x, y + 1.5, z); pole.castShadow = true; g.add(pole);
+    const cloth = new THREE.PlaneGeometry(1.2, 0.75, 8, 1); cloth.translate(0.6, 0, 0);
+    const base = cloth.attributes.position.array.slice();
+    const f = new THREE.Mesh(cloth, M.flag); f.position.set(x, y + 2.6, z); f.rotation.y = 0.6; f.castShadow = true; g.add(f);
+    const seed = i * 1.3;
+    anims.push((t) => { const p = cloth.attributes.position; for (let v = 0; v < p.count; v++) { const u = base[v * 3]; p.setZ(v, Math.sin(u * 4 - t * 5 + seed) * 0.12 * u) } p.needsUpdate = true; cloth.computeVertexNormals() });
+  }
+  const plinth = new THREE.Mesh(G.cyl, M.rock); plinth.scale.set(0.7, 0.9, 0.7); plinth.position.set(-2.4, groundAt(g, -2.4, 2) + 0.45, 2); plinth.castShadow = true; g.add(plinth);
+  const dial = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.6, 0.08, 20), M.card); dial.position.set(-2.4, plinth.position.y + 0.5, 2); g.add(dial);
+  const needle = new THREE.Mesh(G.cone, M.improve); needle.scale.set(0.09, 0.9, 0.04); needle.rotation.z = Math.PI / 2; needle.position.set(-2.4, dial.position.y + 0.08, 2); g.add(needle);
+  anims.push((t) => { needle.rotation.y = t * 0.7 });
+}
+
+/* ================= house-head characters (geometry from art/house-head/lab.html, preset table from spec.json) ================= */
+const TRIM = { cream: "#FFF8EE", white: "#FFFFFF", charcoal: "#3D3A4B", brown: "#8A5A3C" };
+const PRESETS = [
+  ["square", "round", "cream", 0.34, 0.16], ["round", "arched", "white", -0.3, 0.4], ["arched", "square", "brown", 0.12, 0.25], ["round", "round", "charcoal", -0.12, 0.6],
+  ["arched", "arched", "brown", 0.3, 0.3], ["square", "arched", "white", -0.25, 0.1], ["round", "square", "cream", 0.22, 0.45], ["square", "square", "charcoal", -0.32, 0.2],
+  ["round", "arched", "brown", 0.05, 0.7], ["arched", "round", "charcoal", 0.32, 0.35], ["square", "arched", "cream", -0.05, 0.55], ["arched", "round", "white", 0.2, 0.15],
+  ["round", "square", "brown", -0.2, 0.4], ["square", "round", "charcoal", 0.15, 0.8], ["arched", "square", "cream", -0.34, 0.25], ["round", "round", "brown", 0.34, 0.5],
+].map(([eyeStyle, doorStyle, trim, chimneyX, glow], i) => ({ colour: PLAYER[i], eyeStyle, doorStyle, trim: TRIM[trim], chimneyX, glow }));
+const BASE = {
+  body: { height: 0.41, width: 0.4, legLength: 0.17, armLength: 0.32, limbThickness: 0.08, belly: 0.09, stance: 0.19, armSpread: 0.42 },
+  house: { width: 0.64, height: 0.41, depth: 0.64, roofPitch: 0.49, roofOverhang: 0.09, roofThickness: 0.105, chimneyHeight: 0.15, bevel: 0.07 },
+  face: { eyeSize: 0.12, eyeSpacing: 0.49, eyeHeight: 0.63, doorWidth: 0.15, doorHeight: 0.155 }, roofShade: 0.43,
+};
+function openingShape(style, w, h) {
+  const s = new THREE.Shape();
+  if (style === "round") { s.absellipse(0, 0, w / 2, h / 2, 0, Math.PI * 2); return s }
+  if (style === "arched") { const r = w / 2, body = h - r; s.moveTo(-r, -h / 2); s.lineTo(r, -h / 2); s.lineTo(r, -h / 2 + body); s.absarc(0, -h / 2 + body, r, 0, Math.PI, false); s.lineTo(-r, -h / 2); return s }
+  s.moveTo(-w / 2, -h / 2); s.lineTo(w / 2, -h / 2); s.lineTo(w / 2, h / 2); s.lineTo(-w / 2, h / 2); s.lineTo(-w / 2, -h / 2); return s;
+}
+function buildCharacter(i) {
+  const P = PRESETS[i], B = BASE.body, Hs = BASE.house, F = BASE.face;
+  const base = new THREE.Color(P.colour);
+  const mTint = mat(null, { color: base }), mRoof = mat(null, { color: base.clone().multiplyScalar(BASE.roofShade) }), mTrim = mat(null, { color: P.trim });
+  const mGlass = mat(null, { color: 0x9ccbe0, emissive: 0xffd27a, emissiveIntensity: P.glow }), mDoor = mat(null, { color: base.clone().multiplyScalar(0.45) });
+  const root = new THREE.Group(), rig = new THREE.Group(); root.add(rig);
+  const mesh = (g, m, x = 0, y = 0, z = 0) => { const o = new THREE.Mesh(g, m); o.position.set(x, y, z); o.castShadow = true; return o };
+  const lathe = (pts, rS, yS, seg = 14) => new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(Math.max(0.0005, r * rS), y * yS)), seg, Math.PI);
+  const T = B.limbThickness, hipY = B.legLength, torsoBase = hipY - B.height * 0.12, torsoTop = torsoBase + B.height;
+  [-1, 1].forEach((s) => {
+    const pv = new THREE.Group(); pv.position.set(s * B.width * B.stance, hipY, 0); pv.rotation.y = s * 0.14;
+    pv.add(mesh(lathe([[0, 0], [1.0, 0.02], [1.22, 0.14], [1.24, 0.32], [1.12, 0.66], [1.0, 1.0], [0, 1.0]], T, B.legLength + B.height * 0.1, 12), mTint, 0, -B.legLength, 0));
+    const foot = mesh(new THREE.SphereGeometry(T * 1.2, 12, 8), mTint, 0, -B.legLength + T * 0.6, T * 0.38); foot.scale.set(1, 0.5, 1.3); pv.add(foot); rig.add(pv);
+  });
+  const torsoG = lathe([[0, 0], [0.26, 0.0], [0.4, 0.04], [0.48, 0.13], [0.5, 0.27], [0.47, 0.44], [0.4, 0.6], [0.33, 0.74], [0.3, 0.86], [0.24, 0.95], [0, 1.0]], B.width, B.height, 24);
+  const tp = torsoG.attributes.position;
+  for (let k = 0; k < tp.count; k++) { const x = tp.getX(k), y = tp.getY(k), z = tp.getZ(k); if (z <= 0) continue; const fr = (z / (Math.hypot(x, z) || 1)) ** 2; tp.setZ(k, z + B.belly * B.width * Math.exp(-((((y / B.height) - 0.3) / 0.2) ** 2)) * fr) }
+  torsoG.computeVertexNormals();
+  const torso = mesh(torsoG, mTint, 0, torsoBase, 0); torso.scale.z = 0.86; rig.add(torso);
+  const shoulderY = torsoBase + B.height * 0.8;
+  [-1, 1].forEach((s) => {
+    const pv = new THREE.Group(); pv.position.set(s * B.width * 0.3, shoulderY, 0); pv.rotation.z = s * B.armSpread;
+    const span = Math.max(0.05, B.armLength - T * 1.1);
+    pv.add(mesh(lathe([[0, 0], [0.95, 0.03], [1.0, 0.18], [0.86, 0.55], [0.74, 0.88], [0.5, 0.98], [0, 1.0]], T, span, 12), mTint, 0, -span, 0));
+    const hand = mesh(new THREE.SphereGeometry(T * 1.12, 12, 8), mTint, 0, -span - T * 0.35, T * 0.05); hand.scale.set(0.95, 1.0, 0.9); pv.add(hand); rig.add(pv);
+  });
+  const head = new THREE.Group(); head.position.y = torsoTop - 0.035; rig.add(head);
+  head.add(mesh(roundedBox(Hs.width, Hs.height, Hs.depth, Hs.bevel), mTint, 0, Hs.height / 2, 0));
+  const rh = Hs.width / 2 * Hs.roofPitch * 2, ow = Hs.width / 2 + Hs.roofOverhang;
+  const rs = new THREE.Shape(); rs.moveTo(-ow, 0); rs.lineTo(0, rh); rs.lineTo(ow, 0); rs.lineTo(ow - Hs.roofThickness, 0); rs.lineTo(0, rh - Hs.roofThickness * 1.4); rs.lineTo(-ow + Hs.roofThickness, 0); rs.lineTo(-ow, 0);
+  const rd = Hs.depth + Hs.roofOverhang * 2; const roofG = new THREE.ExtrudeGeometry(rs, { depth: rd, bevelEnabled: false }); roofG.translate(0, 0, -rd / 2);
+  const gb = new THREE.Shape(); gb.moveTo(-Hs.width / 2, 0); gb.lineTo(0, rh - Hs.roofThickness * 1.2); gb.lineTo(Hs.width / 2, 0); gb.lineTo(-Hs.width / 2, 0);
+  const gableG = new THREE.ExtrudeGeometry(gb, { depth: Hs.depth * 0.98, bevelEnabled: false }); gableG.translate(0, 0, -Hs.depth * 0.49);
+  head.add(mesh(gableG, mTint, 0, Hs.height - 0.001, 0), mesh(roofG, mRoof, 0, Hs.height - 0.01, 0));
+  const cx = P.chimneyX * Hs.width, slopeY = Hs.height + rh * (1 - Math.abs(cx) / ow);
+  head.add(mesh(new THREE.BoxGeometry(0.11, Hs.chimneyHeight + 0.1, 0.11), mRoof, cx, slopeY + Hs.chimneyHeight / 2 - 0.04, -Hs.depth * 0.12));
+  head.add(mesh(new THREE.BoxGeometry(0.14, 0.035, 0.14), mTrim, cx, slopeY + Hs.chimneyHeight + 0.01, -Hs.depth * 0.12));
+  const front = Hs.depth / 2, eyeW = F.eyeSize, eyeH = P.eyeStyle === "arched" ? F.eyeSize * 1.25 : F.eyeSize;
+  for (const s of [-1, 1]) {
+    const eye = new THREE.Group(); eye.position.set(s * F.eyeSpacing * Hs.width / 2, Hs.height * F.eyeHeight, front); head.add(eye);
+    eye.add(mesh(new THREE.ExtrudeGeometry(openingShape(P.eyeStyle, eyeW + 0.05, eyeH + 0.05), { depth: 0.02, bevelEnabled: false }), mTrim, 0, 0, -0.005));
+    eye.add(mesh(new THREE.ExtrudeGeometry(openingShape(P.eyeStyle, eyeW, eyeH), { depth: 0.012, bevelEnabled: false }), mGlass, 0, 0, 0.012));
+    eye.add(mesh(new THREE.BoxGeometry(0.014, eyeH, 0.01), mTrim, 0, 0, 0.026), mesh(new THREE.BoxGeometry(eyeW, 0.014, 0.01), mTrim, 0, 0, 0.026));
+  }
+  const dy = F.doorHeight / 2 + 0.02;
+  head.add(mesh(new THREE.ExtrudeGeometry(openingShape(P.doorStyle, F.doorWidth, F.doorHeight), { depth: 0.02, bevelEnabled: false }), mDoor, 0, dy, front - 0.004));
+  head.add(mesh(new THREE.SphereGeometry(0.014, 8, 6), mTrim, F.doorWidth * 0.3, dy, front + 0.025));
+  root.userData = { rig, head, torso, phase: Math.random() * 6 };
+  return root;
+}
+// Twelve players (the D12 target), two per station, facing the station centre.
+const people = [];
+STOP_ORDER.forEach((id, si) => {
+  const s = STOPS[id]; const spots = { fire: [[2.6, 2.8], [-3, 2.2]], signs: [[-1.6, 0.6], [1.6, 0.2]], meadow: [[-2.5, 3.5], [3, 3.2]], stack: [[0.5, 1.4], [-2.2, 1.6]], ridge: [[-1.4, -0.4], [2.2, 0.2]], summit: [[1.2, 1.8], [-0.8, 2.6]] }[id];
+  spots.forEach(([dx, dz], k) => {
+    const c = buildCharacter((si * 2 + k) % 16); const x = s.x + dx, z = s.z + dz; c.position.set(x, heightAt(x, z), z);
+    c.rotation.y = Math.atan2(s.x - x, s.z - z) + (k ? 0.5 : -0.4); scene.add(c); people.push(c);
+  });
+});
+
+/* ================= apply a look ================= */
+const tmpA = new THREE.Color(), tmpB = new THREE.Color();
+function lerpHex(a, b, t, out) { return out.set(a).lerp(tmpB.set(b), t) }
+function skyAt(sky, minute) {
+  const t = minute / 60; const [a, b, k] = t < 0.5 ? [sky.dawn, sky.day, t * 2] : [sky.day, sky.golden, (t - 0.5) * 2];
+  const top = lerpHex(a.top, b.top, k, new THREE.Color()), horizon = lerpHex(a.horizon, b.horizon, k, new THREE.Color()), sunCol = lerpHex(a.sun, b.sun, k, new THREE.Color());
+  // Sun rises behind the beach (east, +x/+z side), arcs over and sets behind the summit side.
+  const elev = THREE.MathUtils.degToRad(7 + 53 * Math.sin(Math.PI * t) - 4 * t), az = THREE.MathUtils.degToRad(140 - 200 * t);
+  const dir = new THREE.Vector3(Math.cos(elev) * Math.cos(az), Math.sin(elev), Math.cos(elev) * Math.sin(az));
+  return { top, horizon, sunCol, dir, light: 0.75 + 0.25 * Math.sin(Math.PI * t) };
+}
+let minute = 15;
+function applyLook(L) {
+  for (const [role, ms] of Object.entries(roles)) { const hex = L.palette[role]; if (hex) for (const m of ms) { m.color.set(hex); if (role === "flame" || role === "ember") m.emissive.set(hex) } }
+  terrainGeo.setAttribute("color", terrainColourAttr(L.palette));
+  const gm = gradient(L.shading.toonSteps, L.shading.shadowFloor); for (const m of toon) m.gradientMap = gm;
+  const oc = new THREE.Color(L.outline.colour); const rgb = [oc.r, oc.g, oc.b];
+  for (const m of outlined.props) m.userData.outlineParameters = { thickness: L.outline.thickness, color: rgb, visible: L.outline.props };
+  for (const m of outlined.terrain) m.userData.outlineParameters = { thickness: L.outline.thickness, color: rgb, visible: L.outline.terrain };
+  for (const m of outlined.none) m.userData.outlineParameters = { visible: false };
+  const S = skyAt(L.sky, minute);
+  skyMat.uniforms.top.value.copy(S.top); skyMat.uniforms.horizon.value.copy(S.horizon); skyMat.uniforms.sunCol.value.copy(S.sunCol); skyMat.uniforms.sunDir.value.copy(S.dir); skyMat.uniforms.sunSize.value = L.sky.sunSize;
+  // The overview camera sits far outside play range, so its fog is pushed out; every other view uses the look's fog as the game will.
+  const fogScale = viewId === "island" ? 3 : 1;
+  scene.fog.color.copy(S.horizon); scene.fog.near = L.sky.fogNear * fogScale; scene.fog.far = L.sky.fogFar * fogScale;
+  hemi.color.copy(S.top).lerp(tmpA.set("#ffffff"), 0.55); hemi.groundColor.copy(S.horizon).lerp(tmpA.set(L.palette.grassMid), 0.5); hemi.intensity = L.shading.ambient;
+  sun.color.copy(S.sunCol).lerp(tmpA.set("#ffffff"), 0.35); sun.intensity = L.shading.sun * S.light;
+  sun.position.copy(sun.target.position).addScaledVector(S.dir, 160);
+  clouds.visible = L.sky.clouds;
+}
+
+/* ================= views and cameras ================= */
+const VIEWS = [["island", "Island"], ["trail", "Trail"], ...STOP_ORDER.map((id) => [id, STATION[id].name])];
+let viewId = "island", baseFov = 42;
+// Narrow compare slices keep the same horizontal view as a full-width frame instead of cropping the station.
+function fitFov(aspect) { const ref = 1.6; return aspect >= ref ? baseFov : THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(baseFov) / 2) * ref / aspect)) }
+function studyCamera(id) {
+  const s = STOPS[id], st = STATION[id], i = STOP_ORDER.indexOf(id);
+  const y0 = heightAt(s.x, s.z);
+  // Look up the trail toward the next stop (the fire looks out to sea instead), offset to the side so the sky sits behind.
+  const nb = id === "fire" ? STOPS.signs : id === "summit" ? STOPS.ridge : STOPS[STOP_ORDER[i + 1]];
+  let dx = s.x - nb.x, dz = s.z - nb.z; if (id !== "fire" && id !== "summit") { dx = -dx; dz = -dz }
+  const len = Math.hypot(dx, dz); dx /= len; dz /= len;
+  const back = id === "fire" || id === "summit" ? 1 : -1;
+  const px = s.x + (dx * back) * st.dist + (-dz) * st.dist * st.side, pz = s.z + (dz * back) * st.dist + dx * st.dist * st.side;
+  const py = Math.max(heightAt(px, pz) + 2.2, y0 + st.h);
+  return { pos: [px, py, pz], target: [s.x, y0 + 1.6, s.z] };
+}
+function cameraFor(id) {
+  if (id === "island") return { pos: [-120, 95, 135], target: [-2, 6, -4], fov: 42 };
+  if (id === "trail") { const a = STOPS.signs, y = heightAt(a.x - 6, a.z + 6); return { pos: [a.x - 7, y + 4.2, a.z + 7], target: [STOPS.stack.x, heightAt(STOPS.stack.x, STOPS.stack.z) + 6, STOPS.stack.z], fov: 55 } }
+  return { ...studyCamera(id), fov: 40 };
+}
+function setView(id, keepMinute = false) {
+  viewId = id; const c = cameraFor(id);
+  camera.position.set(...c.pos); controls.target.set(...c.target); baseFov = c.fov; controls.update();
+  const focus = id === "island" || id === "trail" ? null : STOPS[id];
+  if (focus) { const y = heightAt(focus.x, focus.z); sun.target.position.set(focus.x, y, focus.z); Object.assign(sun.shadow.camera, { left: -26, right: 26, top: 26, bottom: -26, near: 1, far: 400 }) }
+  else { sun.target.position.set(id === "trail" ? -10 : 0, 5, id === "trail" ? 10 : 0); Object.assign(sun.shadow.camera, { left: -130, right: 130, top: 130, bottom: -130, near: 1, far: 500 }) }
+  sun.shadow.camera.updateProjectionMatrix();
+  if (focus && !keepMinute) setMinute((STATION[id].from + STATION[id].to) / 2);
+  document.querySelectorAll("#views button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.view === id)));
+  const st = STATION[id];
+  $("studyNote").innerHTML = st ? `<b>${st.name}</b> · ${st.phase}, minutes ${st.from} to ${st.to}. ${st.note}` : id === "trail"
+    ? "<b>From the trail</b> · the signposts looking uphill past the meadow and the stacking ground to the summit. T19's acceptance test: every station reads from here."
+    : "<b>Whole island</b> · pick a station above to study it at its own time of day. Drag to orbit, scroll to zoom.";
+}
+function setMinute(m) {
+  minute = m; $("minute").value = m; $("minuteOut").textContent = m.toFixed(1);
+  const stop = STOP_ORDER.find((id) => m >= STATION[id].from && m <= STATION[id].to) || "summit";
+  $("clock").textContent = `Minute ${Math.round(m)} · ${STATION[stop].phase}`;
+}
+
+/* ================= controls ================= */
+const get = (o, p) => p.split(".").reduce((a, k) => a[k], o);
+const set = (o, p, v) => { const ks = p.split("."); const last = ks.pop(); ks.reduce((a, k) => a[k], o)[last] = v };
+const RANGES = {
+  "f-shade": [["shading.toonSteps", "Toon steps", 2, 8, 1], ["shading.shadowFloor", "Darkest step", 0, 0.8, 0.01], ["shading.ambient", "Sky fill light", 0.3, 2.5, 0.05], ["shading.sun", "Sun strength", 0.3, 3, 0.05]],
+  "f-outline": [["outline.thickness", "Thickness", 0.001, 0.012, 0.0005]],
+  skyCtl: [["sky.fogNear", "Fog starts (m)", 20, 300, 5], ["sky.fogFar", "Fog solid (m)", 120, 900, 10], ["sky.sunSize", "Sun disc", 0, 0.03, 0.001]],
+};
+const bound = [];
+function buildControls() {
+  for (const [fid, list] of Object.entries(RANGES)) for (const [path, label, a, b, step] of list) {
+    const id = "c-" + path.replace(".", "-"), w = document.createElement("div"); w.className = "ctl";
+    w.innerHTML = `<label for="${id}">${label}</label><output></output><input type="range" id="${id}" min="${a}" max="${b}" step="${step}">`;
+    const inp = w.querySelector("input"), out = w.querySelector("output"), dp = step >= 1 ? 0 : step >= 0.01 ? 2 : 4;
+    inp.addEventListener("input", () => { set(look, path, Number(inp.value)); out.textContent = Number(inp.value).toFixed(dp); markEdited() });
+    bound.push(() => { inp.value = get(look, path); out.textContent = Number(get(look, path)).toFixed(dp) });
+    $(fid).appendChild(w);
+  }
+  const oc = document.createElement("div"); oc.className = "colours";
+  oc.append(colourInput("outline.colour", "Outline ink"));
+  const chk = (path, label) => { const l = document.createElement("label"); l.className = "check"; l.innerHTML = `<input type="checkbox" id="c-${path.replace(".", "-")}"> ${label}`; const i = l.querySelector("input"); i.addEventListener("change", () => { set(look, path, i.checked); markEdited() }); bound.push(() => { i.checked = get(look, path) }); return l };
+  $("f-outline").append(oc, chk("outline.props", "Outline props, plants and characters"), chk("outline.terrain", "Outline the terrain silhouette"));
+  $("skyCtl").append(chk("sky.clouds", "Clouds"));
+  for (const [title, list] of COLOUR_GROUPS) {
+    const h = document.createElement("h3"); h.textContent = title; const grid = document.createElement("div"); grid.className = "colours";
+    for (const [role, label] of list) grid.append(colourInput("palette." + role, label));
+    $("palette").append(h, grid);
+  }
+  const sg = $("skygrid"); sg.innerHTML = `<span></span>` + SKY_KEYS.map(([, l]) => `<span class="hd">${l}</span>`).join("");
+  for (const [row, label] of SKY_ROWS) {
+    const l = document.createElement("span"); l.textContent = label; sg.append(l);
+    for (const [key, kl] of SKY_KEYS) { const i = document.createElement("input"); i.type = "color"; i.id = `sky-${key}-${row}`; i.setAttribute("aria-label", `${label} at ${kl}`); const path = `sky.${key}.${row}`; i.addEventListener("input", () => { set(look, path, i.value.toUpperCase()); markEdited() }); bound.push(() => { i.value = get(look, path).toLowerCase() }); sg.append(i) }
+  }
+  const dirs = $("dirs");
+  for (const d of DIRECTIONS) {
+    const b = document.createElement("button"); b.className = "dir"; b.dataset.dir = d.id; b.setAttribute("aria-pressed", "false");
+    b.innerHTML = `<span class="strip">${["grassMid", "sand", "sea", "rock", "wentWell", "improve", "question", "flag"].map((r) => `<i style="background:${d.palette[r]}"></i>`).join("")}</span><span>${d.name}</span><small>${d.blurb}</small>`;
+    b.addEventListener("click", () => { look = lookFrom(d); syncControls(); toast("Loaded " + d.name) }); dirs.append(b);
+  }
+  const vs = $("views");
+  for (const [id, label] of VIEWS) { const b = document.createElement("button"); b.dataset.view = id; b.textContent = label; b.setAttribute("aria-pressed", "false"); b.addEventListener("click", () => setView(id)); vs.append(b) }
+}
+function colourInput(path, label) {
+  const id = "c-" + path.replace(/\./g, "-"), w = document.createElement("label"); w.className = "colour"; w.htmlFor = id;
+  w.innerHTML = `<input type="color" id="${id}"><span>${label}</span>`;
+  const i = w.querySelector("input"); i.addEventListener("input", () => { set(look, path, i.value.toUpperCase()); markEdited() });
+  bound.push(() => { i.value = get(look, path).toLowerCase() }); return w;
+}
+function syncControls() { bound.forEach((f) => f()); document.querySelectorAll(".dir").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.dir === look.from && !look.edited))) }
+function markEdited() { if (!look.edited) { look.edited = true; document.querySelectorAll(".dir").forEach((b) => b.setAttribute("aria-pressed", "false")) } }
+
+$("minute").addEventListener("input", (e) => { playing = false; $("play").textContent = "Play the hour in 30 s"; setMinute(Number(e.target.value)) });
+let playing = false;
+$("play").addEventListener("click", () => { playing = !playing; if (playing && minute >= 60) setMinute(0); $("play").textContent = playing ? "Pause" : "Play the hour in 30 s" });
+
+/* ================= saved looks and the choice ================= */
+let variants = [], chosenId = null, compareIds = new Set(), db = null, comparing = false;
+const strip = (L) => ["grassMid", "sand", "sea", "rock", "wentWell", "improve", "question", "flag"].map((r) => `<i style="background:${L.palette[r]}"></i>`).join("");
+function cleanLook(name) { const L = structuredClone(look); delete L.edited; L.name = name; return L }
+function renderVariants() {
+  const host = $("vList");
+  if (!variants.length) { host.innerHTML = `<p class="empty">No saved looks yet. Start from a direction, tune it, and save it.</p>`; return }
+  host.innerHTML = "";
+  for (const v of variants) {
+    const el = document.createElement("div"); el.className = "variant" + (v.id === chosenId ? " chosen" : "");
+    el.innerHTML = `<span class="strip">${strip(v.look)}</span><span class="nm"></span><span class="acts"><label class="cmp"><input type="checkbox"> compare</label><button class="btn" data-a="load">Load</button><button class="btn" data-a="choose"></button><button class="btn" data-a="del" aria-label="Delete">✕</button></span>`;
+    el.querySelector(".nm").textContent = v.name + (v.id === chosenId ? " · chosen" : "");
+    const cb = el.querySelector("input"); cb.checked = compareIds.has(v.id);
+    cb.addEventListener("change", () => { cb.checked ? compareIds.add(v.id) : compareIds.delete(v.id); if (compareIds.size > 2) { const first = [...compareIds][0]; compareIds.delete(first); renderVariants() } });
+    el.querySelector('[data-a="load"]').addEventListener("click", () => { look = structuredClone(v.look); syncControls(); toast("Loaded " + v.name) });
+    const ch = el.querySelector('[data-a="choose"]'); ch.textContent = v.id === chosenId ? "Chosen" : "Choose"; ch.addEventListener("click", () => choose(v.id));
+    el.querySelector('[data-a="del"]').addEventListener("click", () => removeVariant(v.id));
+    host.append(el);
+  }
+}
+async function saveVariant() {
+  const name = $("vName").value.trim() || `Look ${variants.length + 1}`;
+  const v = { id: "l" + Date.now().toString(36), name, look: cleanLook(name), savedAt: new Date().toISOString() };
+  $("vName").value = "";
+  if (db) { try { await db.collection("looks").doc(v.id).set({ name: v.name, look: v.look, savedAt: v.savedAt }); toast("Saved " + name) } catch { toast("Could not save. Try again.") } }
+  else { variants.push(v); lsSave(); renderVariants(); toast("Saved in this browser only") }
+}
+async function removeVariant(id) {
+  if (db) { try { await db.collection("looks").doc(id).delete(); if (chosenId === id) await db.doc("choice/current").delete() } catch { toast("Could not delete") } }
+  else { variants = variants.filter((v) => v.id !== id); if (chosenId === id) chosenId = null; lsSave(); renderVariants() }
+  compareIds.delete(id);
+}
+async function choose(id) {
+  const v = variants.find((x) => x.id === id); if (!v) return;
+  if (db) { try { await db.doc("choice/current").set({ variantId: id, name: v.name, look: v.look, chosenAt: new Date().toISOString() }); toast(v.name + " marked as chosen") } catch { toast("Could not save the choice") } }
+  else { chosenId = id; lsSave(); renderVariants(); toast(v.name + " chosen (this browser only)") }
+}
+function lsSave() { try { localStorage.setItem("island-look-lab", JSON.stringify({ variants, chosenId })) } catch {} }
+function lsLoad() { try { const d = JSON.parse(localStorage.getItem("island-look-lab") || "{}"); variants = d.variants || []; chosenId = d.chosenId || null } catch {} }
+$("saveV").addEventListener("click", saveVariant);
+$("vName").addEventListener("keydown", (e) => { if (e.key === "Enter") saveVariant() });
+$("copy").addEventListener("click", async () => { try { await navigator.clipboard.writeText(JSON.stringify(cleanLook(look.name), null, 2)); toast("Look JSON copied") } catch { toast("Copy is blocked in this view") } });
+$("cmpBtn").addEventListener("click", () => {
+  comparing = !comparing; $("cmpBtn").setAttribute("aria-pressed", String(comparing));
+  if (comparing && !compareIds.size) toast("Tick up to two saved looks to set beside the current one");
+});
+
+/* ================= render loop ================= */
+function resize() { const r = canvas.parentElement.getBoundingClientRect(); renderer.setSize(r.width, r.height, false) }
+new ResizeObserver(resize).observe(canvas.parentElement);
+const clock = new THREE.Clock();
+function slices() {
+  const list = [{ look, label: "Current" }];
+  if (comparing) for (const v of variants) if (compareIds.has(v.id)) list.push({ look: v.look, label: v.name });
+  return list;
+}
+let lastLabels = "";
+function frame() {
+  const dt = Math.min(clock.getDelta(), 0.05), t = clock.elapsedTime;
+  if (playing) { setMinute(Math.min(60, minute + dt * 2)); if (minute >= 60) { playing = false; $("play").textContent = "Play the hour in 30 s" } }
+  if (!reduced) {
+    for (const f of anims) f(t);
+    for (const c of clouds.children) { c.position.x += dt * c.userData.speed; if (c.position.x > 320) c.position.x = -320 }
+    for (const p of people) { const u = p.userData, b = Math.sin((t + u.phase) * 2.1); u.torso.scale.set(1 + b * 0.02, 1 + b * 0.01, 0.86 * (1 + b * 0.036)); u.head.position.y = 0.41 + 0.17 - 0.12 * 0.41 - 0.035 + b * 0.005; u.head.rotation.z = Math.sin((t + u.phase) * 0.85) * 0.035 }
+  }
+  controls.update();
+  const W = renderer.domElement.width / renderer.getPixelRatio(), H = renderer.domElement.height / renderer.getPixelRatio();
+  const list = slices(), n = list.length, w = W / n;
+  renderer.setScissorTest(n > 1);
+  list.forEach((s, i) => {
+    applyLook(s.look);
+    camera.aspect = w / Math.max(1, H); camera.fov = Math.min(100, fitFov(camera.aspect)); camera.updateProjectionMatrix();
+    renderer.setViewport(i * w, 0, w, H); renderer.setScissor(i * w, 0, w, H);
+    const anyOutline = s.look.outline.props || s.look.outline.terrain;
+    if (anyOutline) effect.render(scene, camera); else renderer.render(scene, camera);
+  });
+  renderer.setScissorTest(false);
+  const key = n > 1 ? list.map((s) => s.label).join("|") + W : "";
+  if (key !== lastLabels) { lastLabels = key; $("labels").innerHTML = n > 1 ? list.map((s, i) => `<span class="slice-label" style="left:${((i + 0.5) / n) * 100}%"></span>`).join("") : ""; $("labels").querySelectorAll(".slice-label").forEach((el, i) => { el.textContent = list[i].label }) }
+  requestAnimationFrame(frame);
+}
+
+/* ================= boot ================= */
+buildControls(); syncControls(); resize(); setView("island"); setMinute(15); frame();
+// Hooks for the hand-off renders: Claude drives these headlessly to shoot art/island/stations/*.png from the chosen look.
+window.__lab = { setView, setMinute, setLook: (L) => { look = structuredClone(L); syncControls() }, getLook: () => cleanLook(look.name), stations: STOP_ORDER };
+(async () => {
+  try { db = await window.claude?.use?.("db") } catch { db = null }
+  if (!db) { lsLoad(); renderVariants(); $("store").textContent = "Looks are kept in this browser only."; return }
+  $("store").textContent = "Looks save to this page, and Claude can read the chosen one.";
+  db.collection("looks").onSnapshot((snap) => {
+    variants = snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (a.savedAt || "").localeCompare(b.savedAt || ""));
+    renderVariants();
+  }, () => { $("store").textContent = "Lost the connection to saved looks." });
+  db.doc("choice/current").onSnapshot((s) => { chosenId = s.exists ? s.data().variantId : null; renderVariants() });
+})();
+</script>
+
+</body></html>
