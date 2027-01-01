@@ -1,0 +1,6 @@
+ts	phase	decision	why	evidence	result
+2026-12-27T11:44:00Z	issue-34	start	dev-only study cameras; no blockers. Start time approximate	origin/main 90556aa	started
+2026-12-27T12:37:35Z	issue-34	both framings already match; no code change	the lab that rendered the references and the game give the same position, target and field of view to 9 decimals. fa7b827 moved the ridge from 16 to 20; the stack always used the lab's numbers	src/world/look/StudyCamera.tsx; art/island/lab.html studyCamera	found
+2026-12-27T12:37:35Z	issue-34	captures of the ridge at 16 and now, and the stack now, beside the references	the terrain lines up point for point. The stack looks nearer because the game's stacks are bigger than the study's rough ones, which is the island, not the camera	verify-evidence/issue-34/compare.png	pass
+2026-12-27T12:37:35Z	issue-34	no review run	nothing changed but this log	-	skipped
+2026-12-27T12:37:35Z	issue-34	done	both framings match the references	issue 34	elapsed 10m, interventions 0

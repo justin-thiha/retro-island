@@ -1,11 +1,14 @@
+import { signpostAge } from '../../retro/carry';
+import { dueText, NONE, ownerName } from '../../retro/ownerDue';
+import { columnOf, type ColumnSpec } from '../../retro/formats';
 import type { PlayerView } from '../../retro/project';
-import type { Action, Author, Column, PreviousAction, PrevStatus, Progress } from '../../retro/types';
-import type { Aim } from '../../world/aim';
+import type { Action, Author, OutcomeKind, PreviousAction, PrevStatus, Progress } from '../../retro/types';
+import type { Interactable } from '../../world/aimTarget';
 
 export interface CardPreview {
   readonly kind: 'card';
   readonly id: string;
-  readonly column: Column;
+  readonly column: ColumnSpec;
   readonly text: string;
   /** The viewer's own card before its reveal: nobody else can read it yet. */
   readonly onlyYou: boolean;
@@ -16,10 +19,11 @@ export interface CardPreview {
 export interface FlagPreview {
   readonly kind: 'flag';
   readonly id: string;
+  /** An insight stands as a lantern, and has no owner, due or progress. */
+  readonly outcomeKind: OutcomeKind;
   readonly stage: Action['stage'];
   readonly outcome: string;
-  /** The owner's name, or a draft's owner hint while it has no owner; null when neither is set. */
-  readonly owner: { readonly name: string; readonly hint: boolean } | null;
+  readonly owner: string | null;
   readonly due: string | null;
   readonly link: string | null;
   readonly progress: Progress | null;
@@ -31,6 +35,9 @@ export interface SignpostPreview {
   readonly text: string;
   readonly owner: string | null;
   readonly due: string | null;
+  readonly outcomeKind: PreviousAction['kind'];
+  /** Retros it has waited. */
+  readonly waited: number;
   readonly status: PrevStatus;
 }
 
@@ -40,7 +47,7 @@ export type Preview = CardPreview | FlagPreview | SignpostPreview;
  * Looks the aimed thing up in the view, so the preview can never show what the view does not hold.
  * Meshes carry only an id; every word shown comes from here.
  */
-export function previewOf(view: PlayerView, aim: Aim | null): Preview | null {
+export function previewOf(view: PlayerView, aim: Interactable | null): Preview | null {
   switch (aim?.kind) {
     case 'card':
       return cardPreview(view, aim.id);
@@ -59,30 +66,31 @@ export function previewOf(view: PlayerView, aim: Aim | null): Preview | null {
 
 function cardPreview(view: PlayerView, id: string): CardPreview | null {
   const draft = view.myCards.find((m) => m.ref.kind === 'draft' && m.ref.id === id);
-  if (draft) return { kind: 'card', id, column: draft.column, text: draft.text, onlyYou: true, author: null };
+  if (draft) return { kind: 'card', id, column: columnOf(view.format, draft.column), text: draft.text, onlyYou: true, author: null };
   const card = view.cards.find((c) => c.id === id);
-  if (card) return { kind: 'card', id, column: card.column, text: card.text, onlyYou: false, author: card.author ?? null };
+  if (card) return { kind: 'card', id, column: columnOf(view.format, card.column), text: card.text, onlyYou: false, author: card.author ?? null };
   return null;
 }
 
 function flagPreview(view: PlayerView, a: Action): FlagPreview {
-  const name = a.owner === null ? null : (view.players.find((p) => p.id === a.owner)?.name ?? 'someone who left');
-  const owner = name !== null ? { name, hint: false } : a.ownerHint ? { name: a.ownerHint, hint: true } : null;
   return {
     kind: 'flag',
     id: a.id,
+    outcomeKind: a.kind,
     stage: a.stage,
     outcome: a.outcome,
-    owner,
-    // A due carried from last retro that is not a date shows as last retro's words until a date is set.
-    due: a.due || (a.dueHint === '' ? null : `${a.dueHint} (suggested)`),
+    owner: ownerName(view.players, a.owner),
+    due: dueText(a.due),
     link: a.link || null,
-    progress: a.stage === 'planted' ? a.progress : null,
+    progress: a.stage === 'planted' ? (a.progress ?? null) : null,
   };
 }
 
+/** A signpost's owner or due, null when there is none. */
+export const said = (cell: string): string | null => (cell === NONE ? null : cell || null);
+
 function signpostPreview(p: PreviousAction): SignpostPreview {
-  return { kind: 'signpost', id: p.id, text: p.text, owner: p.ownerHint || null, due: p.due || null, status: p.status };
+  return { kind: 'signpost', id: p.id, text: p.text, owner: said(p.ownerHint), due: said(p.due), outcomeKind: p.kind, waited: signpostAge(p), status: p.status };
 }
 
 /** How long a preview outlives its last hit, so the ray grazing an edge does not flicker it. */

@@ -40,7 +40,9 @@
       "agendaLength": "votes.agenda length once voting is closed",
       "nextTopic": "the first agenda theme not yet discussed",
       "planted": "actions whose stage is planted",
-      "blocked": "finishBlockers(view).length",
+      "drafts": "actions whose stage is draft",
+      "toPlant": "leftoverDrafts(view.actions).planted: drafts with text",
+      "toDrop": "leftoverDrafts(view.actions).dropped: drafts with none",
       "phaseLabel": "phases.<id>.label of the current phase",
       "nextLabel": "phases.<id>.label of nextPhase",
       "prevLabel": "phases.<id>.label of the phase before",
@@ -56,7 +58,7 @@
     "onePrimary": "At most one sun (primary) button at a time: the run sheet's primary while it is not soft and still to do, otherwise Next once the room is ready. In done, with no Next, Download notes takes the sun. While a confirm is open its yes button is the only sun, and the strip's primary drops to plain until the confirm closes. Each screen counts on its own: the pill on the island and the console in its own tab each have their sun.",
     "neverAuto": "A phase never moves on by itself. Next works before the room is ready after one confirm that names what is not done.",
     "roomTotals": "Every count is a room total. No control, check or feed line shows who has or has not written a card, logged a mood or spent a pebble (D5).",
-    "irreversibleLine": "Every irreversible action carries its line from irreversible, directly under its button, wherever the button appears.",
+    "irreversibleLine": "Every action keyed in irreversible carries its line, directly under its button, wherever the button appears. Finish retro is keyed there too, and its line says how it can be reopened.",
     "phaseNamesLead": "Phase labels lead everywhere. An island name (stop) only follows a phase label, never replaces it.",
     "handsOnlyInTopic": "The hands-up queue shows only while a topic is being discussed. Its data is T69's; render its slot only once T69 has merged.",
     "mountOnce": "The controls mount once, outside the board, so nothing typed is lost when the board opens or closes.",
@@ -80,7 +82,7 @@
           "+1"
         ],
         "next": "Next →",
-        "finishInsteadOfNext": "In actions the Next slot holds Finish retro in every state (the run sheet's finish), disabled with its reason while drafts block, never a disabled last phase. Spin for next facilitator is the soft primary beside it until someone is chosen.",
+        "finishInsteadOfNext": "In actions the Next slot holds Finish retro in every state (the run sheet's finish), always enabled, never a disabled last phase. Spin for next facilitator is the soft primary beside it until someone is chosen.",
         "more": "More ▴",
         "less": "Less ▾"
       },
@@ -279,6 +281,20 @@
     },
     "downloadNotes": {
       "label": "Download notes",
+      "draftLine": "The file is marked as a draft until you finish.",
+      "where": [
+        "commandBar",
+        "console"
+      ],
+      "phases": [
+        "actions",
+        "done"
+      ],
+      "note": "Local to the facilitator's browser, not a reducer event. In actions it sits under the checks with draftLine under it, and the file says it is a draft; in done it is in the strip with no line."
+    },
+    "reopen": {
+      "label": "Reopen",
+      "line": "Changes the notes everyone has downloaded.",
       "where": [
         "commandBar",
         "console"
@@ -286,7 +302,7 @@
       "phases": [
         "done"
       ],
-      "note": "Local to the facilitator's browser, not a reducer event."
+      "note": "Goes back to Agree actions at once, with no confirm. The next Finish prints the notes again."
     }
   },
   "irreversible": {
@@ -294,7 +310,7 @@
     "cards/reveal": "Cannot be undone. Cards turn face up, shuffled and unattributed.",
     "voting/close": "Cannot be undone. Tallies become visible to everyone.",
     "authors/reveal": "Cannot be undone. Every revealed card shows its writer's initials and colour, and so does every card revealed after.",
-    "retro/finish": "Cannot be undone. The board turns read-only and the notes print at the summit.",
+    "retro/finish": "The board turns read-only and the notes print at the summit. You can reopen it until the room closes.",
     "room/close": "Cannot be undone. The room and everything in it is wiped for everyone.",
     "player/remove": "Cannot be undone. They cannot rejoin this room."
   },
@@ -305,16 +321,19 @@
       "no": "Stay"
     },
     "back": {
-      "text": "Go back to {prevLabel}? This phase's timer starts again.",
-      "topicRunning": "The topic on now ends and counts as discussed.",
+      "text": "Go back to {prevLabel}? This phase's timer keeps its place.",
+      "topicRunning": "The topic on now stays on for when you return.",
       "yes": "Go back",
       "no": "Stay",
       "when": "Only while a topic runs or this phase's timer has started. Otherwise Back goes back at once."
     },
     "finish": {
-      "text": "Finish the retro? Cannot be undone. The board turns read-only for everyone and the notes print at the summit.",
+      "text": "Finish the retro? The board turns read-only for everyone and the notes print at the summit. You can reopen it until the room closes.",
+      "drafts": "Drafts to plant: {toPlant}. Empty drafts to drop: {toDrop}.",
+      "draftsWhen": "Only while a draft is still on the board. Counts only, never whose drafts they are.",
       "field": "Notes header",
       "fieldHint": "Printed at the top of the notes, for example the team and the date.",
+      "fieldNote": "Starts empty, or as the last finish's header once the retro has been reopened.",
       "yes": "Finish retro",
       "no": "Not yet"
     },
@@ -329,7 +348,11 @@
       "no": "Cancel"
     },
     "closeRoom": {
-      "text": "Close the room? Cannot be undone. It ends the retro for everyone and wipes the room. Download the notes first.",
+      "text": "Close the room? Cannot be undone. It ends the retro for everyone and wipes the room.",
+      "notDownloaded": "The notes have not been downloaded in this tab. Download them first.",
+      "changed": "The notes have changed since they were downloaded in this tab. Download them first.",
+      "unchanged": "The notes were downloaded in this tab and have not changed since.",
+      "subWhen": "Always one of the three, by comparing the notes last downloaded in this tab with the notes now. After a reload, or a download from the other tab, it reads notDownloaded.",
       "yes": "Close room",
       "no": "Cancel"
     },
@@ -342,7 +365,7 @@
       "text": "A reveal normally needs {revealMinCards} cards from {revealMinAuthors} people. A smaller one is easier to trace to its writer. Reveal anyway?",
       "yes": "Reveal anyway",
       "no": "Wait for more",
-      "when": "Only after the room refuses an unforced reveal with batch-too-small. The facilitator cannot see who is writing (D5), so the run sheet always offers the unforced reveal first."
+      "when": "Only after the room refuses an unforced reveal with batch-too-small, and only while the last count has cards waiting. The facilitator cannot see who is writing (D5), so the run sheet always offers the unforced reveal first."
     }
   },
   "setup": {
@@ -534,8 +557,8 @@
       "label": "Agree actions",
       "short": "6",
       "stop": "summit",
-      "goal": "Plant one flag per action: a clear outcome, one owner, a date.",
-      "say": "What will we do differently? Each flag needs an outcome, exactly one owner and a date.",
+      "goal": "Plant one flag per action. It needs only its outcome.",
+      "say": "What will we do differently? A flag needs only its outcome. Owner and due are optional.",
       "checks": [
         {
           "id": "planted",
@@ -544,8 +567,8 @@
         {
           "id": "drafts",
           "label": "No drafts left",
-          "blockedLabel": "Drafts not ready to plant: {blocked}",
-          "sub": "Finishing waits until every draft is planted or removed."
+          "remainingLabel": "Drafts still on the board: {drafts}",
+          "sub": "Finishing plants each draft that has text and drops the empty ones."
         },
         {
           "id": "next",
@@ -568,8 +591,11 @@
         }
       },
       "pulse": "{planted} flags",
-      "readyLine": "Every flag is planted.",
-      "notReady": "Drafts not ready to plant: {blocked}."
+      "readyLine": "Everything agreed is planted.",
+      "notReady": "Drafts still on the board: {drafts}.",
+      "sheetTools": [
+        "downloadNotes"
+      ]
     },
     "done": {
       "label": "Finished",
@@ -582,9 +608,10 @@
       "pulse": "notes ready",
       "tools": [
         "downloadNotes",
+        "reopen",
         "closeRoom"
       ],
-      "note": "Notes downloaded is local to the facilitator's browser and not in the view, so the run sheet has no check for it. Only Download notes and Close room are offered: every other room tool is refused in done."
+      "note": "Whether the notes were downloaded is local to the facilitator's browser and not in the view, so the run sheet has no check for it; the Close room confirm says it instead. Only Download notes, Reopen and Close room are offered: every other room tool is refused in done."
     }
   }
 }

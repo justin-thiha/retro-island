@@ -1,0 +1,144 @@
+/* The reaction wheel (T68), on the island and on the board, and the board's counts. Nothing here moves. */
+
+.reaction-ring {
+  position: relative;
+  width: 224px;
+  height: 224px;
+}
+
+.reaction-chip,
+.reaction-label,
+.reaction-echo {
+  background: rgb(255 248 238 / 0.95);
+  color: #2b2a33;
+  font: 600 13px system-ui, sans-serif;
+}
+
+.reaction-chip {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 52px;
+  height: 52px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+}
+
+/* Over .board button, which sets every button's font. */
+.reaction-ring .reaction-chip {
+  font: 26px/1 system-ui, sans-serif;
+}
+
+.reaction-chip[data-picked] {
+  z-index: 1;
+  outline: 4px solid #2b2a33;
+  outline-offset: 0;
+  transform: translate(-50%, -50%) scale(1.2);
+}
+
+.reaction-number {
+  position: absolute;
+  right: 2px;
+  bottom: 0;
+  min-width: 16px;
+  border-radius: 8px;
+  background: #2b2a33;
+  color: #fff8ee;
+  font: 600 11px/16px system-ui, sans-serif;
+  text-align: center;
+}
+
+.reaction-label {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  padding: 2px 8px;
+  border-radius: 6px;
+  white-space: nowrap;
+  transform: translate(-50%, -50%);
+}
+
+/* Over the name tags (9). The board is never open with it. */
+.reaction-wheel {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  z-index: 10;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+/* Just above the station prompt, whose bottom this repeats. */
+.reaction-echo {
+  position: fixed;
+  left: 50%;
+  bottom: calc(max(18%, var(--command-toast-h, 0px) + 12px) + 48px);
+  z-index: 9;
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 16px;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.reactions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+/* In the topic banner: with Raise hand at the right end, after the clock where there is one. */
+.topic-banner .reactions {
+  align-self: center;
+  margin-left: auto;
+}
+
+.topic-banner .topic-clock + .reactions,
+.topic-banner .reactions + .topic-hand {
+  margin-left: 0;
+}
+
+.reaction-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.reaction-count,
+.reaction-sent {
+  display: block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--paper);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.reaction-sent:empty {
+  display: none;
+}
+
+/* In the browser's top layer, so neither a scrolling panel nor the command bar cuts it. */
+.reaction-pop {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+  border: 3px solid var(--ink);
+  border-radius: 50%;
+  background: var(--paper);
+}
+
+/* Cream chips do not show on the board's paper. */
+.reaction-pop .reaction-chip {
+  border: 2px solid var(--ink);
+}

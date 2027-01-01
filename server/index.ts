@@ -37,6 +37,7 @@ export class RetroRoom extends Server<Env> {
   }
 
   override async onRequest(req: Request): Promise<Response> {
+    if (req.method === 'GET') return Response.json(this.core.check(), { headers: { 'Cache-Control': 'no-store' } });
     const { status, step } = this.core.create(await req.text(), Date.now());
     this.run(step);
     return new Response(null, { status });
@@ -90,7 +91,7 @@ export default {
     const response = await routePartykitRequest(req, env, {
       cors: true,
       onBeforeConnect: (_req, lobby) => (isRoomId(lobby.name) ? undefined : notFound()),
-      onBeforeRequest: (r, lobby) => (r.method === 'POST' && isRoomId(lobby.name) ? undefined : notFound()),
+      onBeforeRequest: (r, lobby) => ((r.method === 'POST' || r.method === 'GET') && isRoomId(lobby.name) ? undefined : notFound()),
     });
     return response ?? notFound();
   },

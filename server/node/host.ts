@@ -8,7 +8,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { AddressInfo } from 'node:net';
 import type { Duplex } from 'node:stream';
 import { WebSocketServer, type WebSocket } from 'ws';
-import { encode, EVENT_FRAME_MAX, isRoomId, type RoomId } from '../../src/net/protocol';
+import { encode, EVENT_FRAME_MAX, isRoomId, type RoomCheck, type RoomId } from '../../src/net/protocol';
 import { RoomCore, TICK_MS, type ConnId, type Step } from '../core';
 import { serveClient, type Client } from './client';
 import type { Store } from './store';
@@ -84,6 +84,10 @@ class NodeRoom {
       this.sockets.delete(conn);
       this.act(() => this.core.disconnect(conn, Date.now()));
     });
+  }
+
+  check(): RoomCheck {
+    return this.core.check();
   }
 
   async create(body: string): Promise<number> {
@@ -237,9 +241,18 @@ export async function startHost({ store, ttlMs, origins, port, hostname, client,
     if (client && file !== null) return req.method === 'GET' || req.method === 'HEAD' ? serveClient(client, file, req, res) : 404;
     if (id === null) return 404;
     if (req.method === 'OPTIONS') {
-      res.setHeader('Access-Control-Allow-Methods', 'POST');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST');
       res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
       return 204;
+    }
+    if (req.method === 'GET') {
+      if (closing) return 503;
+      return use(id, async (room) => {
+        res.setHeader('Content-Type', 'application/json');
+        res.setHeader('Cache-Control', 'no-store');
+        res.end(JSON.stringify(room.check()));
+        return 200;
+      });
     }
     if (req.method !== 'POST') return 404;
     const body = await readBody(req);

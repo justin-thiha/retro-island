@@ -2,7 +2,10 @@
 // components feed these straight into instanced meshes, and the tests pin the counts.
 
 import type { PlayerView } from '../../retro/project';
-import { COLUMNS, PHASES, type ActionId, type Author, type CardId, type Column, type DraftId, type ThemeId, type Topic } from '../../retro/types';
+import look from '../../../art/island/look.json';
+import type { ColumnId, ColumnSpec, Format } from '../../retro/formats';
+import { isTodo } from '../../retro/rules';
+import { PHASES, type ActionId, type Author, type CardId, type DraftId, type ThemeId, type Todo, type Topic } from '../../retro/types';
 import { PHASE_STOP, STOPS, type StopId } from '../ground/stops';
 
 export type HeightAt = (x: number, z: number) => number;
@@ -14,7 +17,7 @@ export interface Point {
 }
 
 export interface Block extends Point {
-  readonly column: Column;
+  readonly column: ColumnId;
   readonly yaw: number;
 }
 
@@ -30,44 +33,58 @@ export interface DraftBlock extends Block {
 }
 
 export const BLOCK_SIZE = 1.15;
-const BLOCK_STEP = 1.17;
+export const BLOCK_STEP = 1.17;
+/** Each cube in a tower is turned this much from the one under it. */
+export const BLOCK_TURN = 0.35;
 
-// The meadow is laid out in its own frame, turned to face the trail (reference `mw`).
-const MEADOW_YAW = -0.87;
-const ROW = 4;
+/** The meadow's stones, laid out in its own frame, turned to face the trail. */
+export const MONOLITH = look.stations.meadow.monoliths;
 const ROW_SPACING = 1.6;
+
+interface Layout {
+  /** Card blocks in a row in front of each stone. */
+  readonly row: number;
+  /** Per stone: x across, z toward the trail, height above the ground. */
+  readonly spots: readonly (readonly [number, number, number])[];
+}
+const LAYOUTS = MONOLITH.layouts as unknown as Readonly<Record<string, Layout>>;
+
+function layoutOf(format: Format): Layout {
+  const layout = LAYOUTS[format.columns.length];
+  if (layout === undefined) throw new Error(`no monolith layout for ${format.columns.length} columns`);
+  return layout;
+}
 
 function meadowPoint(lx: number, lz: number): { readonly x: number; readonly z: number } {
   const { x, z } = STOPS.meadow;
-  const c = Math.cos(MEADOW_YAW);
-  const s = Math.sin(MEADOW_YAW);
+  const c = Math.cos(MONOLITH.yaw);
+  const s = Math.sin(MONOLITH.yaw);
   return { x: x + lx * c + lz * s, z: z - lx * s + lz * c };
 }
 
 export interface Monolith {
-  readonly column: Column;
+  readonly column: ColumnSpec;
   readonly x: number;
   readonly z: number;
   readonly yaw: number;
   readonly height: number;
 }
 
-const MONOLITH_LOCAL: Readonly<Record<Column, readonly [number, number, number]>> = {
-  well: [-10.5, -4.5, 16],
-  improve: [0, -7.5, 18],
-  ask: [10.5, -4.5, 15],
-};
+/** One per column of the format, in its order. */
+export function monoliths(format: Format): Monolith[] {
+  const { spots } = layoutOf(format);
+  return format.columns.map((column, i) => {
+    const [lx, lz, height] = spots[i]!;
+    return { column, ...meadowPoint(lx, lz), yaw: MONOLITH.yaw - (lx / 10.5) * MONOLITH.fan, height };
+  });
+}
 
-export const MONOLITHS: readonly Monolith[] = COLUMNS.map((column, i) => {
-  const [lx, lz, height] = MONOLITH_LOCAL[column];
-  return { column, ...meadowPoint(lx, lz), yaw: MEADOW_YAW + (i - 1) * -0.25, height };
-});
-
-/** The k-th block in front of a column's monolith, rows of four walking toward the trail. */
-function gatherSpot(column: Column, k: number, heightAt: HeightAt): Block {
-  const [lx, lz] = MONOLITH_LOCAL[column];
-  const { x, z } = meadowPoint(lx + ((k % ROW) - (ROW - 1) / 2) * ROW_SPACING, lz + 3.4 + Math.floor(k / ROW) * ROW_SPACING);
-  return { column, x, y: heightAt(x, z) + BLOCK_SIZE / 2, z, yaw: MEADOW_YAW };
+/** The k-th block in front of a column's monolith, in rows walking toward the trail. */
+function gatherSpot(format: Format, i: number, k: number, heightAt: HeightAt): Block {
+  const { row, spots } = layoutOf(format);
+  const [lx, lz] = spots[i]!;
+  const { x, z } = meadowPoint(lx + ((k % row) - (row - 1) / 2) * ROW_SPACING, lz + 3.4 + Math.floor(k / row) * ROW_SPACING);
+  return { column: format.columns[i]!.id, x, y: heightAt(x, z) + BLOCK_SIZE / 2, z, yaw: MONOLITH.yaw };
 }
 
 /**
@@ -82,12 +99,13 @@ export function gatherBlocks(
   const faceDown: Block[] = [];
   const drafts: DraftBlock[] = [];
   const revealed: CardBlock[] = [];
-  for (const column of COLUMNS) {
+  view.format.columns.forEach(({ id: column }, i) => {
     let k = 0;
-    for (const c of view.cards) if (c.column === column && c.theme === null) revealed.push({ ...gatherSpot(column, k++, heightAt), card: c.id, author: c.author });
-    for (const m of view.myCards) if (m.column === column && m.ref.kind === 'draft') drafts.push({ ...gatherSpot(column, k++, heightAt), draft: m.ref.id });
-    for (let n = 0; n < view.pending[column]; n++) faceDown.push(gatherSpot(column, k++, heightAt));
-  }
+    const next = () => gatherSpot(view.format, i, k++, heightAt);
+    for (const c of view.cards) if (c.column === column && c.theme === null) revealed.push({ ...next(), card: c.id, author: c.author });
+    for (const m of view.myCards) if (m.column === column && m.ref.kind === 'draft') drafts.push({ ...next(), draft: m.ref.id });
+    for (let n = 0; n < (view.pending[column] ?? 0); n++) faceDown.push(next());
+  });
   return { faceDown, drafts, revealed };
 }
 
@@ -104,7 +122,7 @@ export interface PlateGroup {
 }
 
 // Just proud of the face, so the plate never z-fights the cube.
-const PLATE_OFFSET = BLOCK_SIZE / 2 + 0.01;
+export const PLATE_OFFSET = BLOCK_SIZE / 2 + 0.01;
 
 /**
  * A plate on the local +z face of each attributed cube, which at the meadow is the face
@@ -141,6 +159,12 @@ const PAD_ROW: readonly (readonly [number, number])[] = [
 ];
 const PAD_ROW_DEPTH = 5;
 
+/**
+ * Where the tally cover stands (T71): beside the towers, on the trail side of the ridge, since they grow the
+ * other way. Clear of them, their braziers, the benches, the cave, the sign and everyone arriving (layout.test.ts).
+ */
+export const COVER = { x: STOPS.ridge.x - 2, z: STOPS.ridge.z + 5.4 } as const;
+
 /** Towers stand at the stacking ground until voting, then at the ridge. */
 function towerStop(view: Pick<PlayerView, 'phase'>): StopId {
   return PHASES.indexOf(view.phase) >= PHASES.indexOf('vote') ? 'ridge' : 'stack';
@@ -160,10 +184,12 @@ export function towers(view: Pick<PlayerView, 'phase' | 'themes' | 'cards'>, hei
     const y = heightAt(x, z);
     const cards = view.cards
       .filter((c) => c.theme === theme.id)
-      .map((c, k): CardBlock => ({ column: c.column, card: c.id, author: c.author, x, y: y + 0.2 + BLOCK_SIZE / 2 + k * BLOCK_STEP, z, yaw: k * 0.35 }));
+      .map((c, k): CardBlock => ({ column: c.column, card: c.id, author: c.author, x, y: y + 0.2 + BLOCK_SIZE / 2 + k * BLOCK_STEP, z, yaw: k * BLOCK_TURN }));
     return { theme: theme.id, name: theme.name, base: { x, y, z }, cards, top: y + 0.2 + cards.length * BLOCK_STEP };
   });
 }
+
+export const PEBBLE_RADIUS = 0.3;
 
 export interface Pebble extends Point {
   readonly theme: ThemeId;
@@ -171,21 +197,20 @@ export interface Pebble extends Point {
 
 /**
  * While voting is open the viewer sees only their own pebbles. Once it closes, every
- * tower carries its full tally; the kind tells the renderer to drop them all at once.
+ * tower carries its full tally.
  */
-export function pebbles(view: PlayerView, built: readonly Tower[]): { readonly kind: 'open' | 'closed'; readonly list: Pebble[] } {
+export function pebbles(view: PlayerView, built: readonly Tower[]): Pebble[] {
   const votes = view.votes;
   const count = (theme: ThemeId): number =>
     votes.kind === 'closed' ? (votes.tallies[theme] ?? 0) : votes.mine.filter((t) => t === theme).length;
-  const list = built.flatMap((t) =>
+  return built.flatMap((t) =>
     Array.from({ length: count(t.theme) }, (_, k): Pebble => ({
       theme: t.theme,
       x: t.base.x + Math.cos(k * 2.1) * 0.35,
-      y: t.top + 0.3 + Math.floor(k / 3) * 0.3,
+      y: t.top + PEBBLE_RADIUS + Math.floor(k / 3) * 0.3,
       z: t.base.z + Math.sin(k * 2.1) * 0.35,
     })),
   );
-  return { kind: votes.kind, list };
 }
 
 export interface Brazier extends Point {
@@ -206,23 +231,50 @@ export function brazier(view: PlayerView, built: readonly Tower[], now: number):
 
 export interface Flag extends Point {
   readonly action: ActionId;
+  readonly kind: Todo['kind'];
   readonly yaw: number;
+  /** Still a draft: the cloth is rolled at the pole, and nobody votes on it. */
+  readonly furled: boolean;
 }
 
 const FLAGS_PER_RING = 8;
 
-/** One flag per planted action, in rings around the summit pole. Drafts get none. */
-export function flags(view: PlayerView, heightAt: HeightAt): Flag[] {
+/** One flag per action or experiment, drafts included, in rings around the summit pole. A draft keeps its spot when it is planted. Insights get none. */
+export function flags(view: Pick<PlayerView, 'actions'>, heightAt: HeightAt): Flag[] {
+  const { x: sx, z: sz } = STOPS.summit;
+  return view.actions.filter(isTodo).map((a, i) => {
+    const ring = Math.floor(i / FLAGS_PER_RING);
+    const angle = ((i % FLAGS_PER_RING) + ring * 0.5) * ((Math.PI * 2) / FLAGS_PER_RING);
+    const r = 3 + ring * 1.6;
+    const x = sx + Math.cos(angle) * r;
+    const z = sz + Math.sin(angle) * r;
+    return { action: a.id, kind: a.kind, x, y: heightAt(x, z), z, yaw: -angle, furled: a.stage === 'draft' };
+  });
+}
+
+export interface Lantern extends Point {
+  readonly action: ActionId;
+}
+
+const LANTERN = look.stations.summit.lantern;
+/** The way back down the trail from the summit's centre. */
+const WALK = Math.atan2(STOPS.ridge.z - STOPS.summit.z, STOPS.ridge.x - STOPS.summit.x);
+
+/** One lantern per planted insight, on the rim either side of the walk up and never on it (look.json `lantern.layout`). */
+export function lanterns(view: Pick<PlayerView, 'actions'>, heightAt: HeightAt): Lantern[] {
+  const { r, start, step, perSide, row } = LANTERN.layout;
   const { x: sx, z: sz } = STOPS.summit;
   return view.actions
-    .filter((a) => a.stage === 'planted')
+    .filter((a) => a.kind === 'insight' && a.stage === 'planted')
     .map((a, i) => {
-      const ring = Math.floor(i / FLAGS_PER_RING);
-      const angle = ((i % FLAGS_PER_RING) + ring * 0.5) * ((Math.PI * 2) / FLAGS_PER_RING);
-      const r = 3 + ring * 1.6;
-      const x = sx + Math.cos(angle) * r;
-      const z = sz + Math.sin(angle) * r;
-      return { action: a.id, x, y: heightAt(x, z), z, yaw: -angle };
+      const pair = Math.floor(i / 2);
+      const away = ((start + (pair % perSide) * step) * Math.PI) / 180;
+      const angle = WALK + (i % 2 === 0 ? away : -away);
+      const out = r + Math.floor(pair / perSide) * row;
+      const at = (d: number) => ({ x: sx + Math.cos(angle) * d, z: sz + Math.sin(angle) * d });
+      const { x, z } = at(out);
+      const foot = at(out + LANTERN.foot);
+      return { action: a.id, x, y: Math.min(heightAt(x, z), heightAt(foot.x, foot.z)), z };
     });
 }
 

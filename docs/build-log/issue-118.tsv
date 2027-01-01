@@ -1,0 +1,11 @@
+ts	phase	decision	why	evidence	result
+2026-12-28T02:23:54Z	#118	start	GitHub issue 118, a bug outside tickets.md, so no blockers or gates apply	origin/main 1520665	started
+2026-12-28T02:32:19Z	#118	reproduced and confirmed the cause by logging GL calls per frame	clear, 34 painted draws, a second colour clear, 16 ink draws: three.js clears on every render when scene.background is a colour	three WebGLBackground.js forceClear; src/world/look/InkHull.tsx renders twice	cause as the issue says
+2026-12-28T02:32:19Z	#118	set the sky with gl.setClearColor in the lab, and left InkHull alone	the lab is the only page that hits it, and this leaves the game code untouched	src/world/character/CharacterLab.tsx	one clear a frame, then 50 draws; lineup matches the reference in order, colours and faces
+2026-12-28T02:32:19Z	#118	checked the other pages that set a scene background	the bug needs a colour background and a second render	App.tsx has no scene background; art/house-head/lab.html and art/motion/climb/lab.html use OutlineEffect, which nulls it for the ink pass	none affected
+2026-12-28T02:32:19Z	#118	the house-head feature counts each preset in its own lit colour against the reference render	the check by eye let the missing painted pass through	verify-evidence/house-head/2026-12-28T02-25-53-834Z	unfixed lab fails: all 16 presets at 0 pixels, reference 104 to 694
+2026-12-28T02:32:20Z	#118	bar 2: typecheck, tests and build	merge bar	origin/main 1520665	typecheck and build pass, 2034 tests pass, 25 verdict tests pass
+2026-12-28T02:32:20Z	#118	bar 3: verify house-head --gpu with the fix	merge bar	verify-evidence/house-head/2026-12-28T02-26-32-948Z	pass; the lineup check also passes on a SwiftShader shot
+2026-12-28T02:32:20Z	#118	compared the production build with one of main	the game must look unchanged	diff -r of the two dist folders	all 22 files identical
+2026-12-28T02:32:20Z	#118	bar 4: adversarial review on Opus	hid each preset in turn on Metal and SwiftShader, and the check named exactly that one	one low finding: after a WebGL context restore the lab sky turns pale until reload	no blocker; left as is, dev page only and the house-heads still paint
+2026-12-28T02:32:20Z	#118	done	fixed, checked and ready to merge; the PR closes the issue	branch issue-118-character-lab	elapsed 8m, interventions 0

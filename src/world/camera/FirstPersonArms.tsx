@@ -1,5 +1,6 @@
 import { Suspense, useEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
 import { useClientStore } from '../../app/clientStore';
+import { onAct } from '../../app/gameInput';
 import { movementEnabled } from '../../app/inputMode';
 import type { Colour } from '../../net/protocol';
 import type { RoomClient } from '../../net/room';
@@ -9,46 +10,53 @@ import type { Motion } from '../character/locomotion';
 import { PRESETS } from '../character/preset';
 import { Hands } from './Hands';
 
-const NONE: ToyState = { on: null, carried: [], riders: new Map() };
+const NONE: ToyState = { extras: null, carried: [], riders: new Map(), reactions: null };
 
 const noSubscribe = () => () => {};
 const none = () => NONE;
 
 /**
- * Feeds the first-person arms what the player holds and does. A held card is cradled, and
+ * Feeds the first-person arms what the player holds and does. A held toy is cradled, and
  * reads its draw point from firstPersonAnchor().
  */
 export function FirstPersonArms({ room, colour, motion }: { room: RoomClient; colour: Colour; motion: RefObject<Motion> }) {
-  const visible = useClientStore((s) => s.cameraMode === 'first');
+  const visible = useClientStore((s) => s.cameraMode === 'first' && !s.cameraAway);
   const toys = room.getView().retro?.toys ?? null;
   const toyState = useSyncExternalStore(toys?.subscribe ?? noSubscribe, toys?.get ?? none);
   const toy = heldBy(toyState, room.getView().you);
-  const card = toy?.kind === 'card' ? toy : null;
   // A carried player rides the roof, not the hands (T41).
-  const hold: Hold = card ? 'cradle' : 'none';
+  const hold: Hold = toy ? 'cradle' : 'none';
   const [gesture, setGesture] = useState<{ kind: Gesture; at: number } | null>(null);
-  const held = useRef(card);
+  const held = useRef(toy);
 
   useEffect(() => {
     const was = held.current;
-    held.current = card;
-    if (!was && card) setGesture({ kind: 'grab', at: performance.now() });
-    if (was && !card) {
+    held.current = toy;
+    if (!was && toy) setGesture({ kind: 'grab', at: performance.now() });
+    if (was && !toy) {
       const thrown = toyState.carried.some((c) => c.at === 'thrown' && c.toy.id === was.id);
       setGesture({ kind: thrown ? 'throw' : 'drop', at: performance.now() });
     }
-  }, [card, toyState]);
+  }, [toy, toyState]);
 
   // E at a station or at something aimed opens or casts there (StationPrompt); the hand taps.
   useEffect(() => {
-    const down = (e: KeyboardEvent) => {
-      if (e.code !== 'KeyE' || e.repeat) return;
+    const tap = () => {
       const s = useClientStore.getState();
       if (!movementEnabled(s.input) || (s.station === null && s.aim === null)) return;
       setGesture({ kind: 'tap', at: performance.now() });
     };
+    const down = (e: KeyboardEvent) => {
+      if (e.code === 'KeyE' && !e.repeat) tap();
+    };
+    const offAct = onAct((a) => {
+      if (a.type === 'interact') tap();
+    });
     window.addEventListener('keydown', down);
-    return () => window.removeEventListener('keydown', down);
+    return () => {
+      offAct();
+      window.removeEventListener('keydown', down);
+    };
   }, []);
 
   return (

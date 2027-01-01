@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { agenda as agendaFor, mayStart, rank, tallies, tieRule } from './agenda';
+import { agenda as agendaFor, rank, tallies, tieRule } from './agenda';
 import type { Pebbles, PlayerId, Theme, ThemeId } from './types';
 
 const ids = 'abcdefgh'.split('') as ThemeId[];
@@ -81,21 +81,5 @@ describe('agenda with other topic counts', () => {
 
   test('five topics take the top five', () => {
     expect(agendaFor(themes, count({ a: 6, b: 5, c: 4, d: 3, e: 2, f: 1 }), 5)).toEqual({ kind: 'clear', topics: [a, b, c, d, e] });
-  });
-});
-
-describe('mayStart', () => {
-  const pick = agenda(themes, count({ a: 1, b: 4, c: 1, d: 3, e: 1, f: 1, g: 1 }));
-
-  test('clear allows exactly the agenda', () => {
-    const clear = agenda(themes, count({ a: 1, b: 2 }));
-    expect([a, b, c].map((t) => mayStart(clear, t, []))).toEqual([true, true, false]);
-  });
-
-  test('pick allows sure themes always and tied themes up to the slots', () => {
-    expect(mayStart(pick, b, [b, d, a])).toBe(true);
-    expect(mayStart(pick, a, [])).toBe(true);
-    expect(mayStart(pick, c, [a])).toBe(false);
-    expect(mayStart(pick, a, [a, b])).toBe(true);
   });
 });

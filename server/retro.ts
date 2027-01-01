@@ -78,6 +78,12 @@ export class RetroAuthority {
     }
   }
 
+  /** Colours a new player cannot have: removed players keep theirs. */
+  taken(): Colour[] {
+    const held = new Set<string>(this.state.players.map((p) => p.colour));
+    return PALETTE.filter((c) => held.has(c));
+  }
+
   markAllAway(now: number): void {
     for (const p of this.state.players) if (p.status === 'present') this.leave(p.id, now);
   }
@@ -106,6 +112,13 @@ export class RetroAuthority {
     seen.add(id);
     this.seen.set(player, seen);
     return { kind: 'accepted' };
+  }
+
+  /** The raiseHand extra went off: every hand comes down. Returns whether the queue changed. */
+  clearHands(now: number): boolean {
+    const before = this.state;
+    this.apply({ type: 'hands/clear' }, now);
+    return this.state !== before;
   }
 
   tick(now: number): boolean {

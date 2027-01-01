@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
-import { heldViewPoint } from './heldView';
+import { HOLD } from '../../toys/model';
+import { heldViewPoint, thrownScale } from './heldView';
 
 const AT = { x: 0.35, y: -0.35, z: -0.9 };
 
@@ -21,4 +22,12 @@ describe('heldViewPoint', () => {
   test('pitches with the camera', () => {
     close(heldViewPoint({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 }, { x: 0, y: 0, z: -1 }, AT), { x: 0.35, y: -0.9, z: 0.35 });
   });
+});
+
+test('a thrown item grows from its size in the hand to its full size, and stays there', () => {
+  expect(thrownScale('ball', 1, 0)).toBeCloseTo(HOLD.ball.scale);
+  const early = thrownScale('ball', 1, 100);
+  expect(early).toBeGreaterThan(HOLD.ball.scale);
+  expect(early).toBeLessThan(1);
+  expect(thrownScale('ball', 1, 5000)).toBe(1);
 });

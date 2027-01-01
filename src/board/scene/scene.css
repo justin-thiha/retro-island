@@ -1,0 +1,71 @@
+/* What every board scene shares: the frame that fills the board body, its signs and its tray. */
+
+.board-body:has(> .board-phase:not([hidden]) .scene) {
+  padding: 0;
+  border-radius: 0 0 18px 18px;
+}
+
+.board-body:has(> .board-phase:not([hidden]) .scene) > .board-phase {
+  align-self: stretch;
+  display: grid;
+}
+
+.scene {
+  container: scene / inline-size;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: clip;
+}
+
+.scene-backdrop {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 100%;
+  height: max(100%, 640px);
+}
+
+.scene h3 {
+  margin: 0;
+  font-family: var(--display);
+  font-weight: 600;
+  font-size: 15px;
+}
+
+.scene-sign {
+  box-sizing: border-box;
+  padding: 10px 16px;
+  border: 3px solid var(--ink);
+  border-radius: 14px;
+  background: var(--paper);
+  box-shadow: 0 4px 0 var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.scene-sign p {
+  margin: 2px 0 0;
+}
+
+.scene-tray {
+  position: relative;
+  padding: 10px 12px 16px;
+  border-top: 4px solid var(--ink);
+  background: var(--paper);
+  text-align: center;
+}
+
+.scene-tray h3 {
+  font-size: 19px;
+  text-wrap: balance;
+}
+
+/* The one reduced-motion switch for the board scenes: no travel and no loops, only end states. */
+:where([data-reduced-motion]) .scene,
+:where([data-reduced-motion]) .scene *,
+:where([data-reduced-motion]) .scene *::before,
+:where([data-reduced-motion]) .scene *::after {
+  animation: none !important;
+  transition: none !important;
+}

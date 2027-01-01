@@ -10,16 +10,16 @@ Days, dates, gates and approvals named in D1 to D14 belong to Release 1 and are 
 |---|---|---|---|
 | D1 | Data governance and hosting perimeter | decided (amended) | T05 and everything multiplayer, T29, T38 |
 | D2 | Realtime backend and authority model | decided | T05, T06, T25 |
-| D3 | Identity, access and the facilitator role | decided | T07, T08 |
+| D3 | Identity, access and the facilitator role | decided (amended) | T07, T08, T65, T121 |
 | D4 | Persistence and where previous actions come from | decided | T11, T15 |
-| D5 | Anonymity model | decided (amended) | T02, T06, T10, T27, T35, T36 |
+| D5 | Anonymity model | decided (amended) | T02, T06, T10, T27, T35, T36, T128 |
 | D6 | Voice | decided | none |
 | D7 | Art pipeline | decided | T18, T19, T22 |
 | D8 | Client stack | decided | T02, T26 |
 | D9 | Integrations (Slack, Jira, Miro) | decided (amended) | T15, T38 |
 | D10 | Phase gating | decided | T02, T28 |
 | D11 | Clustering interaction | decided (amended) | T12, T37, T39 to T42 |
-| D12 | Team size and hardware floor | decided | T05, T22 |
+| D12 | Team size and hardware floor | decided (amended) | T05, T22, T122, T129 |
 | D13 | Repository home and ownership | decided | T01 |
 | D14 | Scope and target date | superseded by D15 | Release 1 tickets |
 | D15 | Scope after the first retro: a tool any team can run | decided | every Release 2 ticket |
@@ -29,7 +29,10 @@ Days, dates, gates and approvals named in D1 to D14 belong to Release 1 and are 
 | D19 | One room core, two hosts | decided | T72, T73 |
 | D20 | Licence | decided (MIT) | T75 |
 | D21 | Actions: light to capture, followed up next retro | decided | T88 to T93 |
-| D22 | Motion and effects | decided | T68, T71, T79, T87 and T94 to T96 |
+| D22 | Motion and effects | decided | T68, T71, T79, T87, T94 to T96 and T98 to T103 |
+| D23 | Island v2 and climbing | decided | T104 to T111 |
+| D24 | Phones, the installed app and the Lighthouse floor | decided | T113 to T119 |
+| D25 | The island is the stage, the board is a side sheet | decided | T124 to T127 |
 
 ## D1. Data governance and hosting perimeter
 
@@ -65,6 +68,8 @@ Days, dates, gates and approvals named in D1 to D14 belong to Release 1 and are 
 
 **Rejected:** SSO (no organisation identity provider under D13). Room creator as fixed facilitator (stuck if they drop). Automatic promotion on disconnect (a flaky connection would hand the dock to a random person).
 
+**Amended 31 December 2026 (critical review, T121):** holding the link no longer takes the role on every reconnect. A claim sent on socket open takes the facilitator role only when no present player holds it, or the holder is the claimant; otherwise it changes nothing. Taking the role from someone who holds it is a separate, explicit reclaim from the link holder, with one confirm, and the previous holder is told who took it. Reason: the client re-sends its claim on every open, so the creator who handed over and then dropped Wi-Fi silently took the controls back from the person running the meeting. Rejected: confirming in the reconnecting tab (still surprises the current holder); claims that never take a held role with no reclaim (strands a creator whose handover target then drops).
+
 ## D4. Persistence and where previous actions come from
 
 **Status: decided.** Nothing persists. The facilitator pastes previous actions in as plain text at the start; the action table is copied out at the end.
@@ -84,6 +89,8 @@ Days, dates, gates and approvals named in D1 to D14 belong to Release 1 and are 
 **Amended 7 October (review of the build prompts):** hiding the author field is not enough, because IDs, ordering and timing can link a card to whoever was at the monolith when it appeared. So other players see unrevealed cards only as a count per column, never as objects. Reveal works in batches: each batch reveals every pending card with fresh IDs in shuffled order, and needs at least three cards from at least two authors unless the facilitator forces it. Moods show only a count until the check closes, then a histogram if three or more were logged, because a running mean leaks each new mood by subtraction.
 
 **Amended 7 October (feature grill):** after text has been revealed, the facilitator can run a separate, optional **reveal authors** action for the whole room. From then on every revealed card, including later batches, shows its author's initials and player colour in the world and on the board. Until that action the server projects no author field to any client. Because the action is optional, per-column pending counts update in steps (every 30 seconds and at each reveal), never live, so a change in the count cannot be matched to whoever was writing at a pillar. Initials are typed at join and duplicates are allowed; colour tells players apart. Text reveal is unchanged (batches, fresh IDs, shuffled order). This partly reverses the original rejection of facilitator-chosen attribution: the maintainer accepted that people write knowing authors may be shown, in exchange for a colour-coded, attributable board.
+
+**Amended 31 December 2026 (critical review, T128):** the author of a revealed card may attach one short written clarification, projected on the card to everyone with no author field, and a clarify ping sent while the author is away waits for their next connection. The note is text only and is edited only through the server's authorship map, so it reveals nothing the card itself does not. Reason: the ping reached only a live socket and the only answer path was speaking, which excluded the quiet and the late. Rejected: answering only by voice (leaves the ping useless to anyone away or muted); a threaded discussion per card (turns the retro into a comment board).
 
 ## D6. Voice
 
@@ -163,6 +170,10 @@ Days, dates, gates and approvals named in D1 to D14 belong to Release 1 and are 
 **Amended 15 December 2026 by D17:** the measured step-down order is pixel ratio first, then shadows.
 
 **Rejected:** a 60 fps floor everywhere (holds the art back for everyone to protect a few machines that auto-degrade anyway).
+
+**Amended 31 December 2026 (critical review, T122):** the room takes 24 players on 24 house-head colours. Colour locks stay as D5 has them (a removed player's colour is never reused), so the palette must exceed the seats or one removal turns the cap into a lifetime quota, which is what 16 on 16 did. Away players keep their seat and are listed so the facilitator can release one. The eight new presets are derived in the look-dev page from its palette rules and approved by eye before merging. Rejected: releasing a removed player's colour (a newcomer could wear a removed author's plate); read-only spectators above the cap (a seventeenth team member needs to write cards); keeping 16 (a squad with a manager and two observers does not fit).
+
+**Amended 1 January 2027 (T129):** the 150 draw-call budget holds with a full room at the summit after a whole retro, not only with twelve players: 16 players now and 24 once T122 lands. Measured on 31 December 2026 (`docs/audits/render-performance-2026-12-31.md`), the summit draws 163 calls at 16 players, so the budget is broken today. Rejected: holding it at twelve (the room already admits 16, and the busiest view is the one a full team sees together).
 
 ## D13. Repository home and ownership
 
@@ -274,3 +285,66 @@ Rules for every effect:
 
 **Rejected:** keeping "no new library" (every effect would re-implement easing, sequencing and pooling). Adopting three.quarks up front (a second particle model before any effect needs it). Theatre.js (no public release since May 2024 and no R3F 9 support). `motion/three` and react-spring (a second frame loop or a third animation model beside GSAP and maath). Camera shake behind a setting (the first-person default makes any shake a comfort risk). A cover on every phase change (six covers a retro would turn the moment into a chore).
 
+**Clarified 20 December 2026:** board state transitions (a card moving, a pebble dropping, a flag unfurling, a post toppling) may be plain CSS transitions driven by state, with no library. GSAP still drives authored, sequenced timelines and everything in the 3D world. The board screens built from the look-dev labs (T98 to T103) use this throughout, including their short staggered moments: the card reveal (T100), the wall's break (T102) and the finish (T103).
+
+**Amended 28 December 2026 (T87's pick):** the maintainer picked every effect at 0.7 times the speed first shown, so `art/motion/fx.json` sets longer times than the rules above. A phase cover takes 1.14 seconds and the teleport iris 0.86, and a cover never starts before the last one ends. World and board celebrations finish within 3 seconds. The freeze stays at 100 ms and Low's fade at 150 ms. When voting closes, the pebbles in the world fall one at a time on every tower at once, not as one block: the gap between them is the same for everyone and follows only the totals that closing makes public (D5).
+
+**Amended 1 January 2027 (T95):** every room opens in context, so "entering context (the retro starting)" never happens on the way through a retro. The maintainer chose to play that cover when the facilitator first moves on from context, which is when the retro's clock starts. Going back to context shows a banner, like the other changes.
+
+
+## D23. Island v2 and climbing
+
+**Status: decided (27 December 2026).** A grander, winding island replaces today's island in Release 3, and players can climb any steep surface.
+
+- **One island.** The new island replaces the old one; there is no map picker. It keeps the six stops, their order and their phases, so the room server and the retro state do not change.
+- **Scale.** About 2.5 times today's width, with a trail of about 1 km that takes about 90 seconds at walking speed from the campfire to the summit. The facilitator's gather still teleports everyone at each phase change, so the walk is never required.
+- **Set pieces.** Switchbacks up a much taller summit spire, a river and waterfall crossed by a rope bridge, a cave tunnel and a stone arch on the trail, and a lighthouse with a ladder inside it.
+- **Climbing.** Any surface steeper than about 55 degrees can be climbed, with a stamina meter that refills on the ground. When stamina runs out the player slips and falls; a fall off the island or into deep water respawns them at the nearest trail point. The lighthouse ladder costs no stamina.
+- **Route.** The trail is walkable end to end with no climbing. Every climb is a shortcut or a lookout, so nobody is held up at a phase change.
+- **Look.** "Big Walk bold" is reopened. T104's lab compares Epic golden hour, Painterly storybook, Lush tropical and Big Walk bold pushed on the new layout, and the maintainer picks one. **Picked (28 December 2026):** Big Walk bold, pushed, with the gorge walls and the summit block reshaped first. `art/island-v2/look.json` records it for Release 3; `art/island/look.json` governs the game until T106 replaces the island.
+- **Schedule.** Release 3. The look-dev tickets can run any time; the build waits for Release 2 to ship.
+
+**Reason:** the maintainer wants the island to feel like a journey, with more to explore between stations. Keeping the stops and phases keeps the retro the product (ground rule one), and keeping climbs optional protects the timebox and anyone on a trackpad. A heightfield cannot hold a bridge over a river or a tunnel under a mountain, so walk surfaces above the terrain come with the set pieces (T107).
+
+**Rejected:**
+- A second, pickable map (doubles the look-dev, verify and QA for one retro format).
+- Authored climb spots only (the maintainer wants any rock face to be climbable).
+- Climbs on the main route (one slow climber would hold up the room at every phase change).
+- Free climbing with no stamina (less of a game; the maintainer chose the meter).
+- Slip and fall with no respawn (a fall into the sea off a tall spire would leave a player swimming back for a minute).
+
+## D24. Phones, the installed app and the Lighthouse floor
+
+**Status: decided (27 December 2026).** A player can take part in a whole retro from a phone, in the browser or installed to the home screen, in Release 4.
+
+- **Board first.** A phone (coarse primary pointer, no fine pointer, shorter side under 600 CSS px) starts on Board only, which D17 already promises keeps every retro action. Tablets keep today's Auto. The island is one tap away, opens on Low, and has touch controls: a joystick that runs at its edge, drag to look, and buttons for the rest. Every control in the controls registry must name its touch binding.
+- **Players only.** The facilitator runs the room from a laptop. On a phone, facilitator controls give way to one line saying so; the facilitator link still works there.
+- **Installed app.** A manifest and a service worker make the app installable and open instantly on a repeat visit. The worker caches the app shell and the Board only bundle up front and the 3D world on first use, and never caches the room server, card content or the report. Offline shows a screen that says a retro needs a connection. A new version never replaces the page in a live room; it waits until the player is out of the room, and T112's `outdated` refusal activates it. The embed build registers no worker.
+- **Art.** The icon, splash and touch layout come from a look-dev page (`art/phone/`), per the design hand-off rule, not from code.
+- **Lighthouse floor.** A checks workflow on every pull request runs typecheck, tests, the build and Lighthouse's mobile profile on the join screen and a joined room on Board only. It fails below performance 90, accessibility 95 or best practices 95, when the Board only page passes 150 KB gzipped, or when the app stops being installable (checked directly, since Lighthouse 12 removed its PWA category). The 3D island is not scored: a WebGL scene's Lighthouse number swings with the runner's GPU and would make the check flaky.
+- **Schedule.** Release 4, beside Release 2 once its gate R1 holds, with Release 2's release scope first when both have work. Independent of Release 3.
+
+**Reason:** players join retros from wherever they are, and a phone is often what they have to hand. Board only already carries every retro action at a fraction of the download, so making it the phone default is the cheapest route to a good phone experience, and the island stays for those who want it. The repository has had no pull request checks since T03 was cut, so a phone path that regresses would go unnoticed; a blocking floor on the page phones actually load is the smallest check that protects it.
+
+**Rejected:**
+- Board only on phones with no island (the maintainer wants the island one tap away).
+- The full island as the phone default (worst battery, download and frame rate, for a view the board already covers).
+- Precaching the 3D world at install (a heavy first install on a phone for players who may never open the island).
+- Installable only, with no offline screen or update rule (a stale cached shell would make T112's deploy skew worse).
+- Facilitating from a phone (the command bar and console are laptop layouts; a phone layout would reopen T61's hand-off).
+- A report-only Lighthouse run (scores nobody is made to read drift), and a softer 80/90/90 floor (Board only has no 3D, so 90/95/95 is reachable from the start).
+- Icons generated from `favicon.svg` (skips the design hand-off the repo requires).
+
+## D25. The island is the stage, the board is a side sheet
+
+**Status: decided (31 December 2026).** Every retro write stays on the board (D11 holds), and the board stops covering the island: it becomes a 480 px sheet on the right of the window, full screen below 900 px wide, with the island live and other players visible behind it. Tab and E open the sheet; walking and typing stay exclusive as today. The same decision adds the pieces that make the room legible without speaking: a running So far recap at the top of the board built from the notes model (T125), a per-phase done signal shown as a room total (T126), and an undo for deleting your own draft, a confirm on merging themes and a save before closing the room (T127). Every count any of these shows is a room total of present players (D5).
+
+**Reason:** the 31 December critical review, four reviewers, rated user experience at 5 to 5.5 for one reason above others: the island is a place to watch, not to do. Every write happens on a full-screen overlay, so the 3D world earns its cost only as spectacle and as a shared sense of where the group is. A side sheet fixes the "island is scenery you Tab away from" complaint for every write at once, keeps D11, and costs a layout change rather than new 3D interaction. The review was made against a checkout 109 code commits behind `main`; rechecked on `main` the same day, the overlay is unchanged and the themed boards of T98 to T103 raise the cost of the sheet by one layout per board, which T124 carries.
+
+**Rejected:**
+- In-world writes (a card field at the monolith, cube drag on the stacking ground): the only option that makes the island the primary surface, but about a week per verb and it reopens D11. Revisit for the single highest-frequency verb, writing a card, if the sheet is not enough after a real team has run on it.
+- Leaving the full-screen overlay: the review's lowest-rated experience.
+- A resizable sheet with a remembered width: every board would need two designs; one fixed width plus the full-screen fallback that Board only already needs is one layout fewer.
+- A recap shown only to late joiners: needs "who is late" state and misses the person who stepped away; a block everyone can open doubles as the running minutes.
+- A done count visible to the facilitator only: social pressure is the point, and a room total names nobody.
+- A general undo stack: fights the projection model; delete of a private draft is the only solo irreversible action a participant takes in a hurry.

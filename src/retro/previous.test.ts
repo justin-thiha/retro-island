@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'vitest';
-import { formatExport } from './export';
+import { actionsClip } from './miro';
 import { formatNotes } from './notes';
 import { formatPrevious, parsePrevious } from './previous';
 import { project } from './project';
-import { A, as, B, F, goTo, play, room, testCtx } from './testkit';
+import { A, as, B, F, goTo, play, room, testCtx, ownedBy, dueOn } from './testkit';
 
 const lines = (n: number) => Array.from({ length: n }, (_, i) => `action ${i + 1}`).join('\n');
 
@@ -70,12 +70,12 @@ function wrapUp() {
   s = goTo(s, ctx, 'review');
   s = play(s, ctx, [as(A), { type: 'previous/mark', id: s.previous[0]!.id, status: { kind: 'carried' } }]);
   s = goTo(s, ctx, 'actions');
-  s = play(s, ctx, [as(A), { type: 'action/draft', outcome: 'Halve the deploy time' }], [as(B), { type: 'action/draft', outcome: 'Book a demo slot' }]);
+  s = play(s, ctx, [as(A), { type: 'action/draft', outcome: 'Halve the deploy time' }], [as(B), { type: 'action/draft', outcome: 'Book a demo slot', owner: { kind: 'none' }, due: { kind: 'none' } }]);
   const id = s.actions.find((a) => a.outcome === 'Halve the deploy time')!.id;
   s = play(
     s,
     ctx,
-    [as(A), { type: 'action/edit', id, patch: { owner: B, due: '2026-12-20', link: 'https://example.com/deploys/' + 'x'.repeat(150) } }],
+    [as(A), { type: 'action/edit', id, patch: { owner: ownedBy(B), due: dueOn('2026-12-20'), link: 'https://example.com/deploys/' + 'x'.repeat(150) } }],
     [as(A), { type: 'action/plant', id, progress: 'in progress' }],
     [as(F), { type: 'next/set', player: A }],
   );
@@ -83,29 +83,57 @@ function wrapUp() {
 }
 
 const WANT = [
-  { text: 'Write the runbook', ownerHint: '', due: 'next sprint' },
+  { text: 'Write the runbook', ownerHint: 'Sam', due: 'next retro' },
   { text: 'Halve the deploy time', ownerHint: 'Ben', due: '2026-12-20' },
   { text: 'Book a demo slot', ownerHint: '', due: '' },
 ];
 
+/** The same three from the `Carry forward:` lines, which know each age and that nobody owns the last one. */
+const CARRIED = [
+  { ...WANT[0]!, kind: 'action', waited: 1 },
+  { ...WANT[1]!, kind: 'action', waited: 0 },
+  { text: 'Book a demo slot', ownerHint: '-', due: '-', kind: 'action', waited: 0 },
+];
+
+/** The rows below, from before T88 gave a carried action its owner and next retro. */
+const OLD_WANT = [{ text: 'Write the runbook', ownerHint: '', due: 'next sprint' }, ...WANT.slice(1)];
+/** The same wrap-up as versions before the Miro copies wrote it. */
+const OLD_EXPORT = [
+  'Write the runbook | - | next sprint | - | draft',
+  `Halve the deploy time | Ben | 2026-12-20 | https://example.com/deploys/${'x'.repeat(150)} | in progress`,
+  'Book a demo slot | - | - | - | draft',
+  'Next facilitator: Ana',
+].join('\n');
+
 describe('parsePrevious reads this tool’s own output', () => {
-  test('a real wrap-up export: the header and next facilitator lines are dropped, link and status ignored', () => {
-    const exported = formatExport(wrapUp(), 'Paste this into the team page');
-    expect(exported.split('\n')[0]).toBe('Paste this into the team page');
-    expect(exported.split('\n').at(-1)).toBe('Next facilitator: Ana');
-    expect(parsePrevious(exported)).toEqual({ ok: true, value: WANT });
+  test('Copy actions for Miro: the heading and next facilitator rows are dropped, link and status ignored', () => {
+    const [clip] = actionsClip(wrapUp());
+    expect(clip!.text.split('\n').at(-1)).toMatch(/^Next facilitator\tAna/);
+    expect(parsePrevious(clip!.text)).toEqual({ ok: true, value: WANT });
   });
 
-  test('an export header with a bar is still its header, from this export or an older one that kept the bar', () => {
-    expect(parsePrevious(formatExport(wrapUp(), 'Sprint 12 | Platform'))).toEqual({ ok: true, value: WANT });
-    const older = ['Sprint 12 | Platform', ...formatExport(wrapUp(), '').split('\n')].join('\n');
-    expect(parsePrevious(older)).toEqual({ ok: true, value: WANT });
-    const threeBars = ['Sprint 12 | Platform | review | Q4', ...formatExport(wrapUp(), '').split('\n')].join('\n');
-    expect(parsePrevious(threeBars)).toEqual({ ok: true, value: WANT });
+  test('a grid with no actions is an empty list, and one part of a split grid still drops its heading', () => {
+    expect(parsePrevious('Outcome\tOwner\tDue\tLink\tStatus\nNo actions agreed.\t\t\t\t\nNext facilitator\tnot chosen\t\t\t')).toEqual({ ok: true, value: [] });
+    expect(parsePrevious('Outcome\tOwner\tDue\tLink\tStatus\nFix a | b\tAna\t-\t-\tdraft')).toEqual({
+      ok: true,
+      value: [{ text: 'Fix a | b', ownerHint: 'Ana', due: '' }],
+    });
   });
 
-  test('an export with no header starts with its first row', () => {
-    expect(parsePrevious(formatExport(wrapUp(), ''))).toEqual({ ok: true, value: WANT });
+  test('tabs that only align bars do not make a grid row', () => {
+    const want = { ok: true, value: [{ text: 'Fix deploy', ownerHint: 'Sam', due: 'Fri' }] };
+    expect(parsePrevious('Fix deploy\t\t| Sam\t\t| Fri')).toEqual(want);
+    expect(parsePrevious('| Fix deploy\t| Sam\t| Fri\t| -\t| draft |')).toEqual(want);
+  });
+
+  test('an older pipe export: the header, bars and all, and next facilitator lines are dropped', () => {
+    for (const header of ['Paste this into the team page', 'Sprint 12 / Platform', 'Sprint 12 | Platform', 'Sprint 12 | Platform | review | Q4']) {
+      expect(parsePrevious(`${header}\n${OLD_EXPORT}`)).toEqual({ ok: true, value: OLD_WANT });
+    }
+  });
+
+  test('an older export with no header starts with its first row', () => {
+    expect(parsePrevious(OLD_EXPORT)).toEqual({ ok: true, value: OLD_WANT });
   });
 
   test('an export with no actions is an empty list', () => {
@@ -130,6 +158,70 @@ describe('parsePrevious reads this tool’s own output', () => {
     expect(parsePrevious(table.join('\n'))).toEqual({ ok: true, value: WANT });
   });
 
+  test('a whole draft notes file gives the same items as a finished one', () => {
+    for (const draft of [false, true]) expect(parsePrevious(formatNotes(wrapUp(), 'Team page', '2026-12-18', draft))).toEqual({ ok: true, value: CARRIED });
+  });
+
+  /** One of each kind and one more insight, the last three still drafts. */
+  const eachKind = () => {
+    const ctx = testCtx();
+    let s = play(
+      goTo(room(ctx), ctx, 'actions'),
+      ctx,
+      [as(A), { type: 'action/draft', kind: 'insight', outcome: 'Reviews are the | bottleneck', plant: true }],
+      [as(A), { type: 'action/draft', outcome: 'Fix the build', owner: { kind: 'outside', name: 'Sam' }, due: dueOn('2026-12-20') }],
+      [as(A), { type: 'action/draft', kind: 'experiment', outcome: 'Trial pairing' }],
+      [as(A), { type: 'action/draft', kind: 'insight', outcome: 'Fridays are quiet' }],
+    );
+    s = play(s, ctx, [as(A), { type: 'action/edit', id: s.actions[0]!.id, patch: { link: 'https://example.com/chart' } }]);
+    return { s, ctx };
+  };
+  const EACH_KIND = [
+    { text: 'Trial pairing', ownerHint: 'the team', due: 'next retro', kind: 'experiment' },
+    { text: 'Fix the build', ownerHint: 'Sam', due: '2026-12-20' },
+  ];
+
+  test('the notes and the Miro copy read back experiments and actions and skip insights, before Finish and after', () => {
+    const { s, ctx } = eachKind();
+    const draft = project(s, F);
+    const finished = project(goTo(s, ctx, 'done'), F);
+    for (const paste of [actionsClip(draft)[0]!.text, actionsClip(finished)[0]!.text]) expect(parsePrevious(paste)).toEqual({ ok: true, value: EACH_KIND });
+    for (const notes of [formatNotes(draft, '', '2026-12-18', true), formatNotes(finished, 'Team page', '2026-12-18')]) {
+      const read = parsePrevious(notes);
+      expect(read).toEqual({ ok: true, value: [{ ...EACH_KIND[1], kind: 'action', waited: 0 }, { ...EACH_KIND[0], waited: 0 }] });
+      // As versions before T91 wrote them: the two tables, and nothing after the next facilitator.
+      expect(parsePrevious(notes.slice(0, notes.indexOf('Carry forward:')))).toEqual({ ok: true, value: EACH_KIND });
+    }
+  });
+
+  test.each([
+    ['## Experiments', EACH_KIND.slice(0, 1)],
+    ['## Actions', EACH_KIND.slice(1)],
+    ['## Insights', []],
+  ])('%s of the notes pastes alone', (heading, value) => {
+    const { s, ctx } = eachKind();
+    const notes = formatNotes(project(goTo(s, ctx, 'done'), F), '', '2026-12-18');
+    const from = notes.indexOf(heading);
+    expect(from).toBeGreaterThan(0);
+    expect(parsePrevious(notes.slice(from, notes.indexOf('\n## ', from)))).toEqual({ ok: true, value });
+  });
+
+  test('grid rows copied without their heading keep the first one', () => {
+    const { s } = eachKind();
+    const rows = actionsClip(project(s, F))[0]!.text.split('\n').slice(1);
+    expect(parsePrevious(rows.join('\n'))).toEqual({ ok: true, value: EACH_KIND });
+  });
+
+  test('a retro with only insights pastes as an empty list', () => {
+    const ctx = testCtx();
+    const s = play(goTo(room(ctx), ctx, 'actions'), ctx, ...['one', 'two'].map((outcome) => [as(A), { type: 'action/draft', kind: 'insight', outcome, plant: true }] as const));
+    const view = project(goTo(s, ctx, 'done'), F);
+    for (const paste of [formatNotes(view, '', '2026-12-18'), actionsClip(view)[0]!.text]) {
+      expect(paste).toContain('No actions or experiments, 2 insights.');
+      expect(parsePrevious(paste)).toEqual({ ok: true, value: [] });
+    }
+  });
+
   test('a bar escaped inside a notes cell stays in the text', () => {
     expect(parsePrevious('| Outcome | Owner | Due | Link | Status |\n| --- | --- | --- | --- | --- |\n| Ship smaller \\| faster | Ana | 2026-12-20 | - | draft |')).toEqual({
       ok: true,
@@ -143,6 +235,6 @@ describe('parsePrevious reads this tool’s own output', () => {
 
   test('formatPrevious round-trips the signposts that are up', () => {
     expect(parsePrevious(formatPrevious(WANT))).toEqual({ ok: true, value: WANT });
-    expect(formatPrevious(WANT)).toBe('Write the runbook |  | next sprint\nHalve the deploy time | Ben | 2026-12-20\nBook a demo slot');
+    expect(formatPrevious(WANT)).toBe('Write the runbook | Sam | next retro\nHalve the deploy time | Ben | 2026-12-20\nBook a demo slot');
   });
 });

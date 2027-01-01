@@ -3,7 +3,7 @@
 Playbook: Feature with the project playbook `.agents/playbooks/retro-ticket.md`, with benchmark-checklist for every number.
 Architect: no. Quality is per device and never crosses the wire.
 Branch: `t58-quality-tiers` off `main`.
-Read first: `CLAUDE.md`, `tickets.md` sections T58, T59 and T60, `docs/open-decisions.md` D12 (with its D17 amendment) and D17, `docs/audits/release-2-performance.md` in full (the ranked levers and the step-down order are the spec), T60's build log rows for the numbers it left, and T97's log rows for the weak-laptop frame time the tiers are tuned against.
+Read first: `CLAUDE.md`, `tickets.md` sections T58, T59 and T60, `docs/open-decisions.md` D12 (with its D17 amendment) and D17, `docs/audits/release-2-performance.md` in full (the ranked levers and the step-down order are the spec), T60's build log rows for the numbers it left (its final row is the Mac frame time the tiers are tuned against), and T97's log rows for a recent integrated-graphics laptop as a second reference. The weak-laptop run was waived, so no weak laptop has been measured.
 
 Context. D17: every device runs Auto, High, Low or Board only, chosen per device and remembered; Auto starts at High and steps down by itself in the order the audit measured, pixel ratio first. T60 already capped the pixel ratio at 1.5 and fixed the free costs; this ticket adds the tiers on top. Its PR merges after gate R1 holds.
 
@@ -34,7 +34,7 @@ Where each lever lives today.
 - Pixel ratio, MSAA and the frame loop: the `Canvas` in `src/app/App.tsx` lines 253 to 265. MSAA (`antialias`) is fixed when the context is created, which is why the last Auto step carries to the next load. The 30 Hz loop is `frameloop="demand"` with a 30 Hz `invalidate`, as the audit describes.
 - Shadows: the sun in `src/world/look/SkyAndLight.tsx` lines 101 to 105 and `shadows` on the `Canvas`. Turning shadows off recompiles every lit material unless both variants are compiled first. `src/world/ShaderWarmup.tsx` compiles once with `compileAsync`; compile the scene with shadows on and with shadows off before the first frame.
 - Ink: `src/world/look/InkHull.tsx` lines 108 to 178 renders each frame itself and defines `window.__renderInfo` (line 115). Ink off must keep the scene render and `__renderInfo`: skip the hull pass rather than unmounting the component.
-- Smoke: the chimney puffs in `src/world/character/HouseHead.tsx` (`SMOKE`, line 58; puffs from line 354).
+- Smoke: the chimney puffs, posed in `src/world/character/HouseHead.tsx` and drawn for the whole room by `src/world/character/Smoke.tsx` (`SMOKE`).
 - Name tags: one drei `Html` per player in `HouseHead.tsx` lines 373 to 378. Low and Auto's tags step swap to one DOM overlay that positions every tag from projected points each frame.
 - Board only, for this ticket: the board without the `Canvas` and `World`. T59 then stops downloading the world's code.
 

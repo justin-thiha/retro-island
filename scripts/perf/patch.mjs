@@ -1,4 +1,4 @@
-// Patches a scratch copy (argv[2]) with URL-param lever toggles (perfFlags.ts) and forces the dev
+// Patches a scratch copy (argv[2]) with URL-param toggles (perfFlags.ts) for the levers no quality tier has, and forces the dev
 // read hooks on in a production build. Never the working tree: stack.sh makes the copy.
 import { copyFileSync, readFileSync, writeFileSync, readdirSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -15,36 +15,36 @@ const edit = (rel, pairs) => {
   writeFileSync(p, s);
 };
 copyFileSync(new URL('perfFlags.ts', import.meta.url), join(root, 'src/perfFlags.ts'));
-edit('src/app/App.tsx', [
-  ["import { Canvas } from '@react-three/fiber';", "import { Canvas } from '@react-three/fiber';\nimport { PF } from '../perfFlags';"],
-  ['shadows="percentage"', "shadows={PF.shadow ? 'percentage' : false}\n        dpr={PF.dpr ?? [1, 2]}\n        gl={{ antialias: PF.aa }}"],
-  ['gl.domElement.tabIndex = 0;', 'gl.domElement.tabIndex = 0;\n          (window as any).__gl = gl;'],
+edit('src/world/IslandView.tsx', [
+  ['gl.domElement.tabIndex = 0;', 'gl.domElement.tabIndex = 0;\n            (window as any).__gl = gl;'],
 ]);
 edit('src/world/look/SkyAndLight.tsx', [
   ["import { noInk } from './InkHull';", "import { noInk } from './InkHull';\nimport { PF } from '../../perfFlags';"],
-  ['        castShadow\n        shadow-mapSize={[2048, 2048]}', '        castShadow={PF.shadow}\n        shadow-mapSize={[PF.smap, PF.smap]}'],
+  ['shadow-mapSize={[2048, 2048]}', 'shadow-mapSize={[PF.smap, PF.smap]}'],
 ]);
 edit('src/world/look/InkHull.tsx', [
   ["import ", "import { PF } from '../../perfFlags';\nimport "],
   ['    gl.info.reset();\n    camera.layers.enable(NO_INK);', "    gl.info.reset();\n    frameNo.n++;\n    if (PF.shadowEvery > 1) { gl.shadowMap.autoUpdate = false; gl.shadowMap.needsUpdate = frameNo.n % PF.shadowEvery === 0; }\n    camera.layers.enable(NO_INK);"],
   ['    if (import.meta.env.DEV) {\n      let meshes', '    if (PF.count) {\n      let meshes'],
-  ['    scene.traverseVisible((o) => {\n      const mesh = o as Mesh;', '    if (PF.ink) scene.traverseVisible((o) => {\n      const mesh = o as Mesh;'],
-  ['    gl.render(scene, camera);\n    for (const [mesh, m]', '    if (PF.ink) gl.render(scene, camera);\n    for (const [mesh, m]'],
   ['  const swapped = useMemo(() => [] as [Mesh, Material][], []);', '  const swapped = useMemo(() => [] as [Mesh, Material][], []);\n  const frameNo = useMemo(() => ({ n: 0 }), []);'],
 ]);
 edit('src/world/ground/Terrain.tsx', [
   ["import { KitInstances, place } from '../look/KitInstances';", "import { KitInstances, place } from '../look/KitInstances';\nimport { PF } from '../../perfFlags';"],
-  ['      <mesh name="horizon-islands"', '      {PF.horizon && <mesh name="horizon-islands"'],
-  ['receiveShadow onUpdate={noInk} />\n      <mesh geometry={horizon.ink} onUpdate={inkOnly} />', 'receiveShadow onUpdate={noInk} />}\n      {PF.horizon && <mesh geometry={horizon.ink} onUpdate={inkOnly} />}'],
-  ['      <mesh rotation-x={-Math.PI / 2} geometry={sea}', '      {PF.sea && <mesh rotation-x={-Math.PI / 2} geometry={sea}'],
-  ["opacity: LOOK.sea.opacity })} receiveShadow onUpdate={noInk} />", "opacity: LOOK.sea.opacity })} receiveShadow onUpdate={noInk} />}"],
-  ['        <Scatter island={island} />', '        {PF.scatter && <Scatter island={island} />}'],
+  ['painted: mergeGeometries([terrainGeometry(ground), paintedGeometry(horizon)])!', 'painted: mergeGeometries([terrainGeometry(ground), ...(PF.horizon ? [paintedGeometry(horizon)] : [])])!'],
+  ['ink: mergeGeometries([hullGeometry(ground), horizonInk])!', 'ink: mergeGeometries([hullGeometry(ground), ...(PF.horizon ? [horizonInk] : [])])!'],
+  ['      <Sea land={painted} />', '      {PF.sea && <Sea land={painted} />}'],
+  ['        <Flowers flowers={island.flowers} />', '        {PF.scatter && <Flowers flowers={island.flowers} />}'],
   ['      <Clouds clouds={island.clouds} />', '      {PF.clouds && <Clouds clouds={island.clouds} />}'],
+]);
+edit('src/world/Scenery.tsx', [
+  ["import { useKit } from './look/kit';", "import { useKit } from './look/kit';\nimport { PF } from '../perfFlags';"],
+  ['          ...scatterProps(island),', '          ...(PF.scatter ? scatterProps(island) : []),'],
 ]);
 edit('src/world/World.tsx', [
   ["import { InkHull } from './look/InkHull';", "import { InkHull } from './look/InkHull';\nimport { PF } from '../perfFlags';"],
-  ['      <RemotePlayers room={room} ground={ground} />', '      {PF.remote && <RemotePlayers room={room} ground={ground} />}'],
+  ['      <RemotePlayers room={room} ground={ground} oneTagOverlay={recipe.oneTagOverlay} />', '      {PF.remote && <RemotePlayers room={room} ground={ground} oneTagOverlay={recipe.oneTagOverlay} />}'],
   ['      {view && (\n        <>\n          {STATIONS', '      {view && PF.stations && (\n        <>\n          {STATIONS'],
+  ['format={view?.format ?? null}', 'format={PF.stations ? (view?.format ?? null) : null}'],
 ]);
 // Every remaining DEV gate is an effect-installed read hook; force them on for a production build.
 const walk = (d) => readdirSync(d).flatMap((f) => { const p = join(d, f); return statSync(p).isDirectory() ? walk(p) : [p]; });

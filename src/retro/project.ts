@@ -7,25 +7,26 @@
 //   3. Runtime tests serialise the view and assert absences (project.test.ts).
 
 import { agenda, rank, tallies, type Agenda } from './agenda';
-import { LIMITS, rulesOpen } from './rules';
+import { emptyCounts, type ColumnCounts, type ColumnId, type Format } from './formats';
+import { CARD_WRITE, formatOpen, isPlantedTodo, LIMITS, rulesOpen } from './rules';
 import {
-  COLUMNS,
   MOODS,
   type Action,
+  type ActionId,
   type Author,
   type CardId,
   type CardRef,
-  type Column,
-  type ColumnCounts,
   type Finish,
   type Mood,
   type Pebbles,
-  type PendingSnapshot,
   type Phase,
   type Plan,
   type PlayerId,
   type PreviousAction,
   type RetroState,
+  type Score,
+  type Statement,
+  type StatementId,
   type ThemeId,
   type Timer,
   type Topic,
@@ -34,7 +35,7 @@ import {
 
 export interface PublicCard {
   readonly id: CardId;
-  readonly column: Column;
+  readonly column: ColumnId;
   readonly text: string;
   readonly theme: ThemeId | null;
   /** Present on every revealed card exactly when authors are revealed; no key at all before. */
@@ -44,7 +45,7 @@ export interface PublicCard {
 /** The viewer's own cards, pending and revealed. Only ever built for their author. */
 export interface MyCard {
   readonly ref: CardRef;
-  readonly column: Column;
+  readonly column: ColumnId;
   readonly text: string;
 }
 
@@ -54,6 +55,49 @@ export type Histogram = readonly [number, number, number, number, number];
 export type MoodView =
   | { readonly kind: 'open'; readonly logged: number; readonly mine: Mood | null }
   | { readonly kind: 'closed'; readonly histogram: Histogram | null; readonly mine: Mood | null };
+
+/** Scores added up. The room sends one only for enough answers (T84). */
+export interface Total {
+  readonly sum: number;
+  readonly n: number;
+}
+
+/**
+ * Own votes, and while open how many people have voted on anything. Never a count per action
+ * while open: with who stands at which flag in view, it would say who voted for what.
+ */
+export type ConfidenceView =
+  | { readonly kind: 'open'; readonly answered: number; readonly mine: Readonly<Record<ActionId, Score>> }
+  | {
+      readonly kind: 'closed';
+      /** Every planted action and experiment, null under the minimum of answers. */
+      readonly totals: Readonly<Record<ActionId, Total | null>>;
+      readonly mine: Readonly<Record<ActionId, Score>>;
+    };
+
+export type RatingView =
+  | { readonly kind: 'open'; readonly answered: number; readonly mine: Score | null }
+  | { readonly kind: 'closed'; readonly total: Total | null; readonly mine: Score | null };
+
+/**
+ * The health check. While open, `answered` is how many people have scored at least one statement,
+ * never a count per statement: that would say what whoever just tapped had answered.
+ */
+export type HealthView =
+  | { readonly kind: 'off' }
+  | {
+      readonly kind: 'open';
+      readonly statements: readonly Statement[];
+      readonly answered: number;
+      readonly mine: Readonly<Record<StatementId, Score>>;
+    }
+  | {
+      readonly kind: 'closed';
+      readonly statements: readonly Statement[];
+      /** Every statement, null under the minimum of answers. */
+      readonly totals: Readonly<Record<StatementId, Total | null>>;
+      readonly mine: Readonly<Record<StatementId, Score>>;
+    };
 
 /** Own pebbles while open. Tallies and the ranked order only after close. */
 export type VotesView =
@@ -99,10 +143,23 @@ export interface PlayerView {
    * shows that room total.
    */
   readonly rulesOpen: boolean;
+  /** Public: the room's columns, in display order. Everything that shows a column reads it here. */
+  readonly format: Format;
+  /**
+   * Public, and the same for every viewer: the format can still change, as far as the stepped
+   * pending counts know. A draft moves it only when they refresh (D5).
+   */
+  readonly formatOpen: boolean;
   readonly mood: MoodView;
+  readonly health: HealthView;
   readonly previous: readonly PreviousAction[];
   /** Other players' unrevealed cards as counts, as of the last refresh (each reveal, then every 30 s). */
   readonly pending: ColumnCounts;
+  /**
+   * When `pending` was last refreshed, or null outside the phases that take cards and before the first
+   * refresh. Public, and the same for every viewer: the refresh's own time, which no draft moves (D5).
+   */
+  readonly pendingAt: number | null;
   readonly myCards: readonly MyCard[];
   /** Revealed cards batch by batch, shuffled within each batch. */
   readonly cards: readonly PublicCard[];
@@ -112,14 +169,23 @@ export interface PlayerView {
   readonly authorsRevealed: boolean;
   readonly themes: readonly { readonly id: ThemeId; readonly name: string }[];
   readonly votes: VotesView;
+  /** Null outside the vote, though a running one is kept for the return there. */
   readonly topic: Topic | null;
+  /** Past the vote, a topic left running counts too. */
   readonly discussed: readonly ThemeId[];
+  /** Public: only the facilitator writes them, and they name nobody. */
+  readonly topicNotes: Readonly<Record<ThemeId, string>>;
+  /** Public: the hands-up queue names its people by design. Empty while no topic runs. */
+  readonly hands: readonly PlayerId[];
   /** Actions are public: owners are named on purpose. */
   readonly actions: readonly Action[];
+  readonly confidence: ConfidenceView;
+  readonly rating: RatingView;
+  readonly nudgeDismissed: boolean;
   readonly nextFacilitator: PlayerId | null;
   /** The projected card's id; its content is in `cards`. */
   readonly crystal: CardId | null;
-  /** Null until the facilitator finishes. Holds no player id. */
+  /** Null until the facilitator first finishes, and kept while the retro is reopened. Holds no player id. */
   readonly finish: Finish | null;
 }
 
@@ -155,7 +221,7 @@ export type HoldsPlayerId<T> = [T] extends [never]
 /** The parts of the view that must stay unlinkable to any player. */
 type AnonymousSurface = Pick<
   PlayerView,
-  'pending' | 'myCards' | 'cards' | 'themes' | 'mood' | 'votes'
+  'pending' | 'myCards' | 'cards' | 'themes' | 'mood' | 'health' | 'votes' | 'confidence' | 'rating'
 >;
 type MustBeFalse<T extends false> = T;
 export type AnonymousSurfaceIsClean = MustBeFalse<HoldsPlayerId<AnonymousSurface>>;
@@ -182,22 +248,36 @@ export function project(s: RetroState, viewer: PlayerId): PlayerView {
     plan: { minutes: { ...s.plan.minutes } },
     rules: { ...s.rules },
     rulesOpen: rulesOpen(s),
+    format: s.format,
+    formatOpen: formatOpen(s),
     mood: moodView(s, viewer),
+    health: healthView(s, viewer),
     previous: s.previous,
-    pending: pendingCounts(s.pendingSnapshot, viewer),
+    pending: pendingCounts(s, viewer),
+    pendingAt: CARD_WRITE.includes(s.phase) ? s.pendingSnapshot.at : null,
     myCards: myCards(s, viewer),
     cards: publicCards(s),
     batches: s.batches,
     authorsRevealed: s.authorsRevealed,
     themes: s.themes.map((t) => ({ id: t.id, name: t.name })),
     votes: votesView(s, mine),
-    topic: s.topic,
-    discussed: s.discussed,
+    topic: s.phase === 'vote' ? s.topic : null,
+    discussed: discussed(s),
+    topicNotes: s.topicNotes,
+    hands: s.hands,
     actions: s.actions,
+    confidence: confidenceView(s, viewer),
+    rating: ratingView(s, viewer),
+    nudgeDismissed: s.nudgeDismissed,
     nextFacilitator: s.nextFacilitator,
     crystal: s.crystal,
     finish: s.finish === null ? null : { at: s.finish.at, header: s.finish.header },
   };
+}
+
+function discussed(s: RetroState): readonly ThemeId[] {
+  const left = s.phase === 'actions' ? s.topic : null;
+  return left === null || s.discussed.includes(left.theme) ? s.discussed : [...s.discussed, left.theme];
 }
 
 /** Two literal shapes, never a spread and never the Player itself as the author. */
@@ -222,11 +302,11 @@ function publicCards(s: RetroState): PublicCard[] {
   });
 }
 
-function pendingCounts(snap: PendingSnapshot, viewer: PlayerId): ColumnCounts {
-  const counts: Record<Column, number> = { well: 0, improve: 0, ask: 0 };
-  for (const [author, row] of Object.entries(snap.byAuthor)) {
+function pendingCounts({ format, pendingSnapshot }: RetroState, viewer: PlayerId): ColumnCounts {
+  const counts = emptyCounts(format);
+  for (const [author, row] of Object.entries(pendingSnapshot.byAuthor)) {
     if (author === viewer) continue;
-    for (const column of COLUMNS) counts[column] += row[column];
+    for (const { id } of format.columns) counts[id] = (counts[id] ?? 0) + (row[id] ?? 0);
   }
   return counts;
 }
@@ -250,6 +330,46 @@ function moodView(s: RetroState, viewer: PlayerId): MoodView {
   if (logged.length < LIMITS.moodHistogramMin) return { kind: 'closed', histogram: null, mine };
   const [h0, h1, h2, h3, h4] = MOODS.map((m) => logged.filter((x) => x === m).length);
   return { kind: 'closed', histogram: [h0 ?? 0, h1 ?? 0, h2 ?? 0, h3 ?? 0, h4 ?? 0], mine };
+}
+
+function total(votes: Readonly<Record<PlayerId, Score>>): Total | null {
+  const scores = Object.values(votes);
+  return scores.length < LIMITS.moodHistogramMin ? null : { sum: scores.reduce<number>((a, b) => a + b, 0), n: scores.length };
+}
+
+type Votes<Id extends string> = Readonly<Record<Id, Readonly<Record<PlayerId, Score>>>>;
+
+/** The viewer's own scores, in the order of `ids`: the votes' own order would show which one someone else answered first. */
+function ownScores<Id extends string>(ids: readonly Id[], votes: Votes<Id>, viewer: PlayerId): Record<Id, Score> {
+  return Object.fromEntries(ids.flatMap((id) => (votes[id]?.[viewer] === undefined ? [] : [[id, votes[id][viewer]]]))) as Record<Id, Score>;
+}
+
+/** How many people answered anything at all. */
+const answeredBy = (votes: Votes<string>): number => new Set(Object.values(votes).flatMap((by) => Object.keys(by))).size;
+
+const totals = <Id extends string>(ids: readonly Id[], votes: Votes<Id>): Record<Id, Total | null> =>
+  Object.fromEntries(ids.map((id) => [id, total(votes[id] ?? {})])) as Record<Id, Total | null>;
+
+function confidenceView(s: RetroState, viewer: PlayerId): ConfidenceView {
+  const { votes, closed } = s.confidence;
+  const mine = ownScores(s.actions.map((a) => a.id), votes, viewer);
+  if (!closed) return { kind: 'open', answered: answeredBy(votes), mine };
+  return { kind: 'closed', totals: totals(s.actions.filter(isPlantedTodo).map((a) => a.id), votes), mine };
+}
+
+function healthView(s: RetroState, viewer: PlayerId): HealthView {
+  const { scores, closed } = s.health;
+  if (s.health.statements.length === 0) return { kind: 'off' };
+  const statements = s.health.statements.map(({ id, text }) => ({ id, text }));
+  const ids = statements.map((x) => x.id);
+  const mine = ownScores(ids, scores, viewer);
+  return closed ? { kind: 'closed', statements, totals: totals(ids, scores), mine } : { kind: 'open', statements, answered: answeredBy(scores), mine };
+}
+
+function ratingView(s: RetroState, viewer: PlayerId): RatingView {
+  const { votes, closed } = s.rating;
+  const mine = votes[viewer] ?? null;
+  return closed ? { kind: 'closed', total: total(votes), mine } : { kind: 'open', answered: Object.keys(votes).length, mine };
 }
 
 function votesView(s: RetroState, mine: Pebbles): VotesView {

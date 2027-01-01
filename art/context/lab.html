@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Set the context lab</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600&family=Fredoka:wght@500;600&display=swap">
+<style>
+:root{--ink:#1d2433;--paper:#fffdf6;--sun:#f5b800;--ask:#2459b8;--display:'Fredoka','Trebuchet MS',sans-serif;--body:'Figtree','Segoe UI',system-ui,sans-serif}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.4 var(--body)}
+button{font:600 15px var(--display);color:var(--ink);cursor:pointer}
+button:focus-visible,input:focus-visible{outline:3px solid var(--ask);outline-offset:3px}
+.btn{min-height:44px;padding:0 14px;border:3px solid var(--ink);border-radius:12px;background:#fff}
+.btn[aria-pressed=true],.btn.primary{background:var(--sun)}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.lab{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}
+.lab label{display:flex;align-items:center;gap:6px;min-height:44px}
+.lab input[type=number]{width:60px;height:44px;border:3px solid var(--ink);border-radius:12px;font:600 15px var(--display);padding:0 8px;background:#fff;color:var(--ink)}
+.panel{border:4px solid var(--ink);border-radius:22px;box-shadow:0 7px 0 var(--ink);background:var(--ink);color:var(--ink);max-width:1400px;margin:0 auto 12px;overflow:hidden}
+.panel>header{color:#fff;padding:12px 18px;font:600 22px var(--display)}
+.stage{position:relative;height:640px;overflow:hidden;border-radius:0 0 17px 17px;touch-action:pan-y}
+.stage>svg{position:absolute;inset:0;width:100%;height:100%}
+.top{position:absolute;inset:16px 16px auto;display:flex;gap:16px;justify-content:space-between;align-items:flex-start;pointer-events:none}
+.sign,.ask{background:var(--paper);border:3px solid var(--ink);border-radius:14px;box-shadow:0 4px 0 var(--ink);padding:10px 16px;overflow-wrap:anywhere}
+.sign{max-width:34%}.ask{max-width:58%;background:#ffe9b8}
+h3{margin:0;font:600 15px var(--display)}
+.sign p,.ask p{margin:2px 0 0}
+.ask p{font:600 clamp(18px,2.4vw,27px)/1.2 var(--display);text-wrap:balance}
+.count{margin:0 0 8px;min-height:21px}
+.count b{font:600 16px var(--display)}
+.tray{position:absolute;inset:auto 0 0;height:176px;padding:10px 12px;background:var(--paper);border-top:4px solid var(--ink);text-align:center}
+.tray h3{font-size:19px}
+.moods{display:flex;justify-content:center;gap:clamp(6px,1.4vw,16px)}
+.mood{flex:0 1 136px;min-width:0;height:88px;padding:6px 2px;border:3px solid var(--ink);border-radius:16px;background:var(--c);box-shadow:0 5px 0 var(--ink);display:grid;place-items:center;touch-action:none;user-select:none;transition:transform .15s,box-shadow .15s}
+.mood svg{width:54px;height:42px;pointer-events:none}
+.mood:hover:not(:disabled){transform:translateY(-5px) rotate(-2deg);box-shadow:0 10px 0 var(--ink)}
+.mood[aria-pressed=true]{transform:translateY(5px);box-shadow:0 0 0 3px var(--paper),0 0 0 6px var(--ink)}
+.mood:disabled{cursor:default}.mood:disabled:not([aria-pressed=true]){opacity:.55}
+.ghost{position:fixed;z-index:9;pointer-events:none;margin:0}
+.token{transition:transform .75s cubic-bezier(.3,1.35,.5,1)}
+.token .fill{transition:fill .5s}
+.grow{transition:transform .6s cubic-bezier(.3,1.6,.5,1);transform-box:fill-box;transform-origin:50% 100%}
+.flick{animation:flick .7s ease-in-out infinite alternate;transform-box:fill-box;transform-origin:50% 100%}
+.flick.b{animation-duration:.43s}
+@keyframes flick{to{transform:scale(.93,1.09)}}
+.bob{animation:bob 2.6s ease-in-out infinite alternate}
+@keyframes bob{to{transform:translateY(-7px)}}
+.sky{transition:opacity .8s}
+.col text{font:600 19px var(--display);text-anchor:middle;fill:#fff;stroke:var(--ink);stroke-width:5px;paint-order:stroke}
+.still *{animation:none!important;transition:none!important}
+@media(max-width:560px){.top{flex-direction:column;gap:8px;inset:8px 8px auto}.sign,.ask{max-width:100%;width:100%;padding:7px 12px}.tray{height:192px}.count{font-size:13px}.mood{height:80px;font-size:14px}.mood svg{width:40px}.tray h3{font-size:17px}}
+</style>
+</head>
+<body>
+<div class="lab" id="concepts" role="group" aria-label="Concept"></div>
+<div class="panel">
+  <header>Set the context</header>
+  <div class="stage" id="stage">
+    <svg id="scene" viewBox="0 0 1400 640" preserveAspectRatio="xMidYMid slice" aria-hidden="true"></svg>
+    <div class="top">
+      <section class="sign"><h3>Why we are here</h3><p>Look back on the last stretch and pick what to change.</p></section>
+      <section class="ask"><h3>Icebreaker</h3><p>What is the first thing you do when you start your day?</p></section>
+    </div>
+    <section class="tray"><h3 id="prompt"></h3><p class="count" id="count" role="status"></p><div class="moods" id="moods" role="group" aria-label="Your mood"></div></section>
+  </div>
+</div>
+<div class="lab" role="group" aria-label="Lab controls">
+  <button class="btn" id="mate">Teammate logs a mood</button>
+  <button class="btn primary" id="close">Close mood check</button>
+  <button class="btn" id="reset">Reset</button>
+  <label>Crew <input id="crew" type="number" min="1" max="24" value="8"></label>
+  <label><input id="still" type="checkbox"> Reduced motion</label>
+</div>
+<script>
+const MOODS=[['Rough','#7C8FD9'],['Flat','#9AD0E8'],['Okay','#F5D76E'],['Good','#F5A65B'],['Great','#F2711C']];
+const INK='#1d2433',NS='http://www.w3.org/2000/svg',$=id=>document.getElementById(id);
+const ln=`stroke="${INK}" stroke-width="4" stroke-linejoin="round"`;
+const logArt=c=>`<rect class="fill" x="-32" y="-10" width="64" height="20" rx="9" fill="${c}" ${ln}/><ellipse cx="25" cy="0" rx="6" ry="9" fill="#FFE9B8" ${ln}/>`;
+const lanternArt=c=>`<path class="fill" d="M-17-20H17L23 8 14 20H-14L-23 8Z" fill="${c}" ${ln}/><path d="M-9 20H9" stroke="#FF6A2B" stroke-width="5"/>`;
+const boatArt=c=>`<path d="M-24 6H24L15 20H-15Z" fill="#B5774A" ${ln}/><path d="M0 6V-30" ${ln}/><path class="fill" d="M3-28L22 0H3Z" fill="${c}" ${ln}/>`;
+const face=m=>`<g fill="none" stroke="${INK}" stroke-width="4" stroke-linecap="round"><path d="M18 14v3M36 14v3"/><path d="${['M15 33Q27 20 39 33','M17 29H37','M17 28Q27 31 37 28','M16 26Q27 36 38 26','M14 24Q27 44 40 24Z'][m]}"/></g>`;
+
+const CONCEPTS={
+ fire:{name:'A. Campfire (chosen)',prompt:'How did the last stretch feel? Toss a log on.',art:logArt,plain:'#B5774A',noun:'log',place:'on the fire',full:'Full blaze! Everyone is in.',row:22,base:412,
+  slot(i){const L=Math.floor(i/6),k=[2,3,1,4,0,5][i%6];return[700+(k-2.5)*27+(L%2)*13,424-L*17,(k%2?1:-1)*(10+k*3)]},
+  bg:`<defs><linearGradient id="s" x2="0" y2="1"><stop stop-color="#33417d"/><stop offset="1" stop-color="#FFB066"/></linearGradient></defs><path d="M0 0H1400V640H0Z" fill="url(#s)"/><path d="M0 330L190 220 330 310 520 235 660 330 860 250 1030 320 1210 210 1400 320V640H0Z" fill="#6d5c94"/><path d="M0 385L250 350 600 375 980 345 1400 385V640H0Z" fill="#2E9A57"/><path d="M0 440L420 395 980 395 1400 440V640H0Z" fill="#F0BE66"/><ellipse id="glow" cx="700" cy="430" rx="300" ry="62" fill="#FFD84A" opacity=".25"/>`,
+  mid:`<g class="grow" id="flame"><path class="flick" d="M700 235L738 320 775 350 762 425H638L625 350 665 325Z" fill="#FF6A2B"/><path class="flick b" d="M703 300L728 355 745 375 735 425H665L655 370 682 352Z" fill="#FFD84A"/></g>`,
+  front:[...Array(9)].map((_,i)=>{const a=i/8*Math.PI,x=700-Math.cos(a)*112,y=436+Math.sin(a)*26;return`<path d="M${x-19} ${y+12}L${x-13} ${y-10} ${x+9} ${y-14} ${x+20} ${y+10}Z" fill="#9C8AAF" ${ln}/>`}).join(''),
+  tick(p){const f=$('flame');f.style.transform=`scale(${S.closed&&hist()?0:p?.45+p*.75:0})`;$('front').style.opacity=S.closed&&hist()?0:1;$('glow').style.opacity=S.closed&&hist()?0:.12+p*.6}},
+ sky:{name:'B. Sky lanterns',prompt:'How did the last stretch feel? Release a lantern.',art:lanternArt,plain:'#FFF3DA',noun:'lantern',place:'in the sky',full:'The whole crew is up there.',row:34,base:412,
+  slot(i){const a=i*2.4,r=34+Math.sqrt(i)*46;return[700+Math.cos(a)*r*1.35,300+Math.sin(a)*r*.48,Math.sin(i*5)*9]},
+  bg:`<defs><linearGradient id="s" x2="0" y2="1"><stop stop-color="#1d2450"/><stop offset="1" stop-color="#8b6fb8"/></linearGradient></defs><path d="M0 0H1400V640H0Z" fill="url(#s)"/>${[...Array(50)].map((_,i)=>`<circle cx="${i*397%1400}" cy="${i*173%400}" r="${1+i%3}" fill="#FFF3DA" opacity=".7"/>`).join('')}<path d="M0 455H1400V640H0Z" fill="#2a6f9e"/><path d="M330 462L470 428 600 442 720 420 900 440 1060 462Z" fill="#2E2440"/>`,mid:'',front:'',bob:1,tick(){}},
+ bay:{name:'C. Weather bay',prompt:'How did the last stretch feel? Set your weather and sail in.',art:boatArt,plain:'#FFFDF5',noun:'boat',place:'in the bay',full:'Every boat is in.',row:40,base:412,
+  slot(i){const L=Math.floor(i/8),k=i%8;return[700+(k-3.5)*62+(L%2)*28,360+L*38,0]},
+  bg:`<path d="M0 0H1400V640H0Z" fill="#3DA9F2"/>${[['#48527f','rain'],['#8fa3b5','cloud'],['#8fcdeb','mix'],['#5dbcf5','sun'],['#FFB066','sun']].map(([c,k],m)=>`<g class="sky" data-sky="${m}" opacity="0"><path d="M0 0H1400V640H0Z" fill="${c}"/>${k=='sun'||k=='mix'?`<circle cx="700" cy="225" r="${40+m*9}" fill="#FFD84A" ${ln}/>`:''}${k!='sun'?[480,700,900].map((x,i)=>`<path d="M${x-80} 250l20-42 45-12 35-24 48 26 32 52Z" fill="${m?'#fff':'#767f9f'}" ${ln} opacity="${k=='mix'&&i==1?0:1}"/>`).join(''):''}${k=='rain'?[...Array(16)].map((_,i)=>`<path d="M${440+i*36} ${265+i%3*14}l-8 24" stroke="#9AD0E8" stroke-width="4"/>`).join(''):''}</g>`).join('')}<path d="M0 330H1400V640H0Z" fill="#2DB3D3"/><path d="M0 470L330 455 700 470 1100 452 1400 470V640H0Z" fill="#FFD98A"/>`,
+  mid:'',front:'',bob:1,tick(){const s=S.closed?null:S.mine;document.querySelectorAll('[data-sky]').forEach(g=>g.style.opacity=+g.dataset.sky===s?1:0)}},
+};
+let S,concept='fire',tokens=[];
+const fresh=()=>({others:[],mine:null,closed:false});
+const total=()=>S.others.length+(S.mine===null?0:1);
+const crew=()=>Math.min(24,Math.max(1,+$('crew').value||1));
+/** Mirrors the server projection: no histogram unless the check is closed with three or more logged. */
+const hist=()=>{if(!S.closed||total()<3)return null;const h=[0,0,0,0,0];[...S.others,...(S.mine===null?[]:[S.mine])].forEach(m=>h[m]++);return h};
+const still=()=>$('still').checked;
+const at=(el,[x,y,r])=>el.style.transform=`translate(${x}px,${y}px) rotate(${r}deg)`;
+
+function build(){
+ const C=CONCEPTS[concept];tokens=[];
+ $('scene').innerHTML=C.bg+C.mid+'<g id="tokens"></g><g id="front">'+C.front+'</g><g id="cols"></g>';
+ $('prompt').textContent=C.prompt;
+ $('concepts').innerHTML='';
+ for(const[k,c]of Object.entries(CONCEPTS)){const b=document.createElement('button');b.className='btn';b.textContent=c.name;b.setAttribute('aria-pressed',k===concept);b.onclick=()=>{concept=k;S=fresh();build()};$('concepts').append(b)}
+ $('moods').innerHTML='';
+ MOODS.forEach(([label,c],m)=>{const b=document.createElement('button');b.className='mood';b.dataset.mood=m;b.style.setProperty('--c',c);b.innerHTML=`<svg viewBox="0 0 54 42">${face(m)}</svg>${label}`;b.onclick=()=>{if(!b.dragged)pick(m,b.getBoundingClientRect())};drag(b,m);$('moods').append(b)});
+ draw();
+}
+/** Screen point to scene units, so a toss starts where the pointer let go. */
+function toScene(x,y){const p=new DOMPoint(x,y).matrixTransform($('scene').getScreenCTM().inverse());return[p.x,p.y,0]}
+function addToken(from,colour){
+ const C=CONCEPTS[concept],g=document.createElementNS(NS,'g');g.setAttribute('class','token');
+ g.innerHTML=`<g class="${C.bob?'bob':''}" style="animation-delay:-${tokens.length*.37}s">${C.art(colour||C.plain)}</g>`;
+ at(g,from);$('tokens').append(g);tokens.push(g);g.getBoundingClientRect();
+ if(colour)setTimeout(()=>{if(!S.closed)g.querySelector('.fill').style.fill=C.plain},450);
+}
+function pick(m,r){
+ if(S.closed)return;const first=S.mine===null;S.mine=m;
+ const from=toScene(r.left+r.width/2,r.top+r.height/2);
+ if(first)addToken(from,MOODS[m][1]);
+ else{const g=tokens[S.slot];g.style.transition='none';at(g,from);const f=g.querySelector('.fill');f.style.fill=MOODS[m][1];g.getBoundingClientRect();g.style.transition='';setTimeout(()=>{if(!S.closed)f.style.fill=CONCEPTS[concept].plain},450)}
+ if(first)S.slot=tokens.length-1;
+ draw();
+}
+function drag(b,m){
+ let s,ghost;
+ const end=()=>{ghost?.remove();ghost=s=null};
+ b.onpointerdown=e=>{b.dragged=false;if(!b.disabled){s=[e.clientX,e.clientY];b.setPointerCapture(e.pointerId)}};
+ b.onpointermove=e=>{if(!s)return;const dx=e.clientX-s[0],dy=e.clientY-s[1];if(!ghost&&Math.hypot(dx,dy)<8)return;
+  if(!ghost){const r=b.getBoundingClientRect();ghost=b.cloneNode(true);ghost.classList.add('ghost');Object.assign(ghost.style,{left:r.left+'px',top:r.top+'px',width:r.width+'px',transition:'none'});document.body.append(ghost);b.dragged=true}
+  ghost.style.transform=`translate(${dx}px,${dy}px) rotate(${Math.max(-14,Math.min(14,dx/12))}deg)`};
+ b.onpointerup=e=>{if(ghost&&e.clientY<document.querySelector('.tray').getBoundingClientRect().top)pick(m,ghost.getBoundingClientRect());end()};
+ b.onpointercancel=end;
+}
+function draw(){
+ const C=CONCEPTS[concept],n=total(),of=crew(),h=hist();
+ document.body.classList.toggle('still',still());
+ document.querySelectorAll('.mood').forEach(b=>{b.setAttribute('aria-pressed',+b.dataset.mood===S.mine);b.disabled=S.closed});
+ $('mate').disabled=S.closed||S.others.length>=of-1;$('close').disabled=S.closed;
+ $('cols').innerHTML='';
+ if(h){
+  const box=$('stage').getBoundingClientRect(),gap=Math.min(150,box.width/Math.max(box.width/1400,box.height/640)/5.4),most=Math.max(...h),row=Math.min(C.row,190/most);
+  const spots=h.flatMap((c,m)=>Array.from({length:c},(_,i)=>[m,i])).sort(()=>Math.random()-.5);
+  spots.forEach(([m,i],t)=>{const g=tokens[t];g.style.transitionDelay=still()?'0s':t*60+'ms';at(g,[700+(m-2)*gap,C.base-30-i*row,0]);g.querySelector('.fill').style.fill=MOODS[m][1]});
+  $('cols').innerHTML=h.map((c,m)=>`<g class="col"><text x="${700+(m-2)*gap}" y="${C.base+14}">${c}</text></g>`).join('')+h.map((_,m)=>`<g class="col"><text x="${700+(m-2)*gap}" y="${C.base+34}" style="font-size:15px">${MOODS[m][0]}</text></g>`).join('');
+ }else tokens.forEach((g,i)=>at(g,C.slot(i)));
+ $('prompt').textContent=h?'How the crew felt':C.prompt;
+ C.tick(Math.min(1,n/of));
+ const s=n===1?'':'s';
+ $('count').innerHTML=h?`${n} ${C.noun}s, sorted by mood. Still nobody's name on any of them.`:S.closed?`Fewer than 3 people logged a mood, so it stays private.`:n>=of?`<b>${C.full}</b> Colours show when the facilitator closes the check.`:`<b>${n} of ${of}</b> ${C.noun}s ${C.place}. Nobody sees which is whose.`;
+}
+$('mate').onclick=()=>{S.others.push([0,1,2,2,3,3,3,4,4][Math.floor(Math.random()*9)]);addToken([700,-60,0]);draw()};
+$('close').onclick=()=>{S.closed=true;draw()};
+$('reset').onclick=()=>{S=fresh();build()};
+$('crew').onchange=()=>{$('crew').value=crew();S=fresh();build()};
+$('still').onchange=draw;addEventListener('resize',()=>S&&draw());
+S=fresh();build();
+</script>
+</body>
+</html>

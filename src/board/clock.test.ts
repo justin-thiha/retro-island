@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { formatClock, remainingMs } from './clock';
+import { readClock, remainingMs } from './clock';
 
 describe('remainingMs', () => {
   test('idle shows the full duration whatever the clock says', () => {
@@ -16,22 +16,24 @@ describe('remainingMs', () => {
     expect(remainingMs(timer, 99_999)).toBe(1);
   });
 
-  test('running clamps at zero once endsAt has passed', () => {
-    expect(remainingMs({ kind: 'running', durationMs: 300_000, endsAt: 100_000 }, 160_000)).toBe(0);
+  test('running goes negative once endsAt has passed', () => {
+    expect(remainingMs({ kind: 'running', durationMs: 300_000, endsAt: 100_000 }, 160_000)).toBe(-60_000);
   });
 });
 
-describe('formatClock', () => {
+describe('readClock', () => {
   test.each([
-    [0, '0:00'],
-    [-5_000, '0:00'],
-    [1, '0:01'],
-    [59_999, '1:00'],
-    [60_000, '1:00'],
-    [60_001, '1:01'],
-    [9_000, '0:09'],
-    [600_000, '10:00'],
-  ])('%i ms reads %s', (ms, clock) => {
-    expect(formatClock(ms)).toBe(clock);
+    [1, '0:01', false],
+    [59_999, '1:00', false],
+    [60_000, '1:00', false],
+    [60_001, '1:01', false],
+    [9_000, '0:09', false],
+    [600_000, '10:00', false],
+    [0, '0:00', true],
+    [-999, '0:00', true],
+    [-1_000, '0:01', true],
+    [-65_000, '1:05', true],
+  ])('%i ms reads %s, over %s', (ms, time, over) => {
+    expect(readClock(ms)).toEqual({ time, over });
   });
 });

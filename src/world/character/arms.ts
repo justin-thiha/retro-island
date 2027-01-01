@@ -7,13 +7,13 @@ import type { Side } from './armPose';
 /** The house-head model both views draw from. */
 const modelUrl = () => assetUrl('models/house-head.glb');
 
-export const useHouseHeadModel = () => useGLTF(modelUrl(), false);
+export const useHouseHeadModel = () => useGLTF(modelUrl(), false, true);
 
 export function preloadHouseHead(): void {
-  useGLTF.preload(modelUrl(), false);
+  useGLTF.preload(modelUrl(), false, true);
 }
 
-/** The body's toon material in a preset colour: walls, torso, limbs and hands (spec.json materials.Tint). */
+/** The character's toon material: the first-person hands in their preset colour (spec.json materials.Tint), or white under a body's baked colours. */
 export function tintMaterial(colour: Color | string): MeshToonMaterial {
   return new MeshToonMaterial({ color: colour, gradientMap: GRADIENT });
 }

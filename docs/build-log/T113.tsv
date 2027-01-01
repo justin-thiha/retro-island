@@ -1,0 +1,18 @@
+ts	phase	decision	why	evidence	result
+2026-12-28T02:24:13Z	T113	start	no blockers; T113 can run any time	origin/main 1520665	started
+2026-12-28T02:35:34Z	T113	four icon candidates, brand red house-head recommended	matches the tab icon players already see; the red is the logo's, as look.json has no brand colour	art/phone/options/icons.png	for the maintainer
+2026-12-28T02:35:34Z	T113	three touch layouts, the prompt as the button recommended	today's prompt sits where a phone's thumb controls go, so it has to move or become the button	art/phone/options/touch-portrait.png; touch-landscape.png	for the maintainer
+2026-12-28T02:35:34Z	T113	the HUD is drawn in the lab and checked against; board takes the Board chip's place	the HUD fills the top 150 px of a portrait phone	art/phone/lab.html hud	chosen
+2026-12-28T02:35:34Z	T113	a grab button has a place, shown only with a grabbing extra on	T116 needs a touch binding for every control and the ticket's list has none for grab	art/phone/lab.html LAYOUTS	proposed
+2026-12-28T02:35:34Z	T113	colour roles are paths into look.json	the recommended sky blue is sky.day.horizon, not a palette role	art/phone/render.mjs role	proposed
+2026-12-28T02:35:34Z	T113	implementation written by the lead agent rather than a delegate	one page with its context already read; the adversarial review follows the pick	this log	chosen
+2026-12-28T02:35:34Z	T113	lab check at 1280 and 400 px, every layout in every state at four sizes, every icon's safe zone	no console errors or sideways scroll; two-finger run and jump, and run and look, work	node art/phone/render.mjs	pass
+2026-12-28T02:35:34Z	T113	a second run changes no bytes, for the option sheets and for the hand-off written to a scratch folder	sheets that differ only by text smoothing are left alone	art/phone/render.mjs writeSheet	pass
+2026-12-28T02:35:34Z	T113	pause	a new look needs the maintainer's pick; phone.json, the icons, the CLAUDE.md line and the adversarial review wait for it	art/phone/options	elapsed to the pick, interventions 1
+2026-12-28T02:49:27Z	T113	start	resumed after the maintainer's pick	-	resumed
+2026-12-28T03:00:13Z	T113	the maintainer picked every recommended option	the maintainer's reply of 28 December 2026	art/phone/phone.json; the option sheets this log cites were replaced by art/phone/renders/ and stay in the branch's first commit	chosen
+2026-12-28T03:00:13Z	T113	throw, a 1 to 5 confidence row, the pill's wording and the gestures added after the pick	the review found T116 would have had to invent them	art/phone/phone.json touch	chosen
+2026-12-28T03:00:13Z	T113	typecheck, unit tests and build on origin/main 1f18c38	merge bar 2	npm run typecheck; npm test, 2048 passed; npm run build	pass
+2026-12-28T03:00:13Z	T113	the lab page is the matching surface: nothing under src/, public/ or index.html changes	merge bar 3; walk-capsule confirms the stack still runs	node art/phone/render.mjs; verify.mjs walk-capsule --gpu	pass
+2026-12-28T03:00:13Z	T113	adversarial review on Claude Opus, then a recheck of its fixes	merge bar 4: no blockers in either round; every finding fixed	art/phone/render.mjs check; art/phone/phone.json rules	pass
+2026-12-28T03:00:13Z	T113	done	every acceptance criterion is met	art/phone/lab.html; art/phone/phone.json; art/phone/renders/	elapsed 36m, interventions 1

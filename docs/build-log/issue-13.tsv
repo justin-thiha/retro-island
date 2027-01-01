@@ -1,0 +1,8 @@
+ts	phase	decision	why	evidence	result
+2026-12-27T10:34:51Z	issue-13	start	a checklist from T06; T07, T08 and T36 have done rows on main	origin/main 90556aa	started
+2026-12-27T10:38:32Z	issue-13	every gap is closed; no product code changes	one player per browser token (T08), facilitator by link (T07, T65), stepped counts (T36). A rejoin after Close is still refused on purpose: Finish keeps a read-only room people can rejoin, and Close warns when the notes were not downloaded	server/lifecycle.test.ts; server/facilitator.test.ts; server/retro.test.ts; src/retro/finish.test.ts; src/facilitator/confirm.ts	found
+2026-12-27T10:38:32Z	issue-13	add one test: a refresh buys no extra author, seat, role or pebble	no test covered the double vote or the two-author minimum by name	server/lifecycle.test.ts; it fails when the player id is made per connection	added
+2026-12-27T10:38:32Z	issue-13	typecheck, tests and build	merge bar item 2	verify-evidence/issue-13/typecheck.log, test.log (1830 tests), build.log	pass
+2026-12-27T10:38:32Z	issue-13	verify lifecycle and reclaim on --gpu	merge bar item 3; the server output does not change	verify-evidence/issue-13/lifecycle.log, reclaim.log	pass
+2026-12-27T10:38:32Z	issue-13	adversarial review on Claude (Opus)	merge bar item 4; one reviewer for a test-only diff. Six gaps held under repeated refreshes, restarts and a full room; it asked that the Close item be called superseded, not fixed	review in session	pass, wording taken
+2026-12-27T10:38:32Z	issue-13	done	all gaps checked with evidence	issue 13	elapsed 5m, interventions 0

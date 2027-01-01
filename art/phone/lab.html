@@ -1,0 +1,379 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Phone lab</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Figtree:wght@400;600;700&display=swap">
+<style>
+:root{color-scheme:light;--bg:#FFF4DA;--panel:#FFFDF5;--ink:#1d2433;--paper:#fffdf6;--sun:#f5b800;--muted:#5B6170;--line:#EAD9B0;--bad:#B8322A;--ok:#1F7A43;
+--disp:Fredoka,"Trebuchet MS",sans-serif;--body:Figtree,"Segoe UI",system-ui,sans-serif}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 var(--body);overflow-x:clip}
+main{max-width:1500px;margin:0 auto;padding:24px max(3vw,14px) 60px}
+h1{font:600 clamp(28px,4vw,42px)/1.05 var(--disp);margin:0 0 6px}
+h2{font:600 26px/1.15 var(--disp);margin:40px 0 6px}
+h3{font:600 18px/1.2 var(--disp);margin:0 0 4px}
+p{margin:0 0 12px;max-width:80ch}
+.muted{color:var(--muted);font-size:14px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px}
+.panel.on{outline:4px solid var(--ink)}
+main button.ui{font:600 14px var(--body);min-height:40px;padding:4px 14px;border-radius:999px;border:1.5px solid var(--ink);background:var(--panel);color:var(--ink);cursor:pointer}
+main button.ui[aria-pressed=true]{background:var(--ink);color:#fff}
+:focus-visible{outline:3px solid #2459b8;outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 10px}
+.icons{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,620px),1fr));gap:18px}
+.sizes{display:flex;flex-wrap:wrap;gap:14px;align-items:end;margin:10px 0}
+figure{margin:0}figcaption{font-size:12px;color:var(--muted);margin-top:4px}
+.sizes img,.sizes svg{display:block;max-width:100%}
+.homes{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:10px}
+.home{border-radius:14px;padding:14px 10px;display:flex;gap:14px;justify-content:space-around;color:#fff;font:500 11px/1.2 var(--body);text-align:center}
+.home.light{background:linear-gradient(160deg,#dfe9f5,#f6e9ee);color:#1b1f28}.home.dark{background:linear-gradient(160deg,#10131c,#2a2438)}
+.home img{display:block;margin:0 auto 5px;width:60px;height:60px}
+.ios{border-radius:22.4%}.circle{border-radius:50%}
+.squircle{clip-path:path("M30 0C52 0 60 8 60 30C60 52 52 60 30 60C8 60 0 52 0 30C0 8 8 0 30 0Z")}
+.swatches{display:flex;flex-wrap:wrap;gap:8px}
+.sw{display:inline-block;width:16px;height:16px;border-radius:5px;border:1.5px solid var(--ink);vertical-align:-3px;margin-right:6px}
+#splash{display:flex;flex-wrap:wrap;gap:18px;margin-top:14px}
+.shell{border:9px solid #10131c;border-radius:38px;overflow:hidden;position:relative;background:#000}
+.splash{width:292px;height:608px;position:relative;display:grid;place-items:center;font:500 18px Roboto,system-ui,sans-serif}
+.splash>img{width:144px;height:144px}.splash>b{position:absolute;bottom:64px;font-weight:500}
+.sbar{position:absolute;inset:0 0 auto;height:30px;display:flex;justify-content:space-between;align-items:center;padding:0 18px;font:600 13px system-ui}
+.bars{display:grid;gap:10px;align-content:start;flex:1 1 280px;max-width:420px}
+.barcard{border-radius:14px;overflow:hidden;border:1px solid var(--line)}.barcard .sbar{position:static}
+.barcard div+div{padding:12px 18px;font-size:14px}
+
+/* phones: drawn at true CSS px, then zoomed to fit */
+#phones{display:flex;flex-wrap:wrap;gap:22px;align-items:flex-start}
+.fit{overflow:hidden}
+.phone{position:relative;overflow:hidden;background-size:cover;background-position:center;border-radius:44px;transform-origin:0 0;user-select:none;-webkit-user-select:none;touch-action:none;font:15px/1.4 var(--body);box-shadow:inset 0 0 0 2px #10131c}
+.phone *{pointer-events:none}
+.phone .ctl{pointer-events:auto;cursor:pointer}
+.inset{position:absolute;background:repeating-linear-gradient(45deg,rgba(226,40,90,.30) 0 5px,rgba(226,40,90,.12) 5px 10px)}
+.notch{position:absolute;background:#0b0d13;border-radius:0 0 18px 18px}
+.homebar{position:absolute;background:#0b0d13;border-radius:9px;height:5px;bottom:8px;left:50%;transform:translateX(-50%)}
+.reach{position:absolute;inset:0;width:100%;height:100%}
+.safe{position:absolute}
+.ctl{position:absolute;display:grid;place-items:center;border:3px solid var(--ink);background:var(--paper);box-shadow:0 4px 0 var(--ink);border-radius:50%;color:var(--ink);padding:0;font:600 11px/1 var(--disp)}
+.ctl svg{display:block;width:52%;height:52%;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+.ctl.sq{border-radius:14px}
+.ctl.held{transform:translateY(3px);box-shadow:0 1px 0 var(--ink);background:var(--sun)}
+.ctl.main{background:var(--sun)}
+.ctl.off{background:rgba(255,253,246,.62);color:rgba(29,36,51,.6);border-color:rgba(29,36,51,.6);box-shadow:none}
+.ctl.pill{border-radius:999px;display:flex;gap:8px;align-items:center;padding:0 18px 0 12px;font:600 15px/1.2 var(--disp);width:max-content}
+.ctl.pill svg{width:26px;height:26px;flex:none}.ctl.pill span{overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
+.ctl.pill.off{padding-left:18px;background:rgba(29,36,51,.78);color:#FFFDF6;border-color:transparent}
+.ctl.row{display:flex;gap:8px;border:0;background:none;box-shadow:none;border-radius:0}.ctl.row b{flex:none;width:44px;height:44px;display:grid;place-items:center;border:3px solid var(--ink);border-radius:14px;background:var(--paper);box-shadow:0 4px 0 var(--ink);font:600 19px/1 var(--disp)}.ctl.row b.mine{background:var(--sun)}
+.stick{border:3px solid rgba(255,253,246,.95);background:rgba(29,36,51,.34);box-shadow:0 0 0 2px var(--ink)}
+.stick i{position:absolute;inset:0;margin:auto;width:42%;height:42%;border-radius:50%;background:var(--paper);border:3px solid var(--ink);box-shadow:0 4px 0 var(--ink)}
+.stick u{position:absolute;inset:0;margin:auto;border-radius:50%;border:2px dashed rgba(255,253,246,.8)}
+.stick.run{border-color:var(--sun);background:rgba(245,184,0,.34)}
+.prompt{position:absolute;left:50%;transform:translateX(-50%);padding:8px 14px;border-radius:10px;background:rgba(29,36,51,.78);color:#FFFDF6;font:600 16px/1.4 system-ui,sans-serif;white-space:nowrap}
+.hud{position:absolute;left:0;right:0;top:0;display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px}
+.chip{background:var(--paper);border:3px solid var(--ink);border-radius:14px;box-shadow:0 4px 0 var(--ink)}
+.phases{display:flex;gap:5px;padding:5px 8px;border-radius:999px;font:600 14px var(--disp)}
+.phases b{height:28px;min-width:28px;display:grid;place-items:center;border:3px solid var(--ink);border-radius:99px;font-weight:600;white-space:nowrap}
+.phases b.done{background:var(--ink);color:#fff}.phases b.now{background:var(--sun);padding:0 10px;display:block;line-height:22px;overflow:hidden;text-overflow:ellipsis}.phases b:not(.now){flex:none}
+.timer.over{background:#f08a7a}.timer small{font:600 14px var(--body);margin-left:8px}
+.timer{flex:none;white-space:nowrap;min-height:48px;padding:4px 12px;font:700 22px/34px var(--disp)}
+.hud.land .bar{flex:1 1 100%;display:flex;gap:8px;align-items:center;padding-right:56px}
+.goal{margin:0 auto;padding:5px 14px;border-radius:16px;background:var(--ink);color:#fff;font:600 13px/1.35 var(--body);text-align:center}
+.read{position:absolute;left:50%;top:46%;transform:translateX(-50%);padding:4px 12px;border-radius:9px;background:rgba(29,36,51,.8);color:#fff;font:600 14px var(--body);white-space:nowrap}
+.read:empty{display:none}
+.scrim{position:absolute;inset:0;background:rgba(29,36,51,.55)}
+.bpanel{position:absolute;left:8px;right:8px;bottom:8px;background:#8a7bb0;border:4px solid var(--ink);border-radius:22px;overflow:hidden}
+.bpanel header{background:var(--ink);color:#fff;display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;padding:10px 14px 14px;font:600 21px/1.2 var(--disp)}
+.bpanel header span{flex:1 1 auto}
+.btn{min-height:44px;min-width:44px;padding:0 14px;border:3px solid var(--ink);border-radius:12px;background:#fff;color:var(--ink);font:600 15px var(--disp);display:inline-grid;place-items:center}
+.btn.go{background:var(--sun);margin-left:auto}
+.note{background:#FFFDF5;border:3px solid var(--ink);border-radius:14px;margin:10px;padding:10px 14px}
+.tune{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px 18px}
+.tune label{font-size:14px;display:block}.tune input[type=range],.tune select{width:100%}
+#faults{font-weight:600;color:var(--ok)}#faults.bad{color:var(--bad)}
+pre{overflow:auto;max-height:420px;font-size:12.5px;line-height:1.45;margin:0}
+</style></head><body><main>
+<h1>Phone lab</h1>
+<p>The home screen icon, the launch splash and where the island's touch controls sit (T113, D24). Select one of each; the values at the bottom follow.</p>
+<h2>1. Home screen icon</h2>
+<p class="muted">Pink dashes mark the maskable safe zone, a circle 80% of the width: Android may crop anything outside it. The Apple icon is a full square with no transparency; iOS rounds it.</p>
+<div class="icons" id="icons"></div>
+<h2>2. Splash and status bar</h2>
+<p class="muted">Android builds the splash from the background colour, the icon and the name. iOS shows none without separate startup images, which this ticket does not add. The theme colour tints Android's status bar in light and dark mode alike.</p>
+<div class="row" id="bgs"></div><div class="row" id="themes"></div>
+<div id="splash"></div>
+<h2>3. Touch controls on the island</h2>
+<p class="muted" id="why"></p>
+<div class="row" id="layouts"></div>
+<div class="row" id="states"></div>
+<div class="row" id="toggles"></div>
+<p id="faults" role="status"></p>
+<div id="phones"></div>
+<h3 style="margin-top:22px">Tune</h3>
+<div class="panel tune" id="tune"></div>
+<h2>4. Values</h2>
+<p class="muted" id="status"></p>
+<div class="row"><button class="ui" id="copy">Copy the values</button></div>
+<div class="panel"><pre id="out"></pre></div>
+</main>
+<script>
+/* ===== the maintainer's pick: what the page opens on, and what render.mjs writes to phone.json ===== */
+const CHOSEN={date:'2026-12-28',icon:'beach',background:'sky.day.horizon',theme:'sky.day.horizon',layout:'prompt'};
+
+/* ===== colours copied from art/island/look.json and the logo; render.mjs fails if look.json moves ===== */
+const LOOK={'palette.sand':'#FFD98A','palette.wetSand':'#F0BE66','palette.grassLow':'#78CC5C','palette.grassMid':'#66C04F','palette.alpine':'#A3D86A','palette.cliff':'#A58BC4','palette.snow':'#FFFFFF','palette.path':'#FFE9B8','palette.sea':'#2DB3D3','palette.shallows':'#6EDCCF','palette.trunk':'#8A5638','palette.rock':'#9C8AAF','palette.card':'#FFFDF5','palette.flame':'#FFB31F','palette.ember':'#FF6A2B','palette.columnSun':'#FFD84A','palette.cave':'#2E2440','palette.candyPink':'#FF7EB9','palette.candyOrange':'#FF9846','palette.candyPurple':'#A57BE8','palette.candyTeal':'#2FCFC1','sky.day.horizon':'#BDE9FA','sky.day.top':'#3DA9F2','outline.colour':'#1E2430'};
+const c=r=>LOOK['palette.'+r],SKY=LOOK['sky.day.horizon'],INK=LOOK['outline.colour'];
+/* The house-head as the logo draws it (art/logo/lab.html option A): brand red body, spec.json's cream trim, square windows, round door, chimney on the right. */
+const RED='#E2543F',ROOF='#A3453B',TRIM='#FFF8EE',GLASS='#CDEBF5';
+
+/* ===== icons: 100 by 100, a bg that may be cropped and a key that must stay in the safe zone ===== */
+const inkd=(w=2)=>`stroke="${INK}" stroke-width="${w}" stroke-linejoin="round" stroke-linecap="round"`;
+const pane=(x,y,s,w)=>`<rect x="${x}" y="${y}" width="${s}" height="${s}" rx="${s*.12}" fill="${GLASS}" stroke="${INK}" stroke-width="${w*2.6}"/><rect x="${x}" y="${y}" width="${s}" height="${s}" rx="${s*.1}" fill="${GLASS}" stroke="${TRIM}" stroke-width="${w*1.4}"/><path d="M${x+s/2} ${y}v${s}M${x} ${y+s/2}h${s}" stroke="${TRIM}" stroke-width="${w}"/>`;
+const head=`<g ${inkd()}><rect x="27" y="3" width="6" height="11" fill="${ROOF}"/><rect x="25.5" y="1.5" width="9" height="3.5" rx="1" fill="${TRIM}"/><rect x="3" y="13" width="34" height="25" rx="4" fill="${RED}"/><path d="M-1.5 16.5L20 1.5L41.5 16.5Z" fill="${ROOF}"/></g>${pane(7.5,19.5,9,1.4)}${pane(23.5,19.5,9,1.4)}<circle cx="20" cy="33.2" r="3.4" fill="${ROOF}" ${inkd(1.3)}/>`;
+const ICONS={
+ beach:{name:'House-head on the beach',why:'The tab icon\'s face, standing on the island\'s sand. Matches the favicon players already see.',
+  bg:`<path fill="${SKY}" d="M-60-60h220v119H-60z"/><path fill="${c('sea')}" d="M-60 57h220v15H-60z"/><path fill="${c('shallows')}" d="M-60 69Q50 53 160 69V76H-60z"/><path fill="${c('sand')}" d="M-60 78Q50 58 160 78V160H-60z"/>`,
+  key:`<g transform="translate(50 50) scale(1.5) translate(-20 -20.2)">${head}</g>`,plain:1.14,apple:1.08},
+ door:{name:'Face up close',why:'The face fills the square: windows for eyes, door for a mouth. The boldest shape, and the least island.',
+  bg:`<path fill="${SKY}" d="M-60-60h220v220H-60z"/><path fill="${RED}" d="M-60 112L50 27L160 112V160H-60z"/><path d="M-60 112L50 27L160 112V90L50 5L-60 90Z" fill="${ROOF}" ${inkd(3.4)}/>`,
+  key:`${pane(27,52,17,2.4)}${pane(56,52,17,2.4)}<circle cx="50" cy="80" r="6.5" fill="${ROOF}" ${inkd(2.8)}/>`,plain:1,apple:1},
+ island:{name:'Island and summit',why:'The walk itself: beach, candy trees and the snowy summit. Says island, not who you are.',
+  bg:`<path fill="${SKY}" d="M-60-60h220v124H-60z"/><path fill="${c('sea')}" d="M-60 62h220v98H-60z"/><path fill="${c('shallows')}" d="M-60 75Q50 62 160 75V84Q50 96-60 84z"/>`,
+  key:`<g ${inkd(2.4)}><path d="M18 71Q22 62 32 61H68Q78 62 82 71Q66 79 50 79T18 71Z" fill="${c('sand')}"/><path d="M23 66Q34 60 40 38Q44 19 50 19T60 38Q66 60 77 66Q64 72 50 72T23 66Z" fill="${c('grassMid')}"/><path d="M39.5 40Q44 19 50 19T60.500 40L55.500 36L51.500 43L46.500 37Z" fill="${c('snow')}"/></g><path d="M44 71Q56 62 48 56T51 46" fill="none" stroke="${c('path')}" stroke-width="3.600" stroke-linecap="round"/><g ${inkd(2)}><circle cx="34" cy="60" r="5.500" fill="${c('candyPink')}"/><circle cx="64" cy="55" r="5" fill="${c('candyPurple')}"/><circle cx="69" cy="63" r="5.500" fill="${c('candyOrange')}"/></g>`,plain:1.12,apple:1.08},
+ fire:{name:'Campfire',why:'Where every retro starts. Warm and stands out on a light screen; could be any campfire app.',
+  bg:`<path fill="${c('cave')}" d="M-60-60h220v137H-60z"/><circle cx="50" cy="52" r="25" fill="${c('ember')}" opacity=".28"/><path fill="${c('wetSand')}" d="M-60 84Q50 62 160 84V160H-60z"/>`,
+  key:`<g transform="translate(50 50) scale(.94) translate(-50 -50)" ${inkd(2.6)}><path d="M50 15C54 28 71 36 71 53C71 66 62 72 50 72S29 66 29 53C29 43 36 41 38 31C43 34 45 38 45 41C50 34 51 25 50 15Z" fill="${c('ember')}"/><path d="M52 37C54 45 62 49 62 58C62 66 57 70 50 70S38 66 38 58C38 52 43 51 44 47C47 49 49 51 49 53C52 48 52 43 52 37Z" fill="${c('flame')}" stroke="none"/><path d="M50 54C52 58 55 60 55 64S53 70 50 70S45 68 45 64S49 58 50 54Z" fill="${c('columnSun')}" stroke="none"/><path d="M27 79L70 67L73 73L30 85Z" fill="${c('trunk')}"/><path d="M73 79L30 67L27 73L70 85Z" fill="${c('trunk')}"/></g>`,plain:1.1,apple:1.05},
+};
+/** kind: plain (rounded, transparent corners), maskable and apple (full square), key (only what must not be cropped). */
+function iconSvg(id,kind,size=512){
+  const i=ICONS[id],s=kind==='plain'?i.plain:kind==='apple'?i.apple:1,clip=`c-${id}-${kind}`;
+  const art=`${kind==='key'?'':i.bg}<g transform="translate(50 50) scale(${s}) translate(-50 -50)">${i.key}</g>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 100 100">${kind==='plain'?`<defs><clipPath id="${clip}"><rect width="100" height="100" rx="22"/></clipPath></defs><g clip-path="url(#${clip})">${art}</g>`:art}</svg>`;
+}
+const uri=(id,kind,size)=>'data:image/svg+xml,'+encodeURIComponent(iconSvg(id,kind,size));
+const img=(id,kind,size,cls='')=>`<img src="${uri(id,kind,size)}" width="${size}" height="${size}" alt="" class="${cls}">`;
+
+/* ===== touch layouts. offset is [x, y] in CSS px from the safe-area edges the anchor names; size is the diameter, or the height of a pill ===== */
+const utilities={board:{anchor:'top-left',size:48,offset:[8,8]},help:{anchor:'top-right',size:48,offset:[8,8]}};
+const at=(anchor,size,x,y,more)=>({anchor,size,offset:[x,y],...more});
+const VOTING={when:'voting'},TOYS={when:'toys'},HOLDING={when:'holding'},FLAG={when:'flag',shape:'row',count:5,gap:8};
+const ANCHORS=['top-left','top-right','bottom-left','bottom-right','bottom-center'];
+const LAYOUTS={
+ prompt:{name:'A. The prompt is the button',why:'What E does is written on the button you tap, above the thumb; jump has the corner. One thing to read and tap, and it shows only when there is something to do or know.',
+  both:{joystick:at('bottom-left',128,20,20),jump:at('bottom-right',68,16,20),'take-pebble':at('bottom-right',52,98,20,VOTING),grab:at('bottom-right',52,24,100,TOYS),interact:at('bottom-right',52,16,164,{shape:'pill',maxWidth:264}),throw:at('bottom-right',52,88,80,HOLDING)},
+  // five numbers fit beside jump in landscape, and only above the pill in portrait
+  confidence:{portrait:at('bottom-right',44,16,232,FLAG),landscape:at('bottom-right',44,98,24,FLAG)}},
+ act:{name:'B. Arc, act in the corner (not chosen)',why:'A big act button under the thumb with jump beside it. The prompt stays a separate line above the controls, so you read in one place and tap in another.',
+  both:{joystick:at('bottom-left',128,20,20),interact:at('bottom-right',68,16,20),jump:at('bottom-right',56,98,12),'take-pebble':at('bottom-right',52,82,78,VOTING),grab:at('bottom-right',52,14,104,TOYS)}},
+ jump:{name:'C. Arc, jump in the corner (not chosen)',why:'The same arc with jump in the corner, as most phone games have it. Acting is a slightly longer reach.',
+  both:{joystick:at('bottom-left',128,20,20),jump:at('bottom-right',68,16,20),interact:at('bottom-right',56,98,12),'take-pebble':at('bottom-right',52,82,78,VOTING),grab:at('bottom-right',52,14,104,TOYS)}},
+};
+for(const l of Object.values(LAYOUTS)){
+  l.portrait={...l.both,...(l.confidence&&{confidence:l.confidence.portrait}),...utilities,view:at('top-right',48,64,8)};
+  l.landscape={...l.both,...(l.confidence&&{confidence:l.confidence.landscape}),...utilities,view:at('top-right',48,8,64)}; // under help: beside it would meet the phase strip
+  l.prompt=l.both.interact.shape==='pill'?null:{portrait:at('bottom-center',38,0,170),landscape:at('bottom-center',38,0,20)};
+  delete l.both;
+}
+const FEEL={joystick:{runAt:.9,deadZone:.12},look:{area:'outside-controls',sensitivity:2.4}};
+const LOOK_RATE=.0025; // src/world/camera/firstPerson.ts, radians a pixel at sensitivity 1
+/* Insets: an iPhone with a notch at 390 by 844. 360 by 780 takes the same ones, the worst case for the smaller screen. */
+const INSETS={portrait:{top:47,right:0,bottom:34,left:0},landscape:{top:0,right:47,bottom:21,left:47}};
+const SCREENS=[['portrait',390,844],['portrait',360,780],['landscape',844,390],['landscape',780,360]];
+/* Reach is a rule of thumb, not a measurement: a thumb pivots near the bottom corner, easy to 215 px, a stretch to 300. */
+const REACH={easy:215,stretch:300};
+const GLYPH={jump:'<path d="M12 17V4M6 10l6-6 6 6M5 21h14"/>',interact:'<path d="M9 12V5a1.800 1.800 0 0 1 3.600 0v6l5 1.200c1.300.3 2 1.300 1.800 2.600L18.600 21H10.500L5.800 14.800c-1-1.500 1-3 2.200-1.800z"/>','take-pebble':'<ellipse cx="12" cy="14" rx="8.500" ry="6"/><path d="M9 14h6M12 7V2"/><path d="M9 4.500L12 1.800l3 2.700"/>',grab:'<path d="M6 12V8.500a1.700 1.700 0 0 1 3.400 0V7a1.700 1.700 0 0 1 3.400 0v1a1.700 1.700 0 0 1 3.400 0v1.500a1.600 1.600 0 0 1 3 .5v4c0 4-2.500 7-6.500 7S6 18 6 15z"/>',throw:'<circle cx="7" cy="17" r="4"/><path d="M11 11C13 7 16 5 20 5M16 2.5L20.5 5L18 9.5"/>',view:'<path d="M3 8h4l2-3h6l2 3h4v11H3z"/><circle cx="12" cy="13" r="3.500"/>',board:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M15 4v16"/>',help:'<path d="M8.500 9a3.500 3.500 0 1 1 5 3.200c-1 .5-1.500 1.100-1.500 2.300M12 19v.1"/>'};
+const icon=id=>`<svg viewBox="0 0 24 24" aria-hidden="true">${GLYPH[id]}</svg>`;
+/* What the pill says for each line the island shows today (StationPrompt, wrapUpLine, WhirlpoolPrompt). acts: tapping it does what E does; the rest only inform. */
+const WORDING={
+ station:{acts:true,text:'{phase}'},crystal:{acts:true,text:'The crystal'},notes:{acts:true,text:'Read the notes'},
+ vote:{acts:true,text:'Drop a pebble ({left} left) on {theme}'},voteEmpty:{acts:false,text:'All your pebbles are down'},
+ closed:{acts:false,text:'Opens in {phase}'},following:{acts:false,text:'Following the facilitator. Walk to stop.'},
+ stone:{acts:false,text:'Stand here to give the retro {score} of 5. Only you see this.'},stoneGiven:{acts:false,text:'You gave the retro {score} of 5. Only you see this.'},
+ flag:{acts:false,text:'How sure are you of this action?'},flagGiven:{acts:false,text:'You said {score} of 5. Tap to change it.'},
+ whirlpoolShut:{acts:false,text:'The whirlpool opens at the summit'},whirlpoolOpen:{acts:false,text:'Swim into the whirlpool to leave the retro'},
+};
+/* A theme's name has no useful longest: it comes last, so the pill's own ellipsis cuts only the name. */
+const LONGEST={phase:'Review previous actions',theme:'Slow',left:'10',score:'5'};
+const say=(id,fill)=>WORDING[id].text.replace(/\{(\w+)\}/g,(_,k)=>fill[k]);
+const line=(id,fill={},prompt)=>({pill:say(id,fill),prompt:prompt??say(id,fill),off:!WORDING[id].acts});
+const STATES={
+ walk:{name:'Walking',phase:3},
+ stop:{name:'At a stop',phase:2,...line('station',{phase:'Review previous actions'},'Tap the hand: Review previous actions')},
+ vote:{name:'Voting, aiming at a theme',phase:5,voting:true,...line('vote',{theme:'Slow builds',left:3})},
+ closed:{name:'At a stop that opens later',phase:3,...line('closed',{phase:'Vote and discuss'})},
+ follow:{name:'Following, over time',phase:2,over:true,...line('following')},
+ flag:{name:'At an action\'s flag',phase:6,flag:true,...line('flagGiven',{score:4})},
+ stone:{name:'On a rating stone',phase:6,...line('stone',{score:4})},
+ holding:{name:'Holding the beach ball',phase:3,holding:true},
+};
+const PHASES=[['Set the context','Agree why we are here and share how the last stretch felt.'],['Review previous actions','Go through the actions from last time and mark each one done, still relevant or re-scoped.'],['Gather reflections','Write a card for anything worth raising, in the column it fits. Cards stay face down until the reveal.'],['Cluster and clarify','Group related cards into themes and ask for clarity on anything unclear.'],['Vote and discuss','Spend your pebbles on the themes worth discussing, then talk through the top ones.'],['Agree actions','Turn the discussion into actions. Each one needs only its outcome.'],['Retro finished','The notes are printed at the summit. The facilitator keeps the file.']];
+
+/* ===== state ===== */
+const clone=x=>JSON.parse(JSON.stringify(x));
+const S={...CHOSEN,state:'stop',toys:false,guides:true,board:false,edit:'joystick',editIn:'portrait'};
+const load=id=>{S.layout=id;const l=LAYOUTS[id];S.touch={...clone(FEEL),portrait:clone(l.portrait),landscape:clone(l.landscape),prompt:clone(l.prompt)};};
+load(S.layout);
+const $=s=>document.querySelector(s);
+
+/* ===== geometry, shared by the drawing and the check ===== */
+/** The control's box inside a safe area of w by h, from its top left. A pill is as wide as it may grow. */
+function box(p,w,h){
+  const wide=p.shape==='pill'?p.maxWidth:p.shape==='row'?p.count*p.size+(p.count-1)*p.gap:p.size,[x,y]=p.offset,[v,s]=p.anchor.split('-');
+  return {x:s==='left'?x:s==='right'?w-x-wide:(w-wide)/2+x,y:v==='top'?y:h-y-p.size,w:wide,h:p.size};
+}
+const shows=(p,st)=>!p.when||st[p.when];
+/** Every rule a layout must keep, with every control that can show together showing. hud: the boxes the HUD fills, in safe-area px. */
+function faults(touch,orientation,width,height,hud=[]){
+  const inset=INSETS[orientation],w=width-inset.left-inset.right,h=height-inset.top-inset.bottom,out=[],say=m=>out.push(`${width} by ${height}: ${m}`);
+  const need=['joystick','jump','interact','take-pebble','grab','view','board','help',...(S.layout===CHOSEN.layout?['throw','confidence']:[])];
+  for(const id of need)if(!touch[orientation][id])say(`${id} has no place`);
+  const all=Object.entries(touch[orientation]).map(([id,p])=>({id,p,b:box(p,w,h),round:!p.shape}));
+  for(const {id,p,b} of all){
+    if(!ANCHORS.includes(p.anchor))say(`${id} has no such anchor as ${p.anchor}`);
+    if(p.size<44)say(`${id} is ${p.size} px, under 44`);
+    if(b.x<0||b.y<0||b.x+b.w>w||b.y+b.h>h)say(`${id} leaves the safe area`);
+    if(p.anchor.startsWith('bottom')){
+      const px=p.anchor==='bottom-left'?-inset.left:w+inset.right,far=Math.hypot(b.x+(p.anchor==='bottom-left'?b.w/2:b.w-p.size/2)-px,b.y+b.h/2-(h+inset.bottom));
+      if(far>(['joystick','jump','take-pebble'].includes(id)?REACH.easy:REACH.stretch))say(`${id} is ${Math.round(far)} px from the thumb's corner`);
+    }
+    for(const r of hud)if(b.x<r.x+r.w&&b.x+b.w>r.x&&b.y<r.y+r.h&&b.y+b.h>r.y)say(`${id} covers the ${r.id}`);
+  }
+  all.forEach((a,i)=>all.slice(i+1).forEach(d=>{
+    if([a,d].every(e=>['voting','flag'].includes(e.p.when)))return; // voting is over before the flags are read
+    // circles by their radii, a pill as a box with the circle's nearest point
+    let gap;
+    if(a.round&&d.round)gap=Math.hypot(a.b.x+a.b.w/2-d.b.x-d.b.w/2,a.b.y+a.b.h/2-d.b.y-d.b.h/2)-(a.b.w+d.b.w)/2;
+    else{const dx=Math.max(a.b.x-d.b.x-d.b.w,d.b.x-a.b.x-a.b.w,0),dy=Math.max(a.b.y-d.b.y-d.b.h,d.b.y-a.b.y-a.b.h,0);gap=Math.hypot(dx,dy)||-1;}
+    if(gap<8)say(`${a.id} and ${d.id} are ${Math.round(gap)} px apart, under 8`);
+  }));
+  return out;
+}
+const rel=l=>{const v=[1,3,5].map(i=>parseInt(l.slice(i,i+2),16)/255).map(x=>x<=.03928?x/12.92:((x+.055)/1.055)**2.4);return .2126*v[0]+.7152*v[1]+.0722*v[2];};
+const on=bg=>rel(bg)>.3?'#1b1f28':'#ffffff';
+
+/* ===== drawing ===== */
+const buttons=(id,items,cur,set)=>{const el=$(id);el.innerHTML=items.map(([k,l])=>`<button class="ui" aria-pressed="${k===cur}">${l}</button>`).join('');[...el.children].forEach((b,i)=>b.onclick=()=>{set(items[i][0]);draw();});};
+function drawIcons(){
+  const safe=(id,s)=>`<svg width="${s}" height="${s}" viewBox="0 0 100 100"><image href="${uri(id,'maskable',512)}" width="100" height="100"/><circle cx="50" cy="50" r="40" fill="none" stroke="#fff" stroke-width="1.500"/><circle cx="50" cy="50" r="40" fill="none" stroke="#E2285A" stroke-width="1.500" stroke-dasharray="3 2"/></svg>`;
+  const fig=(x,t)=>`<figure>${x}<figcaption>${t}</figcaption></figure>`;
+  const homes=id=>['light','dark'].map(m=>`<div class="home ${m}">${[['apple','ios','iOS'],['maskable','circle','Android circle'],['maskable','squircle','Android squircle']].map(([k,cl,t])=>`<div>${img(id,k,60,cl)}${t}</div>`).join('')}</div>`).join('');
+  $('#icons').innerHTML=Object.entries(ICONS).map(([id,i])=>`<section class="panel${S.icon===id?' on':''}" data-icon="${id}"><div class="row" style="justify-content:space-between"><h3>${i.name}</h3><button class="ui" data-pick="${id}" aria-pressed="${S.icon===id}">${S.icon===id?'Selected':'Select'}</button></div><p class="muted">${i.why}</p>
+   <div class="homes">${homes(id)}</div>
+   <div class="sizes">${fig(img(id,'plain',192),'plain 192')}${fig(safe(id,192),'maskable 192')}${fig(img(id,'apple',180),'Apple 180')}${fig(img(id,'plain',180),'plain 180')}${fig(safe(id,180),'maskable 180')}${fig(img(id,'maskable',48,'circle'),'48')}${fig(img(id,'plain',48),'48')}</div>
+   <details><summary>512 px</summary><div class="sizes">${fig(img(id,'plain',512),'plain 512')}${fig(safe(id,512),'maskable 512')}</div></details></section>`).join('');
+  document.querySelectorAll('[data-pick]').forEach(b=>b.onclick=()=>{S.icon=b.dataset.pick;draw();});
+}
+const COLOURS=[['sky.day.horizon','Sky (nearest the join screen)'],['palette.path','Path cream'],['palette.sea','Sea'],['palette.cave','Cave dark']];
+function drawSplash(){
+  const chips=COLOURS.map(([r,l])=>[r,`<span class="sw" style="background:${LOOK[r]}"></span>${l}`]);
+  buttons('#bgs',chips,S.background,v=>S.background=v);$('#bgs').prepend('Background');
+  buttons('#themes',chips,S.theme,v=>S.theme=v);$('#themes').prepend('Status bar');
+  const bg=LOOK[S.background],th=LOOK[S.theme],bar=`<div class="sbar" style="background:${th};color:${on(th)}"><span>9:41</span><span>5G&ensp;84%</span></div>`;
+  $('#splash').innerHTML=`<div class="shell"><div class="splash" style="background:${bg};color:${on(bg)}">${bar}<img src="${uri(S.icon,'plain',192)}" alt=""><b>Retro Island</b></div></div>
+   <div class="bars"><h3>Status bar in the installed app</h3><div class="barcard">${bar}<div style="background:#9fd4ef;color:#2b2a33">Light mode, over the join screen's own blue</div></div><div class="barcard">${bar}<div style="background:#10131c;color:#e8eaed">Dark mode: the theme colour stays the same</div></div><p class="muted">Splash drawn at three quarters size. The icon is 192 px there.</p></div>`;
+}
+function hud(orientation,st,gap='<i style="width:48px;height:48px"></i>'){
+  const p=PHASES[st.phase-1],strip=`<div class="chip phases" data-hud="phase strip">${PHASES.map(([l],i)=>`<b class="${i+1<st.phase?'done':i+1===st.phase?'now':''}">${i+1===st.phase?`${i+1} ${l}`:i+1}</b>`).join('')}</div>`,timer=st.over?'<div class="chip timer over" data-hud="timer">0:00<small>over time</small></div>':'<div class="chip timer" data-hud="timer">4:32</div>';
+  // The board button stands where the HUD's Board chip is today, so the row starts after it. Portrait puts the timer on that row.
+  return orientation==='portrait'?`<div class="hud">${gap}${timer}<i style="flex-basis:100%"></i>${strip}<div class="goal" data-hud="goal">${p[1]}</div></div>`
+   :`<div class="hud land"><div class="bar">${gap.replace('width:48px','flex:none;width:48px')}${strip}${timer}</div><div class="goal" data-hud="goal" style="max-width:calc(100% - 130px)">${p[1]}</div></div>`;
+}
+function phone(orientation,w,h){
+  const n=INSETS[orientation],st=STATES[S.state],t=S.touch,land=orientation==='landscape',safe=`left:${n.left}px;right:${n.right}px;top:${n.top}px;bottom:${n.bottom}px`,sw=w-n.left-n.right,sh=h-n.top-n.bottom;
+  const strips=S.guides?`<div class="inset" style="inset:0 0 auto;height:${n.top}px"></div><div class="inset" style="inset:auto 0 0;height:${n.bottom}px"></div><div class="inset" style="inset:0 auto 0 0;width:${n.left}px"></div><div class="inset" style="inset:0 0 0 auto;width:${n.right}px"></div>`:'';
+  const hw=land?`<div class="notch" style="left:0;top:${h/2-80}px;width:30px;height:160px;border-radius:0 18px 18px 0"></div>`:`<div class="notch" style="top:0;left:${w/2-80}px;width:160px;height:30px"></div>`;
+  const reach=S.guides?`<svg class="reach" viewBox="0 0 ${w} ${h}">${[0,w].map(x=>`<circle cx="${x}" cy="${h}" r="${REACH.stretch}" fill="#fff" opacity=".13"/><circle cx="${x}" cy="${h}" r="${REACH.easy}" fill="#fff" opacity=".2"/>`).join('')}</svg>`:'';
+  let inner;
+  if(S.board){
+    inner=`<div class="scrim"></div><div class="safe" style="${safe}">${hud(orientation,{phase:1},'')}<div class="bpanel" style="top:${land?104:160}px"><header><span>Set the context</span><button class="btn" tabindex="-1">?</button><button class="btn go" data-open-island tabindex="-1">Open the island</button></header><div class="note"><b>Why we are here</b><br>Pick two things to change before the next release.</div><div class="note" style="background:#FFE9B8"><b>Icebreaker</b><br><span style="font:600 22px/1.2 var(--disp)">What was your best meal this month?</span></div></div></div>`;
+  }else{
+    const flags={voting:st.voting,flag:st.flag,holding:st.holding,toys:S.toys||st.holding};
+    const ctl=Object.entries(t[orientation]).filter(([,p])=>shows(p,flags)).map(([id,p])=>{
+      const b=box(p,sw,sh),pos=`left:${b.x}px;top:${b.y}px;width:${b.w}px;height:${b.h}px`;
+      if(id==='joystick')return `<div class="ctl stick" data-id="${id}" style="${pos}"><u style="width:${t.joystick.runAt*100}%;height:${t.joystick.runAt*100}%"></u><i></i></div>`;
+      if(p.shape==='pill')return st.pill?`<div class="ctl pill ${st.off?'off':'main'}" data-id="${id}" style="right:${p.offset[0]}px;top:${b.y}px;height:${b.h}px;max-width:${b.w}px">${st.off?'':icon(id)}<span>${st.pill}</span></div>`:'';
+      if(p.shape==='row')return `<div class="ctl row" data-id="${id}" style="${pos}">${[1,2,3,4,5].map(n=>`<b class="${n===4?'mine':''}">${n}</b>`).join('')}</div>`;
+      const idle=id==='interact'&&(!st.prompt||st.off);
+      return `<div class="ctl ${p.anchor.startsWith('top')?'sq':''} ${id==='interact'?(idle?'off':'main'):''}" data-id="${id}" style="${pos}">${icon(id)}</div>`;
+    }).join('');
+    const pr=t.prompt?.[orientation],line=pr&&st.prompt?`<div class="prompt" style="bottom:${pr.offset[1]}px">${st.prompt}</div>`:'';
+    inner=`${reach}${strips}<div class="safe" style="${safe}">${hud(orientation,st)}${line}${ctl}</div><div class="read"></div>`;
+  }
+  return `<div class="phone" data-o="${orientation}" data-w="${w}" style="width:${w}px;height:${h}px;background-image:url(backdrops/${orientation}.jpg)">${inner}${S.board&&S.guides?strips:''}${hw}<div class="homebar" style="width:${land?220:134}px"></div></div>`;
+}
+/** The HUD's boxes as the page laid them out, in safe-area px. */
+function hudBoxes(el){
+  const k=el.getBoundingClientRect().width/el.offsetWidth,o=el.querySelector('.safe').getBoundingClientRect();
+  return [...el.querySelectorAll('[data-hud]')].map(e=>{const r=e.getBoundingClientRect();return {id:e.dataset.hud,x:(r.x-o.x)/k,y:(r.y-o.y)/k,w:r.width/k,h:r.height/k};});
+}
+function drawPhones(){
+  $('#why').textContent=LAYOUTS[S.layout].why+' Try it: drag the stick, press the buttons, drag the view.';
+  buttons('#layouts',Object.entries(LAYOUTS).map(([k,l])=>[k,l.name]),S.layout,load);
+  buttons('#states',Object.entries(STATES).map(([k,s])=>[k,s.name]),S.state,v=>S.state=v);
+  $('#toggles').innerHTML=[['guides','Safe areas and thumb reach'],['toys','Grab button (grabbing extras on)'],['board','Board first: "Open the island"']].map(([k,l])=>`<button class="ui" data-t="${k}" aria-pressed="${S[k]}">${l}</button>`).join('');
+  document.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{S[b.dataset.t]=!S[b.dataset.t];draw();});
+  $('#phones').innerHTML=SCREENS.map(([o,w,h])=>`<figure><div class="fit">${phone(o,w,h)}</div><figcaption>${w} by ${h}</figcaption></figure>`).join('');
+  fit();
+  const bad=S.board?[]:[...document.querySelectorAll('.phone')].flatMap((el,i)=>faults(S.touch,...SCREENS[i],hudBoxes(el)));
+  $('#faults').className=bad.length?'bad':'';$('#faults').textContent=S.board?'':bad.length?bad.join('. '):'Every control is 44 px or more, inside the safe areas, clear of the HUD and of each other, and in thumb reach, at all four sizes.';
+  document.querySelectorAll('.phone').forEach(wire);
+}
+function fit(){
+  const room=$('#phones').clientWidth;
+  document.querySelectorAll('.phone').forEach(el=>{const k=Math.min(1,room/el.offsetWidth);el.style.transform=k<1?`scale(${k})`:'';el.parentNode.style.cssText=`width:${el.offsetWidth*k}px;height:${el.offsetHeight*k}px`;});
+}
+/** Multi-touch by pointerId: the stick, the view and each button take their own finger. */
+function wire(el){
+  const read=el.querySelector('.read'),fingers=new Map(),k=()=>el.getBoundingClientRect().width/el.offsetWidth;let yaw=0;
+  el.onpointerdown=e=>{
+    const ctl=e.target.closest('.ctl');el.setPointerCapture(e.pointerId);
+    fingers.set(e.pointerId,{ctl,x:e.clientX,y:e.clientY});
+    if(ctl&&ctl.dataset.id!=='joystick'){ctl.classList.add('held');read.textContent=ctl.dataset.id;}else el.onpointermove(e);
+  };
+  el.onpointermove=e=>{
+    const f=fingers.get(e.pointerId);if(!f||!read)return;
+    if(f.ctl?.dataset.id==='joystick'){
+      const r=f.ctl.getBoundingClientRect(),R=r.width/2,x=(e.clientX-r.x-R)/R,y=(e.clientY-r.y-R)/R,d=Math.hypot(x,y),m=Math.min(1,d),run=m>=S.touch.joystick.runAt,go=m>S.touch.joystick.deadZone;
+      f.ctl.classList.toggle('run',run);f.ctl.querySelector('i').style.transform=`translate(${x/(d||1)*m*R/k()}px,${y/(d||1)*m*R/k()}px)`;
+      read.textContent=run?'run':go?'walk':'still';
+    }else if(!f.ctl){
+      yaw+=(e.clientX-f.x)/k()*LOOK_RATE*S.touch.look.sensitivity*180/Math.PI;f.x=e.clientX;
+      el.style.backgroundPosition=`${50-yaw}% center`;read.textContent=`turned ${Math.round(yaw)}°`;
+    }
+  };
+  el.onpointerup=el.onpointercancel=e=>{const f=fingers.get(e.pointerId);if(!f)return;fingers.delete(e.pointerId);if(f.ctl){f.ctl.classList.remove('held','run');const i=f.ctl.querySelector('i');if(i)i.style.transform='';}if(!fingers.size&&read)read.textContent='';};
+}
+function drawTune(){
+  const p=S.touch[S.editIn][S.edit],pill=p.shape==='pill';
+  const R=(l,v,min,max,step,set)=>[l,v,min,max,step,set];
+  const rows=[R('Size',p.size,44,170,2,v=>p.size=v),R('From the side',p.offset[0],0,200,2,v=>p.offset[0]=v),R(p.anchor.startsWith('top')?'From the top':'From the bottom',p.offset[1],0,260,2,v=>p.offset[1]=v),
+   R('Runs at (share of the stick)',S.touch.joystick.runAt,.6,.98,.01,v=>S.touch.joystick.runAt=v),R('Stick dead zone',S.touch.joystick.deadZone,0,.3,.01,v=>S.touch.joystick.deadZone=v),R('Look speed (mouse is 1)',S.touch.look.sensitivity,.5,5,.1,v=>S.touch.look.sensitivity=v)];
+  $('#tune').innerHTML=`<label>Orientation<select id="ei">${['portrait','landscape'].map(o=>`<option${o===S.editIn?' selected':''}>${o}</option>`).join('')}</select></label><label>Control<select id="ec">${Object.keys(S.touch[S.editIn]).map(o=>`<option${o===S.edit?' selected':''}>${o}</option>`).join('')}</select></label>`+rows.map(([l,v,a,b,s])=>`<label>${l}: <output>${v}</output><input type="range" min="${a}" max="${b}" step="${s}" value="${v}"></label>`).join('');
+  $('#ei').onchange=e=>{S.editIn=e.target.value;drawTune();};$('#ec').onchange=e=>{S.edit=e.target.value;drawTune();};
+  $('#tune').querySelectorAll('input').forEach((el,i)=>el.oninput=()=>{rows[i][5](+el.value);el.previousElementSibling.value=el.value;drawPhones();drawOut();});
+}
+/** Every ALL_CONTROLS id without a place of its own, and what a touch player does instead. render.mjs fails on one missing from both. */
+const GESTURES={
+ capture:'nothing: touch never takes the mouse',walk:'the joystick',run:'push the joystick to its edge',look:'drag anywhere outside the controls',
+ escape:'the close button on the board or this help; walking stops following',zoom:'pinch outside the controls, in third person',
+ follow:"the Follow button on the board, or tap the facilitator's name tag",wriggle:'tap jump five times','place-card':'grab, at the crystal',
+ rating:'stand on a stone','add-card':'the button beside the text on the board',hand:'the Raise hand button on the board',
+ 'pick-card':'tap the card on the board','place-theme':'tap the theme on the board','place-new':'the new theme button on the board','place-beach':'the beach button on the board',
+};
+/** What phone.json holds. */
+function exportJSON(){
+  const t=S.touch;
+  return {version:1,name:'Phone',chosen:CHOSEN.date,
+   source:'art/phone/lab.html is the page these values were tuned in; node art/phone/render.mjs writes this file, the icons and renders/ from it. Where they disagree, this file wins.',
+   units:'CSS px. offset is [x, y] from the edges of the safe area (env(safe-area-inset-*)) that anchor names. size is a round control\'s diameter, or a pill\'s height; a pill hugs its text up to maxWidth. Shares (runAt, deadZone) are of the stick\'s radius. look.sensitivity multiplies LOOK_RATE in src/world/camera/firstPerson.ts. Colours are paths into art/island/look.json.',
+   rules:'Controls are ALL_CONTROLS ids, plus joystick, which walks and, from runAt out, runs. when: voting shows a control only while voting is open and a theme is aimed at, toys only while a grabbing extra is on, holding only while something is carried, flag only at an action flag on the summit while the confidence read is open; without when it always shows, except a pill, which shows only when it has something to say. '+(t.prompt?'prompt places the station prompt clear of the controls; interact dims while it has nothing to do. ':'The interact pill replaces StationPrompt and WhirlpoolPrompt: wording gives its text for each of their lines, on up to two lines with an ellipsis, which only a theme\'s name may reach. If several lines apply, the first of following, vote, notes, flag or stone, station, whirlpool wins. A wording that acts does what E does when tapped; one that only informs is dark like today\'s prompt, has no hand and ignores taps, so at a flag or a stone the board button opens the board. GrabHint keeps its place without its key, and in landscape gives way while the pill shows. ControlsHint and the Click to explore line do not show on touch: help lists the controls. confidence is a row of count buttons, gap apart, each size square, with the player\'s own number filled. ')+'board stands where the HUD\'s Board chip is and replaces it. In portrait the timer moves up beside it; in landscape the phase strip shortens its name before the timer or a button moves. throw, confidence, wording and gestures were added after the maintainer\'s pick, to cover every control.',
+   icon:{name:S.icon,plain:'icon-512.png',maskable:'icon-maskable-512.png',apple:'apple-touch-icon-180.png',svg:'icon.svg',small:{plain:'icon-192.png',maskable:'icon-maskable-192.png'},maskableSvg:'icon-maskable.svg'},
+   colours:{theme:S.theme,background:S.background},
+   touch:{portrait:t.portrait,landscape:t.landscape,...(t.prompt?{prompt:t.prompt}:{wording:WORDING}),gestures:GESTURES,joystick:{radius:t.portrait.joystick.size/2,...t.joystick},look:t.look,openIsland:{in:'board header',place:'end',replaces:'Back to the island',minHeight:44}}};
+}
+const text=()=>JSON.stringify(exportJSON(),null,1).replace(/\[\s+(-?[\d.]+),\s+(-?[\d.]+)\s+\]/g,'[$1, $2]');
+function drawOut(){$('#out').textContent=text();$('#status').textContent=`The page opens on the values chosen on ${CHOSEN.date}, which phone.json holds. Selecting or tuning anything here changes only this page.`;}
+function draw(){drawIcons();drawSplash();drawPhones();drawTune();drawOut();}
+$('#copy').onclick=()=>navigator.clipboard.writeText(text());
+addEventListener('resize',fit);
+draw();
+window.__phone={longest:()=>Object.keys(WORDING).map(id=>[id,say(id,LONGEST)]),reset(){this.set({...CHOSEN,state:'stop',toys:false,guides:true,board:false});},ICONS,LOOK,LAYOUTS,STATES,SCREENS,COLOURS,CHOSEN,iconSvg,faults,hudBoxes,exportJSON,text,set(o){if(o.layout)load(o.layout);Object.assign(S,o);draw();},
+ ready:Promise.all([...['500','600','700'].map(w=>document.fonts.load(`${w} 16px Fredoka`)),...['400','600','700'].map(w=>document.fonts.load(`${w} 16px Figtree`)),...['portrait','landscape'].map(o=>{const i=new Image();i.src=`backdrops/${o}.jpg`;return i.decode();})]).then(()=>draw())};
+</script></body></html>

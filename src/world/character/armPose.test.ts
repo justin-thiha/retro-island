@@ -1,17 +1,9 @@
-import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import type { AnimationClip, Object3D } from 'three';
 import type { Vec3 } from '../vec3';
 import { armGeometry } from './arms';
 import { chibiArms, fpArms, GAIT_RATE, GESTURE_SECONDS, REACH, type ArmsState, type View } from './armPose';
 import type { Locomotion } from './locomotion';
-
-function loadModel(): Promise<{ scene: Object3D; animations: AnimationClip[] }> {
-  const buf = readFileSync(new URL('../../../public/models/house-head.glb', import.meta.url));
-  const data = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
-  return new Promise((resolve, reject) => new GLTFLoader().parse(data, '', resolve, reject));
-}
+import { loadModel } from './modelFixture';
 
 const at = (loco: Locomotion, locoTime = 0, extra: Partial<ArmsState> = {}): ArmsState => ({ loco, locoTime, hold: 'none', gesture: null, ...extra });
 const ndc = (p: Vec3, { fov, aspect }: View) => {

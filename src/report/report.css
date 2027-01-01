@@ -347,6 +347,15 @@
   break-inside: avoid;
 }
 
+.rr-discussed li > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.rr-discussed .rr-detail {
+  font: 400 16px/1.45 'Figtree', 'Segoe UI', system-ui, sans-serif;
+}
+
 .rr-discussed svg {
   flex: none;
 }
@@ -489,7 +498,7 @@
   }
 
   .rr-monoliths li {
-    width: 30%;
+    width: min(30%, 100% / var(--rr-columns) - 8px);
     max-width: 120px;
   }
 
@@ -501,6 +510,14 @@
   .rr-monolith-count {
     top: 18%;
     font-size: 32px;
+  }
+}
+
+@media (pointer: coarse) {
+  .rr a {
+    display: inline-block;
+    min-width: 44px;
+    padding-block: 12px;
   }
 }
 

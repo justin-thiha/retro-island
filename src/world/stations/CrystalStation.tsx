@@ -8,6 +8,7 @@ import {
   Color,
   DoubleSide,
   Quaternion,
+  TorusGeometry,
   Vector3,
   type Group,
   type Mesh,
@@ -15,11 +16,12 @@ import {
 } from 'three';
 import FONT from '@fontsource/fredoka/files/fredoka-latin-600-normal.woff?url';
 import type { PlayerView } from '../../retro/project';
-import type { Column } from '../../retro/types';
 import { markInteractable } from '../aim';
 import type { Ground } from '../ground/ground';
 import { noInk } from '../look/InkHull';
-import { COLUMN_ROLE } from '../look/palette';
+import { roleOf, type PaletteRole } from '../look/palette';
+import { place } from '../look/KitInstances';
+import type { Prop } from '../look/scenery';
 import { cardAccent, cardBody, paintedParts, type PartPaint } from '../look/shapes';
 import { toonMaterial } from '../look/toon';
 import { cubePainter } from './cubeColour';
@@ -66,15 +68,15 @@ function plinthGeometry(p: Plinth, centre: { x: number; z: number }): BufferGeom
 }
 
 // A revealed card block, body and column accent in one mesh, so a lone cube is one draw.
-// One geometry per column and body colour (T49): three columns by at most seventeen bodies.
+// One geometry per column and body colour (T49): five colours by at most seventeen bodies.
 const BLOCKS = new Map<string, BufferGeometry>();
-function blockGeometry(column: Column, body: string): BufferGeometry {
-  const key = `${column}|${body}`;
+function blockGeometry(accent: PaletteRole, body: string): BufferGeometry {
+  const key = `${accent}|${body}`;
   let g = BLOCKS.get(key);
   if (!g) {
     g = paintedParts([
       [cardBody(BLOCK_SIZE), body as PartPaint],
-      [cardAccent(BLOCK_SIZE, true), COLUMN_ROLE[column]],
+      [cardAccent(BLOCK_SIZE, true), accent],
     ]);
     BLOCKS.set(key, g);
   }
@@ -82,11 +84,23 @@ function blockGeometry(column: Column, body: string): BufferGeometry {
 }
 const BLOCK_MATERIAL = toonMaterial('white', { vertexColors: true });
 
-/** The crystal on its plinth, the cube in its socket, cubes in flight, and the projection above. */
+export function plinthProp(ground: Ground): Prop {
+  const { x, z } = CRYSTAL.position;
+  const base = plinth(ground.heightAt);
+  return { shape: paintedParts([[plinthGeometry(base, CRYSTAL.position), 'rock']]), at: [place(x, base.top, z)] };
+}
+
+/** The ring the socketed cube turns over. */
+export function socketProp(ground: Ground): Prop {
+  const { x, z } = CRYSTAL.position;
+  const y = plinth(ground.heightAt).top + SOCKET_HEIGHT - BLOCK_SIZE / 2 - 0.08;
+  return { shape: paintedParts([[new TorusGeometry(0.95, 0.12, 8, 24), 'cliff']]), at: [place(x, y, z, 0, 1, [Math.PI / 2, 0])] };
+}
+
+/** The crystal, the cube in its socket, cubes in flight, and the projection above. */
 export function CrystalStation({ view, ground, crystal }: StationProps) {
   const { x, z } = CRYSTAL.position;
   const base = useMemo(() => plinth(ground.heightAt), [ground]);
-  const collar = useMemo(() => plinthGeometry(base, CRYSTAL.position), [base]);
   const card = view.cards.find((c) => c.id === view.crystal);
   const arriving = card !== undefined && crystal.flights.some((f) => f.card === card.id);
   const paint = useMemo(() => cubePainter(view), [view]);
@@ -94,7 +108,6 @@ export function CrystalStation({ view, ground, crystal }: StationProps) {
   return (
     <>
       <group name="crystal" position={[x, base.top, z]}>
-        <mesh name="crystal-plinth" geometry={collar} material={toonMaterial('rock')} castShadow receiveShadow />
         <mesh
           name="crystal-body"
           position={[0, CRYSTAL_RISE, 0]}
@@ -105,15 +118,12 @@ export function CrystalStation({ view, ground, crystal }: StationProps) {
           <octahedronGeometry args={[CRYSTAL_RADIUS]} />
         </mesh>
         <group name="crystal-socket" position={[0, SOCKET_HEIGHT, 0]}>
-          <mesh position={[0, -BLOCK_SIZE / 2 - 0.08, 0]} rotation={[Math.PI / 2, 0, 0]} material={toonMaterial('cliff')}>
-            <torusGeometry args={[0.95, 0.12, 8, 24]} />
-          </mesh>
-          {card && !arriving && <SocketCube id={card.id} column={card.column} body={bodyOf(card.id)} />}
+          {card && !arriving && <SocketCube id={card.id} accent={roleOf(view.format, card.column)} body={bodyOf(card.id)} />}
         </group>
       </group>
       <Beam visible={card !== undefined} from={{ x, y: base.top + SOCKET_HEIGHT + BLOCK_SIZE / 2, z }} />
       {crystal.flights.map((f) => (
-        <Flyer key={`${f.card}:${f.startedAt}`} flight={f} body={bodyOf(f.card)} />
+        <Flyer key={`${f.card}:${f.startedAt}`} flight={f} accent={roleOf(view.format, f.column)} body={bodyOf(f.card)} />
       ))}
       <Suspense fallback={null}>
         <Projection view={view} ground={ground} />
@@ -122,7 +132,7 @@ export function CrystalStation({ view, ground, crystal }: StationProps) {
   );
 }
 
-function SocketCube({ id, column, body }: { id: string; column: Column; body: string }) {
+function SocketCube({ id, accent, body }: { id: string; accent: PaletteRole; body: string }) {
   const mesh = useRef<Mesh>(null);
   useLayoutEffect(() => {
     if (mesh.current) markInteractable(mesh.current, { kind: 'card', id });
@@ -131,11 +141,11 @@ function SocketCube({ id, column, body }: { id: string; column: Column; body: st
     if (mesh.current) mesh.current.rotation.y += dt * 0.6;
   });
   return (
-    <mesh ref={mesh} name="crystal-cube" geometry={blockGeometry(column, body)} material={BLOCK_MATERIAL} castShadow />
+    <mesh ref={mesh} name="crystal-cube" geometry={blockGeometry(accent, body)} material={BLOCK_MATERIAL} castShadow />
   );
 }
 
-function Flyer({ flight, body }: { flight: Flight; body: string }) {
+function Flyer({ flight, accent, body }: { flight: Flight; accent: PaletteRole; body: string }) {
   const mesh = useRef<Mesh>(null);
   useFrame(() => {
     const m = mesh.current;
@@ -150,7 +160,7 @@ function Flyer({ flight, body }: { flight: Flight; body: string }) {
       name="crystal-flyer"
       userData={{ card: flight.card }}
       position={[start.x, start.y, start.z]}
-      geometry={blockGeometry(flight.column, body)}
+      geometry={blockGeometry(accent, body)}
       material={BLOCK_MATERIAL}
       castShadow
     />

@@ -351,6 +351,13 @@
     },
     "bubbles": "five Smoke spheres on the side away from the chimney (x sign = -sign(chimneyX)), growing in three waves from 22% of the daydream and gone by 94%; positions and timing in lab.html"
   },
+  "hold": {
+    "note": "How the third-person body carries things (issues #85 and #109), as HOLD in lab.html: metres and radians in the rig's frame before its lean, x < 0 the character's right. aim points the right arm from its shoulder, mirrored onto the left when hands is 2; at is the item's centre and turn its x, y, z rotation; lean tips the whole body back and the arms hold still through the gait. Idle acts pause while something is held. The flag's at is the mitten's centre, which its pole passes through, and above is the pole's length over it; art/island/look.json heldFlag owns its other sizes, and its cloth points out to the right for everyone but the holder, whose camera it turns to without crossing the head.",
+    "card": { "hands": 2, "scale": 0.17, "aim": [-0.23, -0.62, 0.75], "at": [0, 0.285, 0.29], "turn": [0, 0, 0], "lean": 0.08 },
+    "plane": { "hands": 1, "scale": 0.5, "aim": [-0.45, -0.75, 0.6], "at": [-0.321, 0.376, 0.24], "turn": [-0.45, -0.6, 0], "lean": 0 },
+    "ball": { "hands": 2, "scale": 0.66, "aim": [-0.2, -0.55, 0.8], "at": [0, 0.28, 0.54], "turn": [0, 0, 0], "lean": 0.2 },
+    "flag": { "hands": 1, "scale": 1, "aim": [-0.9, -0.36, 0.2], "at": [-0.356, 0.354, 0.053], "turn": [0, 0, 0.27], "lean": 0, "above": 1.2 }
+  },
   "budget": {
     "trianglesPerCharacter": 5000,
     "maxPresetTriangles": 2848,

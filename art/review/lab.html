@@ -1,0 +1,295 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Review previous actions lab</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600&family=Fredoka:wght@500;600&display=swap">
+<style>
+:root{--ink:#1d2433;--paper:#fffdf6;--sun:#f5b800;--ask:#2459b8;--wood:#B5774A;--display:'Fredoka','Trebuchet MS',sans-serif;--body:'Figtree','Segoe UI',system-ui,sans-serif}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.4 var(--body)}
+button{font:600 15px var(--display);color:var(--ink);cursor:pointer}
+button:focus-visible,input:focus-visible{outline:3px solid var(--ask);outline-offset:3px}
+.btn{min-height:44px;padding:0 14px;border:3px solid var(--ink);border-radius:12px;background:#fff}
+.btn[aria-pressed=true],.btn.primary{background:var(--sun)}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.lab{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}
+.lab label{display:flex;align-items:center;gap:6px;min-height:44px}
+.lab input[type=number]{width:60px;height:44px;border:3px solid var(--ink);border-radius:12px;font:600 15px var(--display);padding:0 8px;background:#fff;color:var(--ink)}
+.panel{border:4px solid var(--ink);border-radius:22px;box-shadow:0 7px 0 var(--ink);background:var(--ink);color:var(--ink);max-width:1400px;margin:0 auto 12px;overflow:hidden}
+.panel>header{color:#fff;padding:12px 18px;font:600 22px var(--display)}
+.scene{position:relative;overflow:hidden}
+#land{position:absolute;inset:0;width:100%;height:100%}
+.summit{position:absolute;transform:translateX(-50%);margin:0;padding:3px 12px;background:var(--paper);border:3px solid var(--ink);border-radius:10px;white-space:nowrap;font:600 15px/1.3 var(--display)}
+
+/* A signpost. Its box is the ground footprint: left and bottom are where the pole meets the trail. */
+.post{position:absolute;padding:0;border:0;background:none;border-radius:12px;text-align:left}
+.pole{position:absolute;left:50%;bottom:0;width:16px;margin-left:-8px;height:100%;background:var(--wood);border:3px solid var(--ink);border-radius:4px;transform-origin:50% calc(100% - 8px);transition:transform .55s cubic-bezier(.5,0,.6,1.35)}
+.plank{position:absolute;inset:8px 0 auto;padding:5px 9px 6px;background:var(--paper);border:3px solid var(--ink);border-radius:9px;box-shadow:0 4px 0 var(--ink);font:600 15px/1.25 var(--body);transition:transform .55s cubic-bezier(.5,0,.6,1.35),background .3s}
+.plank .words{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
+.plank .num{font:600 16px/1 var(--display)}
+.plank .mark{display:block;margin-top:2px;font:600 15px/1.25 var(--display)}
+.post:hover .plank{background:#fff}
+.post[aria-current=true] .plank{background:#fff;outline:4px solid var(--sun);outline-offset:3px}
+.post[data-hint=done] .pole,.post[data-hint=done] .plank{transform:rotate(7deg)}
+.post[data-hint=carried] .plank{transform:translateY(-9px)}
+.post[data-hint=rescoped] .plank{transform:rotate(-4deg)}
+.post[data-status=done] .pole{transform:rotate(var(--fall))}
+.post[data-status=done] .plank{transform:translateY(var(--drop)) rotate(-3deg);background:#d9f0c4}
+.post[data-status=carried] .plank{background:#ffe1e7;border-style:dashed;box-shadow:none}
+.post[data-status=carried] .words{-webkit-line-clamp:1}
+.post[data-status=rescoped] .plank{background:#ffe9b8}
+.post[data-status=rescoped] .plank.swap{animation:swap .6s cubic-bezier(.3,1.5,.5,1)}
+@keyframes swap{0%{transform:translateY(60px) rotate(24deg);opacity:0}55%{transform:translateY(-8px) rotate(-5deg);opacity:1}}
+.dust{position:absolute;width:120px;height:26px;margin:-13px 0 0 -60px;border:5px solid #FFE9B8;border-radius:50%;pointer-events:none;animation:dust .5s .3s ease-out both}
+@keyframes dust{from{transform:scale(.2);opacity:0}30%{opacity:1}to{transform:scale(1.5);opacity:0}}
+.ghost{position:absolute;left:0;top:0;margin:-52px 0 0 -22px;width:44px;height:30px;display:grid;place-items:center;background:var(--paper);border:3px solid var(--ink);border-radius:8px;font:600 16px var(--display);pointer-events:none;z-index:5}
+.flag{position:absolute;left:0;top:0;width:34px;height:56px;margin:-56px 0 0 -6px;transition:transform .4s cubic-bezier(.3,1.4,.5,1);pointer-events:none}
+.flag svg{display:block;overflow:visible}
+.flag.new svg{animation:unfurl .45s var(--wait,0s) cubic-bezier(.3,1.6,.5,1) both;transform-origin:6px 100%}
+@keyframes unfurl{from{transform:scale(0)}}
+.flag text{font:600 16px var(--display);text-anchor:middle;fill:var(--ink)}
+.walker{position:absolute;left:0;top:0;width:38px;height:42px;margin:-42px 0 0 -19px;pointer-events:none;z-index:4;transition:transform .6s cubic-bezier(.4,.1,.3,1)}
+.stone{transition:fill .5s}
+.sun{transition:transform 1s cubic-bezier(.3,1.1,.5,1)}
+
+.tray{background:var(--paper);border-top:4px solid var(--ink);border-radius:0 0 17px 17px;padding:12px 16px 16px}
+.bar{max-width:1040px;margin:0 auto;display:flex;align-items:center;gap:8px;padding-bottom:10px}
+.count{margin:0;flex:1}
+.count b{font:600 16px var(--display)}
+.nav{width:44px;padding:0;font-size:22px;line-height:1}
+.job{display:grid;grid-template-columns:minmax(0,1fr) 216px;gap:18px;align-items:start;max-width:1040px;margin:0 auto;min-height:166px}
+.job.editing{grid-template-columns:minmax(0,1fr)}
+.job h3{margin:0 0 2px;font:600 15px var(--display)}
+.text{margin:0;font:600 19px/1.3 var(--body);overflow-wrap:anywhere}
+.meta{margin:6px 0 0;overflow-wrap:anywhere}
+.choices{display:grid;gap:8px}
+.choices .btn{display:flex;align-items:center;gap:10px;min-height:48px;font-size:16px}
+.choices svg{width:24px;height:24px;flex:none}
+form{display:grid;grid-template-columns:2fr 1fr 170px;gap:10px;margin-top:12px}
+form label{display:grid;gap:4px;font-weight:600;align-content:start}
+form input{width:100%;min-width:0;height:44px;padding:0 10px;border:3px solid var(--ink);border-radius:10px;background:#fff;color:var(--ink);font:400 16px var(--body)}
+form>div{grid-column:1/-1;display:flex;gap:8px}
+.empty{max-width:520px;margin:12px auto;text-align:center;font:600 18px/1.35 var(--body)}
+.still *{animation:none!important;transition:none!important}
+@media(max-width:600px){
+ .plank{text-align:center;padding:6px 2px}.plank .words{display:none}.plank .mark svg{width:22px;height:22px}.plank .mark span{display:none}
+ .plank .num{font-size:19px}
+ .tray{padding:10px 12px 14px}.job{grid-template-columns:minmax(0,1fr);gap:12px}.text{font-size:18px}
+ .choices{grid-template-columns:repeat(3,minmax(0,1fr))}.choices .btn{flex-direction:column;justify-content:center;gap:2px;min-height:66px;padding:4px;font-size:15px}
+ form{grid-template-columns:minmax(0,1fr)}
+}
+@media(min-width:601px){.plank .mark svg{display:none}}
+@media(min-width:1000px){.plank .words{-webkit-line-clamp:3}}
+</style>
+</head>
+<body>
+<div class="panel">
+  <header>Review previous actions</header>
+  <div class="scene" id="scene">
+    <svg id="land" aria-hidden="true"></svg>
+    <p class="summit" id="summit"></p>
+    <div id="flags" aria-hidden="true"></div>
+    <div id="posts" role="group" aria-label="Signposts from last retro"></div>
+    <div id="fx" aria-hidden="true"></div>
+    <svg class="walker" id="walker" viewBox="0 0 38 42" aria-hidden="true"><g stroke="#1d2433" stroke-width="3" stroke-linejoin="round"><path d="M11 33v7M27 33v7" stroke-width="5" stroke-linecap="round"/><path d="M6 17H32V34H6Z" fill="#A57BE8"/><path d="M2 19L19 4 36 19Z" fill="#FF7EB9"/></g><circle cx="14" cy="25" r="2.6" fill="#1d2433"/><circle cx="24" cy="25" r="2.6" fill="#1d2433"/></svg>
+  </div>
+  <section class="tray">
+    <div class="bar"><p class="count" id="count" role="status"></p><button class="btn nav" id="prev" aria-label="Previous signpost">&#8249;</button><button class="btn nav" id="next" aria-label="Next signpost">&#8250;</button></div>
+    <div id="job"></div>
+  </section>
+</div>
+<div class="lab" role="group" aria-label="Lab controls">
+  <button class="btn" id="mate">Teammate marks one</button>
+  <button class="btn" id="rest">Room marks the rest</button>
+  <button class="btn" id="reset">Reset to unmarked</button>
+  <label>Actions <input id="n" type="number" min="0" max="12" value="8"></label>
+  <label><input id="locked" type="checkbox"> Another phase is open</label>
+  <label><input id="still" type="checkbox"> Reduced motion</label>
+</div>
+<script>
+const INK='#1d2433',$=id=>document.getElementById(id),ln=`stroke="${INK}" stroke-width="4" stroke-linejoin="round"`;
+const DATE=/^\d{4}-\d{2}-\d{2}$/;
+const ACTIONS=[
+ ['Write a one-page setup guide and try it on the next person who joins','Ari','2026-12-04'],
+ ['Cut the weekly sync to 25 minutes','The team','next retro'],
+ ['Agree who looks at incoming questions each day, so nobody has to guess and nothing waits overnight','Noor','2026-12-11'],
+ ['Delete the checks nobody reads','',''],
+ ['Try pairing on the first hour of any task that has been sitting for more than a week','The team','next retro'],
+ ['Show unfinished work in the Friday demo','Kit','2026-12-18'],
+ ['Keep a short list of open decisions where everyone can see it','Ari','next retro'],
+ ['Ask for feedback while the work is still a sketch','The team',''],
+ ['Put the release steps in one place','Noor','2026-12-18'],
+ ['Book a quiet afternoon every week','The team','next retro'],
+ ['Thank the people who helped us last month','Kit',''],
+ ['Rename the two folders everyone mixes up','','2026-12-11'],
+];
+/** One row per mark: its label, its icon shape and what the trail shows. */
+const MARKS={
+ open:{label:'Not marked yet',icon:''},
+ done:{label:'Done',icon:'<path d="M4 13L10 19 21 5" fill="none" stroke-width="4"/>',note:'The post is down. This one is finished.'},
+ carried:{label:'Still relevant',icon:'<path d="M5 22V3" stroke-width="3"/><path d="M6 4H20L16 9 20 14H6Z" fill="#FF6B8B" stroke-width="2.5"/>',note:'A draft flag waits at the summit.'},
+ rescoped:{label:'Re-scoped',icon:'<path d="M3 21L5 15 16 4 21 9 10 20Z" fill="#FFD84A" stroke-width="2.5"/>',note:'A draft flag with the new wording waits at the summit.'},
+};
+const icon=k=>MARKS[k].icon&&`<svg viewBox="0 0 24 24" stroke="${INK}" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">${MARKS[k].icon}</svg>`;
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c]);
+
+let S,G,said='';
+const make=n=>ACTIONS.slice(0,n).map(([text,owner,due],i)=>({id:i,text,owner,due,status:{kind:'open'}}));
+const marked=()=>S.prev.filter(p=>p.status.kind!=='open');
+const flagged=p=>p.status.kind==='carried'||p.status.kind==='rescoped';
+const words=p=>p.status.kind==='rescoped'?p.status.outcome:p.text;
+const who=p=>{const r=p.status.kind==='rescoped'?p.status:p;return`${r.owner||'No owner'} · ${r.due||'No date'}`};
+const still=()=>$('still').checked;
+const size=n=>Math.min(12,Math.max(0,+n||0));
+
+/** Lays the trail out in scene pixels: up to four posts a row, switching back as it climbs. */
+function layout(){
+ const n=S.prev.length,W=$('scene').clientWidth,phone=W<600,wide=W>=990;
+ const rows=Math.max(1,Math.ceil(n/4)),per=Math.ceil(n/rows),pitch=phone?112:wide?166:146,tall=phone?88:wide?136:116;
+ const H=(phone?286:wide?352:330)+Math.max(.35,rows-1)*pitch,inset=phone?8:wide?70:22,step=(W-inset*2)/Math.max(per,1),pw=Math.min(step-(phone?10:16),290);
+ const base=r=>H-(rows===1?78:44)-r*pitch;
+ const spots=S.prev.map((_,i)=>{const r=Math.floor(i/per),k=i%per,inRow=Math.min(per,n-r*per),off=(per-inRow)/2*step;
+  const x=r%2?W-inset-off-(k+.5)*step:inset+off+(k+.5)*step;return{x,y:base(r),r}});
+ const top=80,mid=W/2,pts=[[-30,base(0)+6]];
+ spots.forEach((s,i)=>{const b=spots[i-1];if(b&&b.r!==s.r){const e=s.r%2?W-12:12;pts.push([e,b.y-pitch*.3],[e,s.y+pitch*.3])}pts.push([s.x,s.y+4])});
+ if(!n)pts.push([mid,base(0)+4]);
+ const end=pts.at(-1),side=end[0]<mid?-1:1;
+ pts.push([mid+side*W*.36,top+(phone?96:128)],[mid+side*W*.2,top+62],[mid+side*60,top+16],[mid,top]);
+ return{n,W,H,rows,pitch,tall,pw,spots,top,mid,phone,base,pts};
+}
+/** Catmull-Rom through the points, as a path string. */
+function smooth(p){let d=`M${p[0]}`;for(let i=0;i<p.length-1;i++){const a=p[i-1]||p[i],b=p[i],c=p[i+1],e=p[i+2]||c;d+=`C${b[0]+(c[0]-a[0])/6} ${b[1]+(c[1]-a[1])/6} ${c[0]-(e[0]-b[0])/6} ${c[1]-(e[1]-b[1])/6} ${c[0]} ${c[1]}`}return d}
+const tree=(x,y,c,s=1)=>`<g transform="translate(${x} ${y}) scale(${s})"><path d="M-5 0V-24H5V0Z" fill="#8A5638" ${ln}/><path d="M-24-32L-18-54 2-64 22-52 26-32 10-20H-12Z" fill="${c}" ${ln}/></g>`;
+
+function drawLand(){
+ const{W,H,top,mid,rows,pitch,base,phone}=G,p=Math.min(Math.max(W*.16,118),190),b1=base(rows-1)-pitch*.62;
+ const edge=(y,j)=>[0,.12,.27,.41,.58,.72,.87,1].map((f,i)=>`${f*W} ${y+((i*j)%3-1)*9}`).join('L');
+ $('scene').style.height=H+'px';$('land').setAttribute('viewBox',`0 0 ${W} ${H}`);
+ $('land').innerHTML=`<defs><linearGradient id="s" x2="0" y2="1"><stop stop-color="#5493e5"/><stop offset=".6" stop-color="#FFC9AE"/></linearGradient></defs>
+ <path d="M0 0H${W}V${H}H0Z" fill="url(#s)"/><g class="sun" id="sun"><circle cx="${W*.8}" cy="80" r="62" fill="#FFF1C9" opacity=".45"/><circle cx="${W*.8}" cy="80" r="38" fill="#FFD84A"/></g>
+ <path d="M0 158H${W}V${H}H0Z" fill="#2DB3D3"/><path d="M0 170H${W}" stroke="#6EDCCF" stroke-width="5"/>
+ <path d="M${mid-W*.5} ${b1+30}L${mid-W*.33} ${top+84} ${mid-p} ${top} ${mid+p} ${top} ${mid+W*.31} ${top+74} ${mid+W*.5} ${b1+30}Z" fill="#A58BC4" ${ln}/>
+ <path d="M${mid-p*.35} ${top}L${mid-p*.7} ${b1+30}H${mid+p*.1}Z" fill="#927ab3"/>
+ <path d="M${mid-p} ${top}H${mid+p}L${mid+p+18} ${top+20} ${mid+p*.6} ${top+13} ${mid+p*.2} ${top+26} ${mid-p*.3} ${top+13} ${mid-p*.7} ${top+25} ${mid-p-18} ${top+19}Z" fill="#fff" ${ln}/>
+ ${[...Array(rows)].map((_,k)=>{const r=rows-1-k,y=base(r)-pitch*.5,c=['#78CC5C','#66C04F','#55B046'][r];return`<path d="M-9 ${y}L${edge(y,r+2)}L${W+9} ${y}V${H+9}H-9Z" fill="${c}" ${ln}/>`+(r===rows-1?tree(W*.045,y+10,'#FF7EB9',phone?.55:.8)+tree(W*.95,y+8,'#2FCFC1',phone?.6:.85)+tree(W*.89,y+4,'#FFD84A',phone?.45:.6):'')+[.2,.48,.83].map((f,i)=>`<path d="M${f*W-60} ${y+38+i*9}l50-15 64 11-28 19Z" fill="#A3D86A" opacity=".5"/>`).join('')}).join('')}
+ <path id="trail" d="${smooth(G.pts)}" fill="none"/><g id="stones"></g>`;
+ const t=$('trail'),L=t.getTotalLength();G.len=L;
+ const samples=[...Array(241)].map((_,i)=>{const q=t.getPointAtLength(L*i/240);return{x:q.x,y:q.y,at:i/240}});
+ G.spots.forEach(s=>{s.at=samples.reduce((m,q)=>Math.hypot(q.x-s.x,q.y-s.y-4)<Math.hypot(m.x-s.x,m.y-s.y-4)?q:m).at});
+ let out='';const gap=phone?25:32;
+ for(let d=gap/2;d<L-20;d+=gap){const q=t.getPointAtLength(d),z=.5+.5*Math.min(1,Math.max(0,(q.y-top)/(H-top))),i=G.spots.findIndex(s=>d/L<=s.at+.02);
+  out+=`<path class="stone" data-leg="${i}" d="M${q.x-13*z} ${q.y+2*z}L${q.x-8*z} ${q.y-5*z} ${q.x+7*z} ${q.y-6*z} ${q.x+14*z} ${q.y} ${q.x+8*z} ${q.y+6*z} ${q.x-9*z} ${q.y+6*z}Z" stroke="${INK}" stroke-width="${2.5*z}"/>`}
+ $('stones').innerHTML=out;
+}
+
+/** Full rebuild: new list, new size. Everything after that is an in-place update. */
+function build(){
+ G=layout();drawLand();$('posts').innerHTML=$('flags').innerHTML=$('fx').innerHTML='';
+ S.prev.forEach((p,i)=>{const s=G.spots[i],b=document.createElement('button');b.className='post';b.dataset.id=p.id;
+  Object.assign(b.style,{left:s.x-G.pw/2+'px',top:s.y-G.tall+'px',width:G.pw+'px',height:G.tall+'px'});
+  b.innerHTML='<span class="pole"></span><span class="plank"></span>';b.onclick=()=>select(p.id);$('posts').append(b);paint(p)});
+ $('summit').style.cssText=`left:${G.mid}px;top:${G.top+34}px`;
+ const w=$('walker');w.style.transition='none';draw();w.getBoundingClientRect();w.style.transition='';drawJob();
+}
+function paint(p){
+ const b=$('posts').children[p.id],k=p.status.kind,plank=b.lastChild;b.dataset.status=k;
+ plank.innerHTML=`<span class="words"><span class="num">${p.id+1}</span>&nbsp; ${esc(words(p))}</span><span class="mark">${G.phone?`<b class="num">${p.id+1}</b> `:''}${icon(k)}<span>${MARKS[k].label}</span></span>`;
+ b.setAttribute('aria-label',`Signpost ${p.id+1}: ${words(p)}. ${who(p)}. ${MARKS[k].label}.`);
+ b.style.setProperty('--fall',G.spots[p.id].x>G.W*.7?'-86deg':'86deg');b.style.setProperty('--drop',b.clientHeight-plank.offsetHeight-10+'px');
+}
+function draw(fresh){
+ const n=G.n,m=marked().length,f=S.prev.filter(flagged),all=m===n,gap=Math.min(40,(Math.min(Math.max(G.W*.16,118),190)*2-24)/Math.max(f.length,1));
+ document.body.classList.toggle('still',still());
+ document.querySelectorAll('.post').forEach(b=>b.setAttribute('aria-current',+b.dataset.id===S.sel));
+ document.querySelectorAll('.stone').forEach(s=>{const i=+s.dataset.leg;s.setAttribute('fill',(i<0?all:S.prev[i].status.kind!=='open')?'#FFE9B8':'#8fb56a')});
+ $('sun').style.transform=`translateY(${(1-(n?m/n:1))*110}px)`;
+ const want=new Set(f.map(p=>String(p.id)));[...$('flags').children].forEach(e=>want.has(e.dataset.id)||e.remove());
+ f.forEach((p,i)=>{let e=$('flags').querySelector(`[data-id="${p.id}"]`);
+  if(!e){e=document.createElement('div');e.className='flag';e.dataset.id=p.id;e.innerHTML=`<svg viewBox="0 0 34 56" width="34" height="56"><path d="M6 55V3" stroke="${INK}" stroke-width="7" stroke-linecap="round"/><path d="M6 55V4" stroke="#B5774A" stroke-width="2.5"/><path d="M8 5H37L32 16 37 27H8Z" fill="#ff9db1" stroke="${INK}" stroke-width="2.5" stroke-dasharray="5 3"/><text x="20" y="22">${p.id+1}</text></svg>`;
+   if(fresh===p.id){e.classList.add('new');e.style.setProperty('--wait','.9s')}$('flags').append(e)}
+  e.style.transform=`translate(${G.mid+(i-(f.length-1)/2)*gap-12}px,${G.top+2}px)`});
+ $('summit').textContent=f.length?`${f.length} draft flag${f.length>1?'s':''} for Agree actions`:'Summit';
+ const s=n&&G.spots[S.sel],wx=s?s.x+Math.min(G.pw*.36,56):G.mid-40;$('walker').style.transform=`translate(${wx}px,${s?s.y+(G.phone?32:26):G.base(0)+20}px)`;
+ $('count').innerHTML=!n?'<b>No signposts this time</b>':(all?`<b>Trail clear.</b> All ${n} marked.`:`<b>${m} of ${n}</b> signposts marked.`)+(said?` ${said}`:'');
+ $('prev').hidden=$('next').hidden=n<2;$('mate').disabled=$('rest').disabled=all||locked();
+}
+const locked=()=>$('locked').checked;
+
+/** The selected signpost up close. Rebuilt only when its own post, mark or form changes, so typing is never interrupted. */
+function drawJob(){
+ const job=$('job'),p=S.prev[S.sel];
+ if(!p){job.innerHTML='<p class="empty">No previous actions this time. The facilitator can paste last retro\'s actions from the dock.</p>';return}
+ const k=p.status.kind,form=S.forms[p.id],off=locked()?'disabled':'';
+ const choice=(kind,label)=>`<button type="button" class="btn" data-mark="${kind}" aria-pressed="${k===kind}" ${off}>${icon(kind)}${label}</button>`;
+ job.innerHTML=`<div class="job ${form?'editing':''}"><div><h3>Signpost ${p.id+1}</h3><p class="text">${esc(words(p))}</p><p class="meta">${esc(who(p))}</p>
+  ${k==='rescoped'?`<p class="meta">Was: ${esc(p.text)}, ${esc(p.owner||'no owner')}, ${esc(p.due||'no date')}</p>`:''}
+  <p class="meta"><b>${MARKS[k].label}.</b> ${MARKS[k].note||''}</p>
+  ${form?`<form><label>New wording<input name="outcome" maxlength="280" value="${esc(form.outcome)}"></label><label>Owner<input name="owner" maxlength="280" value="${esc(form.owner)}"></label><label>Due (optional)<input name="due" type="date" value="${esc(form.due)}"></label><div><button class="btn primary" data-save>Save re-scope</button><button type="button" class="btn" data-cancel>Cancel</button></div></form>`:''}</div>
+  ${form?'':`<div class="choices" role="group" aria-label="Mark signpost ${p.id+1}">${choice('done','Done')}${choice('carried','Still relevant')}${choice('rescoped','Re-scope')}</div>`}</div>`;
+ job.querySelectorAll('[data-mark]').forEach(b=>{const kind=b.dataset.mark,post=$('posts').children[p.id];
+  // A double click or a held key must not run on into the next signpost.
+  b.onclick=e=>{if(e.detail>1)return;kind==='rescoped'?openForm(p):mine(p,{kind})};
+  b.onkeydown=e=>{if(e.repeat&&(e.key==='Enter'||e.key===' '))e.preventDefault()};
+  b.onpointerenter=b.onfocus=()=>{if(p.status.kind==='open')post.dataset.hint=kind};
+  b.onpointerleave=b.onblur=()=>{delete post.dataset.hint}});
+ const f=job.querySelector('form');if(!f)return;
+ const save=f.querySelector('[data-save]'),sync=()=>{save.disabled=locked()||!form.outcome.trim()};sync();
+ f.oninput=e=>{form[e.target.name]=e.target.value;sync()};
+ f.onsubmit=e=>{e.preventDefault();if(save.disabled)return;delete S.forms[p.id];mine(p,{kind:'rescoped',outcome:form.outcome.trim(),owner:form.owner.trim(),due:form.due})};
+ const cancel=()=>{delete S.forms[p.id];drawJob();focusMark('rescoped')};
+ f.querySelector('[data-cancel]').onclick=cancel;f.onkeydown=e=>{if(e.key==='Escape')cancel()};
+}
+const focusMark=k=>$('job').querySelector(`[data-mark=${k}]`)?.focus({preventScroll:true});
+function openForm(p){
+ const r=p.status.kind==='rescoped'?p.status:{outcome:p.text,owner:p.owner,due:DATE.test(p.due)?p.due:''};
+ S.forms[p.id]={outcome:r.outcome,owner:r.owner,due:r.due};drawJob();$('job').querySelector('input').focus({preventScroll:true});
+}
+function select(id){S.sel=id;draw();drawJob()}
+/** My own mark. A first mark walks on to the next unmarked post; a changed mark stays put. */
+function mine(p,status){
+ if(locked())return;const first=p.status.kind==='open';mark(p,status);
+ if(first){const n=G.n,next=[...Array(n)].map((_,i)=>S.prev[(p.id+1+i)%n]).find(q=>q.status.kind==='open');if(next)S.sel=next.id;draw(p.id)}
+ drawJob();focusMark(status.kind);
+}
+/** What every client does when the room's state changes: no name, whoever marked it. */
+function mark(p,status){
+ const was=p.status.kind,had=flagged(p);p.status=status;said=`Signpost ${p.id+1}: ${MARKS[status.kind].label.toLowerCase()}.`;
+ const b=$('posts').children[p.id],s=G.spots[p.id];delete b.dataset.hint;paint(p);
+ $('fx').querySelectorAll(`[data-id="${p.id}"]`).forEach(e=>e.remove());
+ if(!still()){
+  if(status.kind==='done'&&was!=='done'){const d=fx('dust',p.id);d.style.left=s.x+'px';d.style.top=s.y+'px';d.onanimationend=()=>d.remove()}
+  if(status.kind==='rescoped')b.lastChild.classList.add('swap'),b.lastChild.onanimationend=e=>e.currentTarget.classList.remove('swap');
+  if(flagged(p)&&!had){const g=fx('ghost',p.id),t=$('trail');g.textContent=p.id+1;
+   const go=[...Array(25)].map((_,i)=>{const q=t.getPointAtLength(G.len*(s.at+(1-s.at)*i/24));return{transform:`translate(${q.x}px,${q.y-(i%2)*7}px) scale(${1-.35*i/24})`}});
+   g.animate(go,{duration:950,easing:'ease-in-out'}).onfinish=()=>g.remove()}
+ }
+ draw(p.id);
+}
+function fx(cls,id){const e=document.createElement('div');e.className=cls;e.dataset.id=id;$('fx').append(e);return e}
+
+function teammate(){
+ const open=S.prev.filter(p=>p.status.kind==='open'),p=open.find(q=>q.id!==S.sel)||open[0];if(!p)return false;
+ mark(p,[{kind:'done'},{kind:'carried'},{kind:'done'},{kind:'rescoped',outcome:`${p.text}, starting with one small try`,owner:p.owner||'The team',due:''}][p.id%4]);
+ if(p.id===S.sel&&!S.forms[p.id])drawJob();return true;
+}
+const step=d=>{if(G.n)select((S.sel+d+G.n)%G.n)};
+$('prev').onclick=()=>step(-1);$('next').onclick=()=>step(1);
+$('posts').onkeydown=e=>{const d={ArrowRight:1,ArrowUp:1,ArrowLeft:-1,ArrowDown:-1}[e.key];if(d){e.preventDefault();step(d);$('posts').children[S.sel].focus({preventScroll:true})}};
+$('mate').onclick=teammate;
+$('rest').onclick=()=>{const go=()=>teammate()&&marked().length<G.n&&setTimeout(go,still()?0:450);go()};
+function reset(){const n=size($('n').value);$('n').value=n;S={prev:make(n),sel:0,forms:{}};said='';build()}
+$('reset').onclick=$('n').onchange=reset;
+$('locked').onchange=()=>{draw();drawJob()};$('still').onchange=()=>draw();
+$('still').checked=matchMedia('(prefers-reduced-motion: reduce)').matches;
+let width=0;addEventListener('resize',()=>{const w=$('scene').clientWidth;if(w===width)return;width=w;const f=document.activeElement,typing=f&&f.closest('form')&&f.name;build();if(typing)$('job').querySelector(`[name=${typing}]`)?.focus({preventScroll:true})});
+
+// Opens part way through the walk.
+S={prev:make(8),sel:4,forms:{}};
+S.prev[0].status={kind:'done'};S.prev[1].status={kind:'carried'};S.prev[3].status={kind:'done'};
+S.prev[2].status={kind:'rescoped',outcome:'Take turns answering incoming questions, one day each',owner:'The team',due:'2027-01-08'};
+width=$('scene').clientWidth;build();document.fonts?.ready.then(()=>S.prev.forEach(paint));
+</script>
+</body>
+</html>

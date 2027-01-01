@@ -4,6 +4,7 @@
 import { BoxGeometry, BufferAttribute, Color, ExtrudeGeometry, Shape, type BufferGeometry } from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { PALETTE, type PaletteRole } from './palette';
+import type { Paint } from './toon';
 
 /** A box with rounded edges in its width and height, bevelled front and back. */
 export function roundedBox(w: number, h: number, d: number, radius: number): BufferGeometry {
@@ -56,8 +57,8 @@ export function archShape(halfWidth: number, wallHeight: number): Shape {
   return s;
 }
 
-/** A palette role, or a #rrggbb colour that comes from another spec (a player's house-head colour). */
-export type PartPaint = PaletteRole | `#${string}`;
+/** A palette role, 'white' for a tint to paint, or a #rrggbb colour that comes from another spec (a player's house-head colour). */
+export type PartPaint = Paint | `#${string}`;
 
 /** Geometries merged into one, each part painted its role's colour in its vertices. */
 export function paintedParts(parts: readonly (readonly [BufferGeometry, PartPaint])[]): BufferGeometry {
@@ -67,7 +68,7 @@ export function paintedParts(parts: readonly (readonly [BufferGeometry, PartPain
       const flat = g.index ? g.toNonIndexed() : g;
       flat.deleteAttribute('uv');
       const colours = new Float32Array(flat.getAttribute('position').count * 3);
-      c.set(role.startsWith('#') ? role : PALETTE[role as PaletteRole]);
+      c.set(role === 'white' ? '#ffffff' : role.startsWith('#') ? role : PALETTE[role as PaletteRole]);
       for (let i = 0; i < colours.length; i += 3) c.toArray(colours, i);
       flat.setAttribute('color', new BufferAttribute(colours, 3));
       return flat;

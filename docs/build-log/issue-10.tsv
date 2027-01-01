@@ -1,0 +1,10 @@
+ts	phase	decision	why	evidence	result
+2026-12-25T23:20:42Z	#10	start	GitHub issue 10, a bug outside tickets.md, so no blockers or gates apply	origin/main fea3a2e	started
+2026-12-25T23:21:40Z	#10	reproduced: two dev:all stacks started at once in two worktrees	2 of 5 rounds lost a room server	room log: bind(): Address already in use (os error 48)	reproduced
+2026-12-25T23:22:30Z	#10	cause: wrangler probes for a free inspector port from 9229 up, closes the probe, and workerd binds it later	control: --inspector-port 9229 with the port held gives the identical error; --inspector-port 0 beside the same holder starts	wrangler 4.147.0 getInspectorPort	confirmed
+2026-12-25T23:22:40Z	#10	--inspector-port 0 at all three wrangler dev call sites, not dev.inspector_port in wrangler.jsonc	merging wrangler.jsonc deploys the production Worker and restarts live rooms	scripts/dev-all.mjs, scripts/perf/stack.sh, server/contractHosts.ts	chosen
+2026-12-25T23:23:50Z	#10	bar 1: two stacks at once in two worktrees	15 rounds after the fix, 3 more after the rebase	dev:all ready lines	36 of 36 ready
+2026-12-25T23:26:10Z	#10	bar 3: parallel verify runs, one per worktree, need --gpu	a first pair on software GL started both stacks but timed out taking screenshots; the feature doc says two-players needs the gpu backend	verify-evidence/two-players/2026-12-25T23-53-55-953Z	3 pairs, 6 of 6 pass
+2026-12-25T23:53:00Z	#10	bar 4: adversarial review, one Opus and one Sonnet seat	Opus reproduced 2 of 9 deaths on main and 16 of 16 ready with the fix; its lifecycle runs timed out in the browser under heavy load, on main as well	review reports	no findings
+2026-12-25T23:54:00Z	#10	bar 2: typecheck, test and build on the branch rebased onto origin/main	test:contract ran before the rebase, 22 of 22	origin/main 781a8b7	1398 of 1398 tests pass
+2026-12-25T23:54:29Z	#10	done	merge bar met; the PR holds the three call sites, a comment and this log	docs/build-log/issue-10.tsv	elapsed 34m, interventions 0

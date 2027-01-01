@@ -1,20 +1,11 @@
 import { Raycaster, Vector2, type Camera, type Object3D } from 'three';
+import type { Aim, Interactable, InteractableKind } from './aimTarget';
 import type { Vec3 } from './vec3';
 
 export const INTERACTABLE_LAYER = 1;
 export const REACH = 4;
 
-export type InteractableKind = 'probe' | 'card' | 'tower' | 'notes' | 'flag' | 'signpost';
-const KINDS: ReadonlySet<string> = new Set<InteractableKind>(['probe', 'card', 'tower', 'notes', 'flag', 'signpost']);
-
-export interface Interactable {
-  readonly kind: InteractableKind;
-  readonly id: string;
-}
-
-export interface Aim extends Interactable {
-  readonly distance: number;
-}
+const KINDS: ReadonlySet<string> = new Set<InteractableKind>(['probe', 'card', 'ball', 'plane', 'tower', 'notes', 'flag', 'signpost']);
 
 export interface AimHit extends Interactable {
   readonly point: Vec3;
@@ -27,10 +18,11 @@ export function markInteractable(object: Object3D, target: Interactable): void {
 }
 
 /**
- * Tags an instanced mesh whose instances are separate interactables: instance i is ids[i].
+ * Tags an instanced mesh whose instances are separate interactables: instance i is ids[i],
+ * or nothing to aim at where that is null.
  * Set it again whenever the instances change, so the ids never drift from the matrices.
  */
-export function markInteractableInstances(mesh: Object3D, kind: InteractableKind, ids: readonly string[]): void {
+export function markInteractableInstances(mesh: Object3D, kind: InteractableKind, ids: readonly (string | null)[]): void {
   mesh.layers.enable(INTERACTABLE_LAYER);
   mesh.userData = { ...mesh.userData, kind, ids };
 }
@@ -55,17 +47,6 @@ export function pickAim(hits: readonly AimHit[], from: Vec3, reach: number): Aim
     if (distance <= reach && (!best || distance < best.distance)) best = { kind, id, distance };
   }
   return best;
-}
-
-const DISTANCE_STEP = 0.05;
-
-export function sameAim(a: Aim | null, b: Aim | null): boolean {
-  if (!a || !b) return a === b;
-  return (
-    a.kind === b.kind &&
-    a.id === b.id &&
-    Math.round(a.distance / DISTANCE_STEP) === Math.round(b.distance / DISTANCE_STEP)
-  );
 }
 
 const CENTRE = new Vector2(0, 0);

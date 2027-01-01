@@ -1,0 +1,13 @@
+ts	phase	decision	why	evidence	result
+2026-12-31T14:20:16Z	T130	start	no blockers; look option A2 picked by the maintainer. The time is the ticket commit, so the investigation and lab before it are not counted	a366efb	started
+2026-12-31T16:45:54Z	T130	return early in the foam shader wherever no foam can show	the first comparison missed the 5% limit; the foam cost 0.55 ms a frame at the beach. A noise texture and cheaper pixel sizes saved nothing worth having	3ac97e3; at most 1 in 255 of difference over 4 views and 5 moments; 0.39 ms after	fixed
+2026-12-31T16:45:54Z	T130	uncapped Metal frame rate, old against new, 6 interleaved pairs a scene	the ticket limit is 5%. Beach 3 players -6.3%, beach 12 -4.3%, horizon 3 -3.5%, horizon 12 -3.2%; draw calls equal	verify-evidence/T130/perf-mt2.jsonl; the run before the fix is perf-mt.jsonl	missed at the beach with 3 players
+2026-12-31T16:45:54Z	T130	software renderer frame rate	24 runs, one failed, standard error 4.3%, taken before 3ac97e3	verify-evidence/T130/perf-ss.jsonl	inconclusive
+2026-12-31T16:45:54Z	T130	typecheck, build, npm test	merge bar item 2	2240 unit tests	pass
+2026-12-31T16:45:54Z	T130	verify shore-foam, open-sea, sea-respawn, settings, island, whirlpool on SwiftShader and Metal	the neighbours of the sea	verify-evidence, runs from 2026-12-31T16-16 to 16-39	pass
+2026-12-31T16:45:54Z	T130	verify camera-ink on both	fails the same way on main 285505c: 13 px on Metal, 175 halo pixels on SwiftShader	verify-evidence/camera-ink	fails as on main
+2026-12-31T16:45:54Z	T130	pause	the 5% limit is missed in one scene; the maintainer decides whether to accept it or cut the look	perf row above	paused
+2026-12-31T23:04:14Z	T130	start	the maintainer answered	this thread	started
+2026-12-31T23:04:14Z	T130	accept -6.3% at the beach with 3 players and keep the flecks	the maintainer's call; cutting the flecks was estimated to land only near 5% and would leave the open sea flat	this thread	accepted
+2026-12-31T23:04:14Z	T130	adversarial review on Claude (Opus) before the last shader change	merge bar item 4	8 findings, none a blocker; all fixed but caching the bake, declined because it runs once per island load. 3ac97e3 came after it and was checked by comparing pixels	no blocker left
+2026-12-31T23:04:14Z	T130	done	criteria shown or accepted; the merge is the maintainer's	PR to follow on shoreline-foam	elapsed 146m, interventions 2

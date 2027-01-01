@@ -1,7 +1,7 @@
 // The one way state changes: fixed gates in a fixed order, then the event's row
-// from the registry. No rule logic lives here.
+// from the registry, then the caps on what came out. No rule logic lives here.
 
-import { RULES, type ActorFor, type Rule } from './rules';
+import { overfull, RULES, type ActorFor, type Rule } from './rules';
 import type {
   Actor,
   Ctx,
@@ -49,7 +49,9 @@ function step<K extends EventType>(
   if (!rule.phases.includes(state.phase)) {
     return { ok: false, error: { code: 'wrong-phase', opensIn: rule.phases } };
   }
-  return rule.run(state, event, actor, ctx);
+  const out = rule.run(state, event, actor, ctx);
+  const full = out.ok ? overfull(state, out.value, actor) : null;
+  return full === null ? out : { ok: false, error: full };
 }
 
 /** Room events come only from the room; player events only from a player. */

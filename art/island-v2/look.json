@@ -1,0 +1,341 @@
+{
+  "version": 1,
+  "name": "Big Walk bold, pushed",
+  "from": "bigwalk",
+  "chosen": "2026-12-28",
+  "release": 3,
+  "source": "art/island-v2/lab.html and layout.js are the page and the island this look was set on. Where this file and they disagree, they win and this file is the bug; check.mjs compares the layout. art/island/look.json still governs the game until T106 replaces the island.",
+  "units": "Colours are sRGB hex. Distances are metres in the game's world space (src/world/ground). Minutes are retro minutes, 0 to 60.",
+  "palette": {
+    "sand": "#FFD98A",
+    "wetSand": "#F0BE66",
+    "grassLow": "#74C658",
+    "grassMid": "#5CB548",
+    "grassHigh": "#46A03E",
+    "alpine": "#A3D86A",
+    "cliff": "#9478B8",
+    "snow": "#FFFFFF",
+    "path": "#FFE9B8",
+    "sea": "#2DB3D3",
+    "shallows": "#6EDCCF",
+    "foam": "#FFFFFF",
+    "mist": "#E6F7FF",
+    "foliage": "#4FB85A",
+    "foliageDark": "#2A8E50",
+    "trunk": "#8A5638",
+    "rock": "#8F7CA6",
+    "wood": "#B5774A",
+    "card": "#FFFDF5",
+    "flame": "#FFB31F",
+    "ember": "#FF6A2B",
+    "flag": "#FF6B8B",
+    "cave": "#2E2440",
+    "rope": "#E2C08A",
+    "lighthouse": "#FFFDF5",
+    "lighthouseTrim": "#FF6B8B",
+    "lamp": "#FFD84A",
+    "wentWell": "#4CC37A",
+    "improve": "#FF7A5C",
+    "question": "#4AA8F0",
+    "columnSun": "#FFD84A",
+    "columnPlum": "#7A4FD0",
+    "candyPink": "#FF7EB9",
+    "candyBlush": "#FFB0D6",
+    "candyPurple": "#A57BE8",
+    "candyLilac": "#C9A6F5",
+    "candyTeal": "#2FCFC1",
+    "candyMint": "#7BE8C8",
+    "candyOrange": "#FF9846",
+    "candyYellow": "#FFD84A"
+  },
+  "columns": {
+    "notes": "The five column colours. A format (src/retro/formats.ts) gives each of its columns one of these names. role is the palette role the island paints it with; board is the darker shade the flat board uses under white text, and shade the edge under that. Sun and plum were picked for telling apart under colour blindness.",
+    "green": { "role": "wentWell", "board": "#1A7A42", "shade": "#125C31" },
+    "coral": { "role": "improve", "board": "#C93F27", "shade": "#96301E" },
+    "blue": { "role": "question", "board": "#2459B8", "shade": "#1A4289" },
+    "sun": { "role": "columnSun", "board": "#6B4700", "shade": "#4F3400" },
+    "plum": { "role": "columnPlum", "board": "#4B2A8C", "shade": "#371E68" }
+  },
+  "shading": {
+    "toonSteps": 2,
+    "shadowFloor": 0.45,
+    "ambient": 1,
+    "sun": 2.1,
+    "gradientMap": [115, 255],
+    "notes": "One MeshToonMaterial-style ramp for every surface: terrain, kit pieces and the character. gradientMap is the ramp's texel values (nearest filter). ambient is the hemisphere light intensity, sun the directional light at full day."
+  },
+  "outline": {
+    "props": true,
+    "terrain": true,
+    "thickness": 0.0065,
+    "widthPx": 1.6,
+    "farWidthPx": 0.65,
+    "thinFrom": 20,
+    "thinTo": 160,
+    "colour": "#1E2430",
+    "notes": "thickness is three.js OutlineEffect's inverted-hull factor, which the lab uses. widthPx and farWidthPx are today's screen-space weights scaled by the same step, 0.006 to 0.0065; the lab does not draw them, so T106 checks them against the renders. props covers kit pieces, plants, clouds and characters; terrain covers the ground's silhouette. Water, foam, mist, sky, flames and the lamp are never outlined."
+  },
+  "sky": {
+    "dawn": { "top": "#5C8FE0", "horizon": "#FFC2A8", "sun": "#FF9E6B" },
+    "day": { "top": "#3DA9F2", "horizon": "#BDE9FA", "sun": "#FFF1C9" },
+    "golden": { "top": "#5872CF", "horizon": "#FFB066", "sun": "#FF7F3A" },
+    "fogNear": 200,
+    "fogFar": 700,
+    "sunSize": 0.016,
+    "clouds": true,
+    "keys": { "dawn": 0, "day": 30, "golden": 60 },
+    "notes": "Colours interpolate linearly dawn to day over minutes 0 to 30 and day to golden over 30 to 60. Fog colour is the horizon colour at that minute; fog runs linear from fogNear to fogFar."
+  },
+  "light": {
+    "sunPath": "t = minute / 60; elevation = 7 + 53 sin(pi t) - 4 t + 21 max(0, 2 t - 1)^2 degrees; azimuth = 140 - 200 t degrees, with direction (cos e cos a, sin e, cos e sin a).",
+    "sunIntensity": "shading.sun * (0.75 + 0.25 sin(pi t))",
+    "sunColour": "sky sun colour at that minute, mixed 35 percent toward white",
+    "hemisphere": "sky colour = zenith mixed 55 percent toward white; ground colour = horizon mixed 50 percent toward palette.grassMid"
+  },
+  "shadows": {
+    "normalBias": 0.6,
+    "notes": "In metres, for a shadow map of about 6 cm a texel. The gorge walls stand almost edge-on to the sun, and a smaller bias (0.04 before the pick) draws fine stripes of false shadow down them."
+  },
+  "terrain": {
+    "size": 560,
+    "segments": 260,
+    "notes": "A square grid of flat-shaded triangles, 2.15 m a cell, which sets how chunky the facets look. A finer grid makes smaller facets and longer snow drips, which is not the chosen look."
+  },
+  "terrainBands": [
+    { "role": "shallows", "when": "height < -1.3 (seen through the sea)" },
+    {
+      "role": "snow",
+      "when": "height > 93 and normal.y > 0.5, so snow lies on the summit and its ledges and steep faces show rock"
+    },
+    { "role": "cliff", "when": "normal.y < 0.72" },
+    { "role": "wetSand", "when": "height < 0.25" },
+    { "role": "sand", "when": "height < 1.1" },
+    { "role": "alpine", "when": "height > 44" },
+    {
+      "role": "grassLow | grassMid | grassHigh",
+      "when": "otherwise, by k = sin(0.3x) cos(0.37z): > 0.3, > -0.3, else"
+    },
+    {
+      "note": "The first rule that holds wins. height is the triangle's mean and x, z its first corner. Each triangle is flat shaded and its lightness jittered by up to 3.5 percent, shallows and snow excluded."
+    }
+  ],
+  "trees": {
+    "crowns": ["foliage", "foliageDark"],
+    "notes": "Green crowns, as rendered in the picked look: round trees below 30 m, pines above. Today's candy crowns (art/island/look.json trees) are not part of this look; the candy roles stay in the palette for the toys, the experiment flag and other props."
+  },
+  "sea": { "role": "sea", "opacity": 0.84 },
+  "river": {
+    "role": "sea",
+    "opacity": 0.88,
+    "surface": "0.4 m above the bed",
+    "points": [
+      { "x": 30, "z": -46, "bed": 27.4 },
+      { "x": 28, "z": -20, "bed": 26 },
+      { "x": 22, "z": 6, "bed": 21.8 },
+      { "x": 18, "z": 14, "bed": 9, "falls": true },
+      { "x": 8, "z": 40, "bed": 5 },
+      { "x": 6, "z": 66, "bed": 2.6 },
+      { "x": 2, "z": 104, "bed": 1.2 },
+      { "x": -8, "z": 160, "bed": 0.4 },
+      { "x": -20, "z": 250, "bed": -2 }
+    ],
+    "notes": "The bank runs on at the same slope for 3.6 m under the bed line, so the waterline stays clean. The falls' sheet stands 2 m downstream of the lip, clear of the rock."
+  },
+  "layout": {
+    "source": "layout.js",
+    "stopOrder": ["fire", "signs", "meadow", "stack", "ridge", "summit"],
+    "trailPoints": [
+      { "x": -170, "z": 150, "stop": "fire" },
+      { "x": -156, "z": 160 },
+      { "x": -140, "z": 150 },
+      { "x": -146, "z": 128 },
+      { "x": -134, "z": 108 },
+      { "x": -118, "z": 92, "stop": "signs" },
+      { "x": -98, "z": 98 },
+      { "x": -92, "z": 78 },
+      { "x": -108, "z": 62 },
+      { "x": -92, "z": 46 },
+      { "x": -70, "z": 52 },
+      { "x": -62, "z": 72 },
+      { "x": -42, "z": 66, "stop": "meadow" },
+      { "x": -24, "z": 80 },
+      { "x": -10, "z": 70, "kind": "bridge" },
+      { "x": 22, "z": 64 },
+      { "x": 34, "z": 76 },
+      { "x": 48, "z": 62, "stop": "stack" },
+      { "x": 66, "z": 70 },
+      { "x": 80, "z": 54 },
+      { "x": 72, "z": 30, "kind": "tunnel" },
+      { "x": 75, "z": -5 },
+      { "x": 58, "z": -24 },
+      { "x": 46, "z": -42 },
+      { "x": 66, "z": -36 },
+      { "x": 84, "z": -28 },
+      { "x": 104, "z": -34 },
+      { "x": 124, "z": -40 },
+      { "x": 128, "z": -58 },
+      { "x": 112, "z": -62 },
+      { "x": 96, "z": -50, "stop": "ridge" },
+      { "x": 84, "z": -64 },
+      { "x": 100, "z": -80, "arch": true },
+      { "x": 118, "z": -86 },
+      { "x": 116, "z": -104 },
+      { "x": 104, "z": -116 },
+      { "x": 112, "z": -134 },
+      { "x": 132, "z": -142 },
+      { "x": 154, "z": -136 },
+      { "x": 162, "z": -116 },
+      { "x": 156, "z": -98 },
+      { "x": 138, "z": -96 },
+      { "x": 122, "z": -100 },
+      { "x": 124, "z": -116 },
+      { "x": 146, "z": -128 },
+      { "x": 152, "z": -112 },
+      { "x": 134, "z": -108 },
+      { "x": 140, "z": -118, "stop": "summit" }
+    ],
+    "trail": {
+      "length": 1000,
+      "notes": "A uniform Catmull-Rom spline (three.js catmullrom, tension 0.5) through trailPoints, sampled every metre; stop pins a point to its stop, kind starts a bridge or tunnel span, arch marks the stone arch. Heights come from layout.js."
+    },
+    "lighthouseSpur": [
+      { "x": -134, "z": 108 },
+      { "x": -160, "z": 96 },
+      { "x": -186, "z": 70 },
+      { "x": -206, "z": 52 }
+    ]
+  },
+  "stations": {
+    "fire": {
+      "name": "Campfire",
+      "phase": "context",
+      "minutes": [0, 5],
+      "studyMinute": 2.5,
+      "stop": { "x": -170, "y": 1.4, "z": 150, "r": 12 },
+      "site": "South-west beach, with the lighthouse on its headland behind.",
+      "props": "Stone ring, log teepee and flame, four log benches, mood logs in player colours, one plain flat stone per person who has answered the health check",
+      "reference": "stations/fire.png"
+    },
+    "signs": {
+      "name": "Signposts",
+      "phase": "review",
+      "minutes": [5, 10],
+      "studyMinute": 7.5,
+      "stop": { "x": -118, "y": 10.2, "z": 92, "r": 10 },
+      "site": "Where the beach path turns uphill.",
+      "props": "One signpost per previous action: post in wood, arrow boards in card; a knocked-down post means done",
+      "reference": "stations/signs.png"
+    },
+    "meadow": {
+      "name": "Monoliths",
+      "phase": "gather",
+      "minutes": [10, 20],
+      "studyMinute": 15,
+      "stop": { "x": -42, "y": 18.6, "z": 66, "r": 24 },
+      "site": "The wide hill meadow, with the gorge and the spire beyond.",
+      "props": "One giant rounded monolith per column in its column's colour, its name on a card plaque, on a rock plinth, face-down card blocks banded in that colour",
+      "reference": "stations/meadow.png"
+    },
+    "stack": {
+      "name": "Stacking ground",
+      "phase": "cluster",
+      "minutes": [20, 30],
+      "studyMinute": 25,
+      "stop": { "x": 48, "y": 24.5, "z": 62, "r": 13 },
+      "site": "A knoll across the rope bridge, under the tunnel wall.",
+      "props": "One tower of card blocks per theme; height is the signal",
+      "reference": "stations/stack.png"
+    },
+    "ridge": {
+      "name": "Ridge",
+      "phase": "vote",
+      "minutes": [30, 50],
+      "studyMinute": 40,
+      "stop": { "x": 96, "y": 61.2, "z": -50, "r": 13 },
+      "site": "A shoulder of the massif above the tunnel.",
+      "props": "A brazier per discussed topic (flame shrinks as it burns down), pebble piles in card, the parking cave mouth in cave set into a rock, the topic sign: a card board framed in wood on two wood posts",
+      "reference": "stations/ridge.png"
+    },
+    "summit": {
+      "name": "Summit",
+      "phase": "actions",
+      "minutes": [50, 60],
+      "studyMinute": 55,
+      "stop": { "x": 140, "y": 109.7, "z": -118, "r": 9 },
+      "site": "The top of the spire. Flat ground reaches about 5 m from the centre, less than today's summit.",
+      "props": "Stone cairn, one flag per action in flag cloth and one per experiment in notched teal cloth on wood poles, a rolled cloth on the pole of each draft, a lit stone lantern per insight, the facilitator compass on a rock plinth, five numbered rating stones, a small flag held up at an action",
+      "reference": "stations/summit.png"
+    }
+  },
+  "setPieces": {
+    "switchbacks": {
+      "name": "Switchbacks to the spire",
+      "focus": { "x": 134, "z": -120 },
+      "studyMinute": 50,
+      "reference": "set-pieces/switchbacks.png",
+      "roles": { "face": "cliff", "bench": "alpine", "top": "snow", "trail": "path" },
+      "notes": "Benches cut into the spire. Between two legs the face climbs from one bench to the other in buttresses; where two legs run only 4 m apart, by (119, -100), that is a near-vertical wall. The faces are climbing shortcuts, never needed."
+    },
+    "bridge": {
+      "name": "Rope bridge and falls",
+      "from": { "x": -10.8, "y": 17.5, "z": 70.3 },
+      "to": { "x": 22.4, "y": 21.1, "z": 64.1 },
+      "falls": { "x": 20.4, "z": 9.9 },
+      "studyMinute": 25,
+      "reference": "set-pieces/bridge.png",
+      "roles": { "deck": "wood", "posts": "wood", "ropes": "rope", "water": "sea", "foam": "foam", "mist": "mist" },
+      "notes": "Planks 0.5 by 2.4 m every 0.7 m, sagging 1.1 m. The deck casts one unbroken band of shadow: shadows through the gaps read as stripes on the gorge walls."
+    },
+    "tunnel": {
+      "name": "Cave tunnel",
+      "from": { "x": 72.1, "y": 22.4, "z": 30.6 },
+      "to": { "x": 75, "y": 30.7, "z": -5.1 },
+      "studyMinute": 30,
+      "reference": "set-pieces/tunnel.png",
+      "roles": { "frame": "rock", "mouth": "cave", "lamp": "lamp", "post": "wood" },
+      "notes": "A rock frame round a dark mouth at each end, with a lantern beside it."
+    },
+    "arch": {
+      "name": "Stone arch",
+      "at": { "x": 100.3, "y": 66.8, "z": -80.2 },
+      "span": 13,
+      "studyMinute": 40,
+      "reference": "set-pieces/arch.png",
+      "roles": { "stone": "cliff" },
+      "notes": "Stands over the trail between the ridge and the spire and frames the summit."
+    },
+    "lighthouse": {
+      "name": "Lighthouse",
+      "at": { "x": -214, "y": 3, "z": 46 },
+      "height": 26,
+      "studyMinute": 10,
+      "reference": "set-pieces/lighthouse.png",
+      "roles": { "tower": "lighthouse", "trim": "lighthouseTrim", "lamp": "lamp", "base": "rock", "door": "cave" },
+      "notes": "Six bands, white and trim in turn. The ladder is inside."
+    }
+  },
+  "carriedOver": {
+    "notes": "Shapes, sizes and roles the maintainer already chose for today's island. They keep their one definition in art/island/look.json, at these paths, and move to the new island unchanged. Positions there belong to the old stops, so T106 sets new ones; at the summit everything has to fit about 5 m of flat ground. check.mjs fails if a path goes missing.",
+    "from": "art/island/look.json",
+    "paths": [
+      "stations.fire.answerStones",
+      "stations.meadow.monoliths",
+      "stations.ridge.cave",
+      "stations.ridge.sign",
+      "stations.summit.stones",
+      "stations.summit.heldFlag",
+      "stations.summit.experimentCloth",
+      "stations.summit.furled",
+      "stations.summit.lantern",
+      "throwables",
+      "shed",
+      "whirlpool",
+      "horizonIslands"
+    ]
+  },
+  "references": {
+    "island": "island.png",
+    "trail": "trail.png",
+    "sky": ["sky-00.png", "sky-30.png", "sky-60.png"]
+  }
+}

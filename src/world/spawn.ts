@@ -1,4 +1,4 @@
-import type { Point } from '../net/protocol';
+import type { Point, Pose } from '../net/protocol';
 import { isStopId, STOPS } from './ground/stops';
 
 export interface Spawn {
@@ -18,12 +18,20 @@ export const ARRIVAL_SPREAD = 4;
  */
 export function arrivalAt(stop: Point, random: () => number = Math.random): Spawn {
   if (stop.x === STOPS.fire.x && stop.z === STOPS.fire.z) return DEFAULT_SPAWN;
-  const r = ARRIVAL_SPREAD * Math.sqrt(random());
-  const a = random() * Math.PI * 2;
-  return { x: stop.x + r * Math.cos(a), z: stop.z + r * Math.sin(a), yaw: DEFAULT_SPAWN.yaw };
+  return { ...gatherSpot(stop, random), yaw: DEFAULT_SPAWN.yaw };
 }
 
-export function initialSpawn(search: string, stop: Point): Spawn {
+/** Where a gathered body stands: spread around the stop, the campfire included. */
+export function gatherSpot(stop: Point, random: () => number = Math.random): Point {
+  const r = ARRIVAL_SPREAD * Math.sqrt(random());
+  const a = random() * Math.PI * 2;
+  return { x: stop.x + r * Math.cos(a), z: stop.z + r * Math.sin(a) };
+}
+
+/** `last` is where this player already stood in the room, when the island comes back after Board only. */
+export function initialSpawn(search: string, stop: Point, last: Pose | null = null): Spawn {
+  // A body's ry is its yaw half a turn round.
+  if (last) return { x: last.x, z: last.z, yaw: Math.atan2(-Math.sin(last.ry), -Math.cos(last.ry)) };
   const arrival = arrivalAt(stop);
   if (!import.meta.env.DEV) return arrival;
   const at = new URLSearchParams(search).get('at');

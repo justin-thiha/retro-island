@@ -6,11 +6,11 @@ const logDir = new URL("docs/build-log/", root);
 const tracker = readFileSync(new URL("tickets.md", root), "utf8");
 
 const tickets = new Map();
-for (const match of tracker.matchAll(/^\| (T\d\d) \| ([^|]+) \| [^|]+ \| ([\d.]+) \| (\w+) \|/gm)) {
+for (const match of tracker.matchAll(/^\| (T\d+) \| ([^|]+) \|[^|]*\| ([\d.]+) \| (\w+) \|/gm)) {
   tickets.set(match[1], { title: match[2].trim(), estimate: Number(match[3]), cut: match[4] === "cut", hours: 0, done: false, open: null });
 }
 
-const files = existsSync(logDir) ? readdirSync(logDir).filter((name) => /^T\d\d\.tsv$/.test(name)) : [];
+const files = existsSync(logDir) ? readdirSync(logDir).filter((name) => /^T\d+\.tsv$/.test(name)) : [];
 for (const name of files) {
   const lines = readFileSync(new URL(name, logDir), "utf8").trim().split("\n");
   const head = lines[0].split("\t");

@@ -3,10 +3,12 @@
 // facilitator layout and the facilitator guide read this one pure function, so they
 // never disagree. Counts are room totals only, never per person (D5).
 
-import { slotsTaken, type Agenda } from './agenda';
+import { openSlots, type Agenda } from './agenda';
+import { totalCount } from './formats';
+import { nudgeOf } from './nudge';
 import type { PlayerView } from './project';
-import { LIMITS, finishBlockers, nextPhase } from './rules';
-import type { EventOf, Phase, PlayerEventType, ThemeId, Timer } from './types';
+import { isPlantedTodo, LIMITS, nextPhase } from './rules';
+import type { EventOf, Phase, PlayerEventType, PlayerId, ThemeId, Timer } from './types';
 
 export interface Check {
   /** Stable, for tests and data attributes. */
@@ -18,6 +20,8 @@ export interface Check {
   /** Null when there is no total to reach. */
   readonly of: number | null;
   readonly ok: boolean;
+  /** When a stepped count was last refreshed; null for a count that is always current. */
+  readonly countedAt: number | null;
 }
 
 interface PrimaryOf<K extends PlayerEventType> {
@@ -25,12 +29,10 @@ interface PrimaryOf<K extends PlayerEventType> {
   /** Complete when the view holds every field; null when the layout adds a local one. */
   readonly event: EventOf<K> | null;
   readonly label: string;
-  /** The line under the button, for an action that cannot be undone. */
+  /** The line under the button: for an action that cannot be undone, and for Finish, which can be reopened. */
   readonly irreversible: string | null;
   /** An optional step: Next stays offered beside it. */
   readonly soft: boolean;
-  /** Why the rules would refuse it now, or null. */
-  readonly disabled: string | null;
 }
 /** The one sun button. Its type always passes can(view, type). */
 export type Primary = { [K in PlayerEventType]: PrimaryOf<K> }[PlayerEventType];
@@ -38,7 +40,7 @@ export type Primary = { [K in PlayerEventType]: PrimaryOf<K> }[PlayerEventType];
 /**
  * The one timer the facilitator sees (spec rules.oneTimer). While a topic runs it is the
  * topic's timebox and +1 sends topic/extend; otherwise it is the phase timer (rules.topicTimer).
- * The layout picks the extension's ms.
+ * The layout picks the extension's ms. `leftMs` is negative once the time is up.
  */
 export type Clock =
   | { readonly of: 'topic'; readonly leftMs: number; readonly durationMs: number; readonly extend: 'topic/extend' }
@@ -49,6 +51,13 @@ export type Clock =
       readonly state: Timer['kind'];
       readonly extend: 'timer/extend';
     };
+
+/** One raised hand in the queue. Named on purpose: a queue is per person by design, so it never sits beside a card or a count. */
+export interface Hand {
+  readonly player: PlayerId;
+  readonly name: string;
+  readonly colour: string;
+}
 
 /** A tied theme the facilitator may start when the agenda leaves the pick to them. */
 export interface ThemeChoice {
@@ -64,6 +73,8 @@ interface Base {
   readonly clock: Clock | null;
   readonly say: string;
   readonly checks: readonly Check[];
+  /** The note at the fourth action or experiment (T93), which the facilitator can dismiss. Not a check: it never holds the room up. */
+  readonly nudge: string | null;
   readonly primary: Primary | null;
   /** The finished primary's label (Mood check closed, Cards revealed: 19), shown done in its slot. Null while a primary is offered or when the phase has none to finish. */
   readonly primaryDone: string | null;
@@ -71,10 +82,14 @@ interface Base {
   readonly pick: readonly ThemeChoice[];
   /** Cards written but not yet revealed (a room total, stepped every 30 seconds for other players' cards, D5). Cluster offers their reveal in the drawer. */
   readonly waiting: number;
-  /** What sits in the Next slot in actions: retro/finish in every actions state, disabled while drafts block. Null in every other phase. */
+  /** When `waiting` was last refreshed. Null in a phase that takes no cards, and before the first refresh. */
+  readonly countedAt: number | null;
+  /** What sits in the Next slot in actions: retro/finish in every actions state. Null in every other phase. */
   readonly finish: Primary | null;
   /** nextPhase(view.phase): null in actions, where Finish sits instead, and in done. */
   readonly next: Phase | null;
+  /** The hands-up queue, oldest first, while a topic runs (spec rules.handsOnlyInTopic); empty otherwise. */
+  readonly hands: readonly Hand[];
 }
 export type RunSheet = Base & Readiness;
 
@@ -92,7 +107,7 @@ export const COPY = {
     'moods/close': 'Cannot be undone. The fire shows the spread once {moodHistogramMin} or more have logged.',
     'cards/reveal': 'Cannot be undone. Cards turn face up, shuffled and unattributed.',
     'voting/close': 'Cannot be undone. Tallies become visible to everyone.',
-    'retro/finish': 'Cannot be undone. The board turns read-only and the notes print at the summit.',
+    'retro/finish': 'The board turns read-only and the notes print at the summit. You can reopen it until the room closes.',
   },
   phases: {
     context: {
@@ -107,6 +122,22 @@ export const COPY = {
       },
       primary: { label: 'Close mood check', doneLabel: 'Mood check closed' },
       pulse: '{logged}/{everyone} moods',
+      /** Not in the spec: the optional health check (T83), which closes after the moods. */
+      health: {
+        check: {
+          label: '{answered} of {everyone} answered the health check',
+          closedLabel: 'Health check closed',
+          sub: 'A total shows only for statements {moodHistogramMin} or more people scored.',
+        },
+        primary: {
+          label: 'Close health check',
+          doneLabel: 'Checks closed',
+          irreversible: 'Cannot be undone. Everyone sees the totals for each statement {moodHistogramMin} or more scored.',
+        },
+        pulse: '{answered}/{everyone} health',
+        readyLine: 'The mood and health checks are done.',
+        notReady: 'Not everyone has answered the health check ({count} to go). Moving on closes it.',
+      },
       readyLine: 'Everyone has logged a mood.',
       /** Closed before everyone logged, or with too few moods for the room to show how many. */
       closedReadyLine: 'Mood check closed.',
@@ -175,20 +206,20 @@ export const COPY = {
       },
     },
     actions: {
-      say: 'What will we do differently? Each flag needs an outcome, exactly one owner and a date.',
+      say: 'What will we do differently? A flag needs only its outcome. Owner and due are optional.',
       checks: {
         planted: { label: 'Flags planted: {planted}' },
         drafts: {
           label: 'No drafts left',
-          blockedLabel: 'Drafts not ready to plant: {blocked}',
-          sub: 'Finishing waits until every draft is planted or removed.',
+          remainingLabel: 'Drafts still on the board: {drafts}',
+          sub: 'Finishing plants each draft that has text and drops the empty ones.',
         },
         next: { label: 'Next facilitator chosen' },
       },
       primary: { noNext: { label: 'Spin for next facilitator' }, ready: { label: 'Finish retro' } },
       pulse: '{planted} flags',
-      readyLine: 'Every flag is planted.',
-      notReady: 'Drafts not ready to plant: {blocked}.',
+      readyLine: 'Everything agreed is planted.',
+      notReady: 'Drafts still on the board: {drafts}.',
     },
     done: {
       say: 'Thank everyone. Download the notes before you close the room: nothing else is kept.',
@@ -222,22 +253,21 @@ interface Facts {
   readonly everyone: number;
   readonly written: number;
   readonly loose: number;
-  readonly blocked: number;
+  readonly drafts: number;
 }
 
 function facts(view: PlayerView): Facts {
-  const others = view.pending.well + view.pending.improve + view.pending.ask;
   return {
     view,
     everyone: view.players.length,
-    written: others + view.myCards.filter((c) => c.ref.kind === 'draft').length,
+    written: totalCount(view.pending) + view.myCards.filter((c) => c.ref.kind === 'draft').length,
     loose: view.cards.filter((c) => c.theme === null).length,
-    blocked: finishBlockers(view).length,
+    drafts: view.actions.filter((a) => a.stage === 'draft').length,
   };
 }
 
-function check(id: string, label: string, done: number, of: number | null, ok: boolean, sub: string | null = null): Check {
-  return { id, label, sub, done, of, ok };
+function check(id: string, label: string, done: number, of: number | null, ok: boolean, sub: string | null = null, countedAt: number | null = null): Check {
+  return { id, label, sub, done, of, ok, countedAt };
 }
 const yesNo = (id: string, label: string, ok: boolean): Check => check(id, label, ok ? 1 : 0, 1, ok);
 
@@ -245,23 +275,22 @@ function primary<K extends PlayerEventType>(
   type: K,
   event: EventOf<K> | null,
   label: string,
-  more: { readonly soft?: boolean; readonly disabled?: string | null } = {},
+  more: { readonly soft?: boolean; readonly irreversible?: string } = {},
 ): PrimaryOf<K> {
-  const line: string | undefined = (COPY.irreversible as Partial<Record<PlayerEventType, string>>)[type];
+  const line: string | undefined = more.irreversible ?? (COPY.irreversible as Partial<Record<PlayerEventType, string>>)[type];
   return {
     type,
     event,
     label,
     irreversible: line === undefined ? null : fill(line),
     soft: more.soft ?? false,
-    disabled: more.disabled ?? null,
   };
 }
 
 const readiness = (ready: boolean, readyLine: string | null, notReady: string): Readiness =>
   ready ? { ready: true, readyLine } : { ready: false, notReady };
 
-type Row = Omit<Base, 'phase' | 'next' | 'finish' | 'clock' | 'primaryDone' | 'pick' | 'waiting'> &
+type Row = Omit<Base, 'phase' | 'nudge' | 'next' | 'finish' | 'clock' | 'primaryDone' | 'pick' | 'waiting' | 'countedAt' | 'hands'> &
   Readiness & { readonly finish?: Primary; readonly primaryDone?: string; readonly pick?: readonly ThemeChoice[] };
 
 /** One row per phase: adding a phase without a run sheet fails to compile. */
@@ -275,13 +304,32 @@ const SHEETS: { readonly [P in Phase]: (f: Facts) => Row } = {
     const missing = view.mood.kind === 'open' ? Math.max(0, everyone - view.mood.logged) : 0;
     // Once closed, the count is the histogram's, which the room withholds under its minimum.
     const logged = view.mood.kind === 'open' ? view.mood.logged : view.mood.histogram?.reduce((a, b) => a + b, 0);
-    return {
+    const row: Row = {
       say: c.say,
       pulse: logged === undefined ? null : fill(c.pulse, { logged, everyone }),
       checks: [yesNo('purpose', c.checks.purpose.label, view.purpose.trim() !== ''), moods],
       primary: view.mood.kind === 'open' ? primary('moods/close', { type: 'moods/close' }, c.primary.label) : null,
       ...(view.mood.kind === 'closed' && { primaryDone: c.primary.doneLabel }),
       ...readiness(moods.ok, logged !== undefined && logged >= everyone ? c.readyLine : c.closedReadyLine, fill(c.notReady, { count: missing })),
+    };
+    if (view.health.kind === 'off') return row;
+    const h = c.health;
+    const open = view.health.kind === 'open' ? view.health : null;
+    const health =
+      open === null
+        ? yesNo('health', h.check.closedLabel, true)
+        : check('health', fill(h.check.label, { answered: open.answered, everyone }), open.answered, everyone, open.answered >= everyone, fill(h.check.sub));
+    const closing = open !== null && row.primary === null;
+    return {
+      ...row,
+      checks: [...row.checks, health],
+      ...(closing && { pulse: fill(h.pulse, { answered: open.answered, everyone }), primary: primary('health/close', { type: 'health/close' }, h.primary.label, { irreversible: h.primary.irreversible }) }),
+      primaryDone: h.primary.doneLabel,
+      ...readiness(
+        moods.ok && health.ok,
+        h.readyLine,
+        [...(moods.ok ? [] : [fill(c.notReady, { count: missing })]), ...(open === null || health.ok ? [] : [fill(h.notReady, { count: everyone - open.answered })])].join(' '),
+      ),
     };
   },
 
@@ -317,8 +365,8 @@ const SHEETS: { readonly [P in Phase]: (f: Facts) => Row } = {
       pulse: view.batches === 0 || written > 0 ? fill(c.pulse.faceDown, { written }) : fill(c.pulse.revealed, { revealed: shown }),
       checks: [
         view.batches === 0
-          ? check('written', fill(c.checks.written.label, { written }), written, null, written >= LIMITS.revealMinCards, fill(c.checks.written.sub))
-          : check('written', fill(c.checks.written.afterRevealLabel, { written }), written, null, written === 0, fill(c.checks.written.sub)),
+          ? check('written', fill(c.checks.written.label, { written }), written, null, written >= LIMITS.revealMinCards, fill(c.checks.written.sub), view.pendingAt)
+          : check('written', fill(c.checks.written.afterRevealLabel, { written }), written, null, written === 0, fill(c.checks.written.sub), view.pendingAt),
         yesNo('revealed', c.checks.revealed.label, revealed),
       ],
       // Never a count in the label: other players' counts step every 30 seconds (D5).
@@ -397,31 +445,32 @@ const SHEETS: { readonly [P in Phase]: (f: Facts) => Row } = {
     };
   },
 
-  actions: ({ view, blocked }) => {
+  actions: ({ view, drafts }) => {
     const c = COPY.phases.actions;
-    const planted = view.actions.filter((a) => a.stage === 'planted').length;
-    const notReady = fill(c.notReady, { blocked });
+    const planted = view.actions.filter(isPlantedTodo).length;
+    // Insights included: a retro that agreed only insights is not unfinished (D21).
+    const agreed = view.actions.length - drafts;
     const chosen = view.nextFacilitator !== null;
     const canSpin = view.players.some((p) => p.present && p.id !== view.facilitator);
     return {
       say: c.say,
       pulse: fill(c.pulse, { planted }),
       checks: [
-        check('planted', fill(c.checks.planted.label, { planted }), planted, null, planted > 0),
+        check('planted', fill(c.checks.planted.label, { planted }), planted, null, agreed > 0),
         check(
           'drafts',
-          blocked === 0 ? c.checks.drafts.label : fill(c.checks.drafts.blockedLabel, { blocked }),
-          planted,
-          planted + blocked,
-          blocked === 0,
+          drafts === 0 ? c.checks.drafts.label : fill(c.checks.drafts.remainingLabel, { drafts }),
+          agreed,
+          agreed + drafts,
+          drafts === 0,
           c.checks.drafts.sub,
         ),
         yesNo('next', c.checks.next.label, chosen),
       ],
       primary: !chosen && canSpin ? primary('next/spin', { type: 'next/spin' }, c.primary.noNext.label, { soft: true }) : null,
       // The layout adds the export header the facilitator types.
-      finish: primary('retro/finish', null, c.primary.ready.label, { disabled: blocked === 0 ? null : notReady }),
-      ...readiness(blocked === 0, c.readyLine, notReady),
+      finish: primary('retro/finish', null, c.primary.ready.label),
+      ...readiness(drafts === 0, c.readyLine, fill(c.notReady, { drafts })),
     };
   },
 
@@ -440,7 +489,7 @@ function nextOnAgenda(a: Agenda, started: readonly ThemeId[]): ThemeId | 'pick' 
   if (a.kind === 'clear') return a.topics.find(fresh) ?? null;
   const sure = a.sure.find(fresh);
   if (sure !== undefined) return sure;
-  return a.slots - slotsTaken(a.tied, started) > 0 && a.tied.some(fresh) ? 'pick' : null;
+  return openSlots(a, started) > 0 && a.tied.some(fresh) ? 'pick' : null;
 }
 
 /** The tied themes not yet started, the choices of a pick. */
@@ -452,16 +501,23 @@ function tiedLeft(a: Agenda, started: readonly ThemeId[]): ThemeId[] {
 function remaining(a: Agenda, started: readonly ThemeId[]): ThemeId[] {
   const fresh = (t: ThemeId) => !started.includes(t);
   if (a.kind === 'clear') return a.topics.filter(fresh);
-  const open = Math.max(0, a.slots - slotsTaken(a.tied, started));
-  return [...a.sure.filter(fresh), ...a.tied.filter(fresh).slice(0, open)];
+  return [...a.sure.filter(fresh), ...a.tied.filter(fresh).slice(0, openSlots(a, started))];
+}
+
+function hands(view: PlayerView): Hand[] {
+  if (view.topic === null) return [];
+  return view.hands.flatMap((id) => {
+    const p = view.players.find((q) => q.id === id);
+    return p === undefined ? [] : [{ player: id, name: p.name, colour: p.colour }];
+  });
 }
 
 function clock(view: PlayerView, now: number): Clock | null {
   if (view.phase === 'done') return null;
   const t = view.topic;
-  if (t !== null) return { of: 'topic', leftMs: Math.max(0, t.endsAt - now), durationMs: t.durationMs, extend: 'topic/extend' };
+  if (t !== null) return { of: 'topic', leftMs: t.endsAt - now, durationMs: t.durationMs, extend: 'topic/extend' };
   const timer = view.timer;
-  const leftMs = timer.kind === 'running' ? Math.max(0, timer.endsAt - now) : timer.kind === 'paused' ? timer.remainingMs : timer.durationMs;
+  const leftMs = timer.kind === 'running' ? timer.endsAt - now : timer.kind === 'paused' ? timer.remainingMs : timer.durationMs;
   return { of: 'phase', leftMs, durationMs: timer.durationMs, state: timer.kind, extend: 'timer/extend' };
 }
 
@@ -473,5 +529,5 @@ function clock(view: PlayerView, now: number): Clock | null {
 export function runSheet(view: PlayerView, now: number): RunSheet {
   const f = facts(view);
   const { finish = null, primaryDone = null, pick = [], ...row } = SHEETS[view.phase](f);
-  return { phase: view.phase, next: nextPhase(view.phase), clock: clock(view, now), finish, primaryDone, pick, waiting: f.written, ...row };
+  return { phase: view.phase, next: nextPhase(view.phase), clock: clock(view, now), finish, primaryDone, pick, waiting: f.written, countedAt: view.pendingAt, hands: hands(view), nudge: nudgeOf(view), ...row };
 }

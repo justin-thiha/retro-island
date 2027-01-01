@@ -29,6 +29,8 @@
     "wentWell": "#4CC37A",
     "improve": "#FF7A5C",
     "question": "#4AA8F0",
+    "columnSun": "#FFD84A",
+    "columnPlum": "#7A4FD0",
     "candyPink": "#FF7EB9",
     "candyBlush": "#FFB0D6",
     "candyPurple": "#A57BE8",
@@ -37,6 +39,14 @@
     "candyMint": "#7BE8C8",
     "candyOrange": "#FF9846",
     "candyYellow": "#FFD84A"
+  },
+  "columns": {
+    "notes": "The five column colours. A format (src/retro/formats.ts) gives each of its columns one of these names. role is the palette role the island paints it with; board is the darker shade the flat board uses under white text, and shade the edge under that. Sun and plum were picked for telling apart under colour blindness.",
+    "green": { "role": "wentWell", "board": "#1A7A42", "shade": "#125C31" },
+    "coral": { "role": "improve", "board": "#C93F27", "shade": "#96301E" },
+    "blue": { "role": "question", "board": "#2459B8", "shade": "#1A4289" },
+    "sun": { "role": "columnSun", "board": "#6B4700", "shade": "#4F3400" },
+    "plum": { "role": "columnPlum", "board": "#4B2A8C", "shade": "#371E68" }
   },
   "shading": {
     "toonSteps": 2,
@@ -88,7 +98,7 @@
     "notes": "Colours interpolate linearly dawn to day over minutes 0 to 30 and day to golden over 30 to 60. Fog colour is the horizon colour at that minute; fog runs linear from fogNear to fogFar."
   },
   "light": {
-    "sunPath": "t = minute / 60; elevation = 7 + 53 sin(pi t) - 4 t degrees; azimuth = 140 - 200 t degrees, with direction (cos e cos a, sin e, cos e sin a). The sun rises over the beach and sets beyond the summit side.",
+    "sunPath": "t = minute / 60; elevation = 7 + 53 sin(pi t) - 4 t + 21 max(0, 2 t - 1)^2 degrees; azimuth = 140 - 200 t degrees, with direction (cos e cos a, sin e, cos e sin a). The sun rises over the beach and ends at 24 degrees beyond the summit side, high enough to clear the mountain from the campfire, signposts and meadow.",
     "sunIntensity": "shading.sun * (0.75 + 0.25 sin(pi t))",
     "sunColour": "sky sun colour at that minute, mixed 35 percent toward white",
     "hemisphere": "sky colour = zenith mixed 55 percent toward white; ground colour = horizon mixed 50 percent toward palette.grassMid"
@@ -137,11 +147,24 @@
       "candyOrange",
       "candyYellow"
     ],
-    "notes": "Every tree's crown (round and pine alike) takes one of these palette roles, picked per tree by a seeded draw, so the island always grows the same candy forest. Trunks stay trunk. Per tree kind the trunks are one instanced draw and the crowns another, tinted per tree by an instance colour, under the same toon ramp and ink as every prop."
+    "notes": "Every tree's crown (round and pine alike) takes one of these palette roles, picked per tree by a seeded draw, so the island always grows the same candy forest. Trunks stay trunk. The forest is baked into the island's one scenery mesh with each crown's colour in its vertices, under the same toon ramp and ink as every prop."
   },
   "sea": {
     "role": "sea",
-    "opacity": 0.84
+    "opacity": 0.84,
+    "foam": {
+      "notes": "Option A2 of art/island/water/lab.html (T130). A rim at the drawn waterline and a line that rolls in to it from three widths out, with flat flecks beyond. width is metres, speed scales the foam's clock, noiseScale is noise cells per metre, flecks the share of cells that hold one, opacity the foam's own. rim is its share of width at the lowest noise and what the highest adds. line rolls in from reach widths out at rate a unit of the clock, thick (a share of that reach) where it lands, broken where noise is under breaks. A fleck lives in a cell metres wide, radius metres at most, squash times as long as it is broad, drifting by drift cells and renewed renew times a unit of the clock. whirlpoolFade is the metres off the whirlpool's rim where the line and flecks start and stop fading.",
+      "role": "snow",
+      "width": 1.2,
+      "speed": 0.6,
+      "noiseScale": 0.35,
+      "flecks": 0.25,
+      "opacity": 0.95,
+      "rim": [0.4, 0.45],
+      "line": { "reach": 3, "rate": 0.35, "thick": 0.16, "breaks": 0.3 },
+      "fleck": { "cell": 4, "radius": 0.5, "squash": 1.8, "drift": [0.18, 0.07], "renew": 0.08 },
+      "whirlpoolFade": [1, 2.5]
+    }
   },
   "horizonIslands": {
     "notes": "Low-poly islands on the horizon, beyond the main island's terrain square (every footprint stays outside |x| and |z| of 142). Each is a rounded cone of the terrain heightfield, peak metres above the sea plane at its centre, falling to the sea floor at r, painted with the same terrainBands and outlined like the terrain. trees is how many round trees grow on it. They are always visible; the sea only lets players swim out to them once the retro reaches the summit.",
@@ -215,6 +238,33 @@
     "trim": "card",
     "footing": "rock"
   },
+  "throwables": {
+    "notes": "The beach ball, the paper plane and the crate the planes come from (T70), in metres. The ball is a smooth sphere of equal panels round its axis, with a cap over each pole capAngle radians wide. The plane is folded from closed sheets thickness thick, its nose along +z: two wings rising dihedral at the tips, a keel below and a stripe along the fold in the accent. pile is the crate at the campfire: r metres from the stop at angle radians, its planes in two rows, nose up, gap apart. Every plane looks the same.",
+    "ball": {
+      "diameter": 0.8,
+      "panels": ["candyPink", "card", "candyYellow", "card", "candyTeal", "card"],
+      "caps": "card",
+      "capAngle": 0.3
+    },
+    "plane": {
+      "length": 0.75,
+      "span": 0.68,
+      "dihedral": 0.09,
+      "keel": 0.17,
+      "thickness": 0.036,
+      "stripe": 0.1,
+      "body": "card",
+      "accent": "candyOrange"
+    },
+    "pile": {
+      "planes": 16,
+      "r": 3.3,
+      "angle": 1.185,
+      "height": 0.42,
+      "gap": 0.15,
+      "wood": "wood"
+    }
+  },
   "stations": {
     "fire": {
       "name": "Campfire",
@@ -225,7 +275,16 @@
       ],
       "studyMinute": 2.5,
       "reference": "stations/fire.png",
-      "props": "Stone ring, log teepee and flame, four log benches, mood logs in player colours"
+      "props": "Stone ring, log teepee and flame, four log benches, mood logs in player colours, one plain flat stone per person who has answered the health check",
+      "answerStones": {
+        "notes": "One stone per person who has scored at least one health check statement, in metres and a palette role, on a ring between the fire and the benches. Stone n stands at `start` plus n times `step` degrees from +x towards +z, up to `most`. Every stone is the same and the ring always fills in the same order, so a stone says nothing about who answered or what. `size` is half extents, long side along the ring.",
+        "r": 2.2,
+        "start": 100,
+        "step": 15,
+        "most": 24,
+        "size": [0.24, 0.13, 0.2],
+        "role": "rock"
+      }
     },
     "signs": {
       "name": "Signposts",
@@ -247,7 +306,25 @@
       ],
       "studyMinute": 15.0,
       "reference": "stations/meadow.png",
-      "props": "Three giant rounded monoliths in wentWell, improve and question on rock plinths, face-down card blocks banded in their colour"
+      "props": "One giant rounded monolith per column in its column's colour, its name on a card plaque, on a rock plinth, face-down card blocks banded in that colour",
+      "references": {
+        "4": "stations/meadow-4.png",
+        "5": "stations/meadow-5.png"
+      },
+      "monoliths": {
+        "notes": "In metres, in the meadow's own frame: turned yaw radians, x across and z toward the approaching player. layouts holds one arc per column count: row is cards per row in front, spots each stone's [x, z, height]. A stone turns a further -fan radians per 10.5 m of x, and stands sink into the ground. The plaque's middle is below metres under the stone's top edge as measured from the ground, its text in the outline ink.",
+        "yaw": -0.87,
+        "fan": 0.25,
+        "width": 3.6,
+        "depth": 2,
+        "sink": 0.4,
+        "layouts": {
+          "3": { "row": 4, "spots": [[-10.5, -4.5, 8], [0, -7.5, 9], [10.5, -4.5, 7.5]] },
+          "4": { "row": 4, "spots": [[-12, -4.5, 8], [-4, -6.5, 9], [4, -6.5, 8.5], [12, -4.5, 7.5]] },
+          "5": { "row": 3, "spots": [[-13.4, -4.2, 8], [-6.7, -5.4, 8.5], [0, -6, 9], [6.7, -5.4, 8], [13.4, -4.2, 7.5]] }
+        },
+        "plaque": { "width": 3, "height": 1.05, "depth": 0.16, "below": 2, "role": "card" }
+      }
     },
     "stack": {
       "name": "Stacking ground",
@@ -269,7 +346,7 @@
       ],
       "studyMinute": 40.0,
       "reference": "stations/ridge.png",
-      "props": "A brazier per discussed topic (flame shrinks as it burns down), pebble piles in card, the parking cave mouth in cave set into a rock",
+      "props": "A brazier per discussed topic (flame shrinks as it burns down), pebble piles in card, the parking cave mouth in cave set into a rock, the topic sign: a card board framed in wood on two wood posts",
       "cave": {
         "notes": "The parking cave rock, in metres from the ridge stop: its centre beside the trail on the side away from the crystal, its mouth (yaw radians, facing +z when 0) turned to the trail, its kit scale, and the radius it blocks. Benches that would stand inside it are left out.",
         "x": -6.1,
@@ -281,6 +358,28 @@
           6.5
         ],
         "r": 3.4
+      },
+      "sign": {
+        "notes": "The topic sign, in metres from the ridge stop: beside the trail's flat ground on the side toward the crystal, clear of the towers, their braziers and the benches, turned to the middle of the ridge where people stand to talk (yaw radians, facing +z when 0). A card board framed in wood between two wood posts; `base` is the board's bottom edge above the ground at the sign's middle, `post.height` the posts' tops, and each post's foot follows the ground under it. It shows the running topic's name and note in the outline ink, and is blank otherwise. It blocks walking along its width.",
+        "x": 8,
+        "z": 5,
+        "yaw": -1.7,
+        "board": {
+          "width": 4.2,
+          "height": 2.5,
+          "depth": 0.14,
+          "base": 1
+        },
+        "frame": 0.12,
+        "post": {
+          "width": 0.24,
+          "height": 3.8
+        },
+        "roles": {
+          "board": "card",
+          "frame": "wood",
+          "post": "wood"
+        }
       }
     },
     "summit": {
@@ -292,12 +391,68 @@
       ],
       "studyMinute": 55.0,
       "reference": "stations/summit.png",
-      "props": "Stone cairn, one flag per action in flag cloth on wood poles, the facilitator compass on a rock plinth"
+      "references": { "outcomes": "stations/summit-outcomes.png", "full": "stations/summit-full.png", "drafts": "stations/summit-drafts.png" },
+      "props": "Stone cairn, one flag per action in flag cloth and one per experiment in notched teal cloth on wood poles, a rolled cloth on the pole of each draft, a lit stone lantern per insight, the facilitator compass on a rock plinth, five numbered rating stones, a small flag held up at an action",
+      "stones": {
+        "notes": "Five stepping stones for rating the retro, in metres and palette roles, on an arc round the summit's centre: the first at `start` degrees from +x towards +z, then every `step`. Each number reads from the centre. The order of the numbers is the viewer's own, and `chosen` is the one they stood on. They are drawn only while the rating is open.",
+        "r": 5.8,
+        "start": -5.5,
+        "step": 14,
+        "radius": 0.5,
+        "height": 0.5,
+        "lip": 0.08,
+        "digit": 0.72,
+        "roles": {
+          "stone": "path",
+          "chosen": "flag"
+        }
+      },
+      "heldFlag": {
+        "notes": "The flag a player holds up while they stand at an action's flag, in metres and palette roles, measured from the grip. `digit` is the number's height on the cloth, drawn only on the holder's own screen. `above` is the pole in first person; a body holds a taller one, `hold.flag.above` in art/house-head/spec.json.",
+        "pole": {
+          "below": 0.22,
+          "above": 0.68,
+          "radius": 0.025
+        },
+        "cloth": {
+          "width": 0.5,
+          "height": 0.34,
+          "depth": 0.03
+        },
+        "digit": 0.3,
+        "roles": {
+          "pole": "wood",
+          "cloth": "flag"
+        }
+      },
+      "experimentCloth": {
+        "notes": "The cloth on an experiment's flag (T90), in metres and palette roles, on the same pole as an action's and with its middle at `height` above the ground. `outline` starts at the pole: a notched tail, so the shape tells the two kinds apart as well as the colour. The stripe is a slab `x` out from the pole.",
+        "height": 2.35,
+        "depth": 0.06,
+        "outline": [[0, -0.35], [1.2, -0.35], [0.85, 0], [1.2, 0.35], [0, 0.35]],
+        "stripe": { "x": 0.3, "width": 0.16, "height": 0.71, "depth": 0.08 },
+        "roles": { "cloth": "candyTeal", "stripe": "card" }
+      },
+      "furled": {
+        "notes": "A draft's flag (T93): the cloth of its kind rolled at the pole. `scale` is the cloth's own scale measured from the pole: along its length, its height, its thickness. Planting it opens the cloth to 1 on the spring in art/motion/motion.json. A draft insight shows nothing until it is lit.",
+        "scale": [0.2, 1, 3]
+      },
+      "lantern": {
+        "notes": "The stone lantern an insight lights (T90), in metres and palette roles. `stone` and `light` are six-sided tubes: top radius, bottom radius, height, and the middle's height above the ground. Six bars stand round the light. `layout` keeps the walk up clear: lanterns stand in rows on the rim outside the flags, one each side of the trail in turn. The first pair is `start` degrees either side of the line back down the trail, the next pairs `step` degrees further out, and after `perSide` pairs a new row starts `row` metres further from the centre. A lantern sits as low as the ground under its outer foot, since the rim falls away.",
+        "sides": 6,
+        "stone": [[0.26, 0.34, 0.2, 0.06], [0.12, 0.16, 0.34, 0.32], [0.3, 0.22, 0.1, 0.52], [0.06, 0.42, 0.24, 0.98], [0.05, 0.08, 0.1, 1.13]],
+        "light": [[0.2, 0.2, 0.32, 0.72]],
+        "bars": { "r": 0.21, "y": 0.72, "width": 0.045, "height": 0.33 },
+        "foot": 0.34,
+        "layout": { "r": 7, "start": 20, "step": 9, "perSide": 6, "row": 1.1 },
+        "roles": { "stone": "rock", "light": "flame", "bars": "trunk" }
+      }
     }
   },
   "references": {
     "island": "island.png",
     "trail": "trail.png",
+    "throwables": "throwables.png",
     "sky": [
       "sky-00.png",
       "sky-30.png",

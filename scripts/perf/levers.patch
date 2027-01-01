@@ -1,30 +1,16 @@
-diff --git a/src/app/App.tsx b/src/app/App.tsx
-index ffd2009..01fd15e 100644
---- a/src/app/App.tsx
-+++ b/src/app/App.tsx
-@@ -1,5 +1,6 @@
- import { useCallback, useEffect, useRef, useState } from 'react';
- import { Canvas } from '@react-three/fiber';
-+import { PF } from '../perfFlags';
- import { Board } from '../board/Board';
- import { World } from '../world/World';
- import { ShaderWarmup } from '../world/ShaderWarmup';
-@@ -199,11 +200,14 @@ function Island({
-     <>
-       <Canvas
-         camera={{ near: 0.15, far: 800 }}
--        shadows="percentage"
-+        shadows={PF.shadow ? 'percentage' : false}
-+        dpr={PF.dpr ?? [1, 2]}
-+        gl={{ antialias: PF.aa }}
-         flat
-         frameloop={warm ? 'always' : 'never'}
-         onCreated={({ gl }) => {
-           gl.domElement.tabIndex = 0;
-+          (window as any).__gl = gl;
-           setCanvas(gl.domElement);
-         }}
-       >
+diff --git a/src/app/clientStore.ts b/src/app/clientStore.ts
+index dfacc98..1a25534 100644
+--- a/src/app/clientStore.ts
++++ b/src/app/clientStore.ts
+@@ -124,7 +124,7 @@ type Running = Pick<QualityState, 'choice' | 'step' | 'players'>;
+ function withRecipe(running: Running, last: Pick<QualityState, 'recipe' | 'crowd'> | null): QualityState {
+   const q = { ...running, crowd: last && running.step >= 3 ? Math.max(last.crowd, running.players) : running.players };
+   if (q.choice === 'board') return { ...q, recipe: null };
+-  const next = { ...recipe(q.choice, q.step, q.crowd), ...(import.meta.env.DEV ? perfOverrides(search()) : {}) };
++  const next = { ...recipe(q.choice, q.step, q.crowd), ...(true ? perfOverrides(search()) : {}) };
+   return { ...q, recipe: last?.recipe && sameRecipe(last.recipe, next) ? last.recipe : next };
+ }
+ 
 diff --git a/src/app/main.tsx b/src/app/main.tsx
 index 591d6ff..43c30b7 100644
 --- a/src/app/main.tsx
@@ -38,13 +24,26 @@ index 591d6ff..43c30b7 100644
    void Promise.all([import('react-dom/client'), import('../world/character/CharacterLab')]).then(([{ createRoot }, { CharacterLab }]) => createRoot(el).render(<CharacterLab />));
  } else {
    mountRetroIsland(el);
+diff --git a/src/app/sound.ts b/src/app/sound.ts
+index 0044758..85f4d9b 100644
+--- a/src/app/sound.ts
++++ b/src/app/sound.ts
+@@ -79,7 +79,7 @@ export function play(sting: Sting, { step, delayS = 0 }: { step?: number; delayS
+   if (!free(sting, at)) return false;
+   busy = { sting, until: Math.max(busy?.until ?? 0, at + STING_S[sting]) };
+   SYNTH[sting](mixer, at, step ?? 0);
+-  if (import.meta.env.DEV) (window.__stings ??= []).push({ sting, ...(step !== undefined && { step }), at });
++  if (true) (window.__stings ??= []).push({ sting, ...(step !== undefined && { step }), at });
+   return true;
+ }
+ 
 diff --git a/src/app/useInputMode.ts b/src/app/useInputMode.ts
-index 75947f9..c3dbe48 100644
+index ff553e9..ced6e5c 100644
 --- a/src/app/useInputMode.ts
 +++ b/src/app/useInputMode.ts
-@@ -67,7 +67,7 @@ export function useInputMode(canvas: HTMLCanvasElement | null) {
+@@ -68,7 +68,7 @@ export function useInputMode(canvas: HTMLCanvasElement | null) {
      document.addEventListener('keydown', onKeyDown);
-     canvas.addEventListener('click', onCanvasClick);
+     canvas?.addEventListener('click', onCanvasClick);
      const unsubscribe = store.subscribe(reconcile);
 -    if (import.meta.env.DEV) window.__input = () => store.getState().input;
 +    if (true) window.__input = () => store.getState().input;
@@ -52,10 +51,10 @@ index 75947f9..c3dbe48 100644
        document.removeEventListener('pointerlockchange', onLockChange);
        document.removeEventListener('pointerlockerror', onLockError);
 diff --git a/src/net/room.ts b/src/net/room.ts
-index 4d3d43e..824bfe0 100644
+index 4c39999..b56ad79 100644
 --- a/src/net/room.ts
 +++ b/src/net/room.ts
-@@ -313,8 +313,8 @@ export function joinRoom({ host, roomId, identity, facToken: token, onClaimRejec
+@@ -374,8 +374,8 @@ export function joinRoom({ host, roomId, identity, facToken: token, resume, onCl
        listeners.clear();
        teleportListeners.clear();
        launchListeners.clear();
@@ -66,7 +65,7 @@ index 4d3d43e..824bfe0 100644
      },
    };
  
-@@ -339,7 +339,7 @@ export function joinRoom({ host, roomId, identity, facToken: token, onClaimRejec
+@@ -408,7 +408,7 @@ export function joinRoom({ host, roomId, identity, facToken: token, resume, onCl
      view: () => remote?.view() ?? null,
      dispatch: (event) => remote?.dispatch(event) ?? Promise.resolve({ code: 'offline' }),
    };
@@ -77,21 +76,20 @@ index 4d3d43e..824bfe0 100644
    }
 diff --git a/src/perfFlags.ts b/src/perfFlags.ts
 new file mode 100644
-index 0000000..9a35b81
+index 0000000..1dbd9d5
 --- /dev/null
 +++ b/src/perfFlags.ts
-@@ -0,0 +1,24 @@
-+// Lever toggles read from the page URL (for example ?shadow=0&dpr=1), for a scratch build only:
+@@ -0,0 +1,29 @@
++// Lever toggles read from the page URL (for example ?smap=512&sea=0), for a scratch build only. The levers
++// a tier uses (dpr, aa, shadow, ink, smoke, tags, hz) are the app's own: perfOverrides in src/app/quality.ts.
 +// patch.mjs copies this into the scratch copy's src/. Never imported by the app.
++import { Material } from 'three';
++
 +const q = new URLSearchParams(window.location.search);
 +const on = (k: string) => q.get(k) !== '0';
 +export const PF = {
-+  dpr: q.has('dpr') ? Number(q.get('dpr')) : undefined,
-+  aa: on('aa'),
-+  shadow: on('shadow'),
 +  smap: q.has('smap') ? Number(q.get('smap')) : 2048,
 +  shadowEvery: q.has('shadowEvery') ? Number(q.get('shadowEvery')) : 1,
-+  ink: on('ink'),
 +  horizon: on('horizon'),
 +  sea: on('sea'),
 +  clouds: on('clouds'),
@@ -99,14 +97,20 @@ index 0000000..9a35b81
 +  remote: on('remote'),
 +  stations: on('stations'),
 +  count: q.get('count') === '1',
-+  cull: q.get('cull') === '1',
-+  tags: on('tags'),
-+  smoke: on('smoke'),
 +  aim: on('aim'),
 +};
 +(window as any).__PF = PF;
++
++// three.js asks a material for its cache key once each time it re-resolves that material's program, which is
++// the main-thread cost of sharing one material between mesh types. measure.mjs reads the count.
++const cacheKey = Material.prototype.customProgramCacheKey;
++Material.prototype.customProgramCacheKey = function () {
++  const w = (window as any).__fw;
++  if (w) w.resolves++;
++  return cacheKey.call(this);
++};
 diff --git a/src/world/AimRay.tsx b/src/world/AimRay.tsx
-index d92b0c1..e357945 100644
+index 13d2249..3c18313 100644
 --- a/src/world/AimRay.tsx
 +++ b/src/world/AimRay.tsx
 @@ -1,3 +1,4 @@
@@ -114,7 +118,7 @@ index d92b0c1..e357945 100644
  import { useEffect, useRef, type RefObject } from 'react';
  import { useFrame, useThree } from '@react-three/fiber';
  import { useClientStore } from '../app/clientStore';
-@@ -18,7 +19,7 @@ export function AimRay({ player }: { player: RefObject<PlayerState> }) {
+@@ -19,7 +20,7 @@ export function AimRay({ player }: { player: RefObject<PlayerState> }) {
    const scene = useThree((s) => s.scene);
  
    useEffect(() => {
@@ -123,15 +127,48 @@ index d92b0c1..e357945 100644
      window.__aim = () => useClientStore.getState().aim;
      return () => {
        delete window.__aim;
-@@ -26,7 +27,7 @@ export function AimRay({ player }: { player: RefObject<PlayerState> }) {
-   }, []);
- 
+@@ -29,7 +30,7 @@ export function AimRay({ player }: { player: RefObject<PlayerState> }) {
    useFrame(() => {
+     // The camera is at the facilitator, or on its way back, so its sights are not this player's (T86).
+     if (useClientStore.getState().cameraAway) return useClientStore.getState().setAim(null);
 -    useClientStore.getState().setAim(castAim(raycaster, camera, scene, eyeOf(player.current.position)));
 +    if (PF.aim) useClientStore.getState().setAim(castAim(raycaster, camera, scene, eyeOf(player.current.position)));
    });
  
    return null;
+diff --git a/src/world/IslandView.tsx b/src/world/IslandView.tsx
+index 045c9a4..9cbd611 100644
+--- a/src/world/IslandView.tsx
++++ b/src/world/IslandView.tsx
+@@ -59,6 +59,7 @@ export function IslandView({ recipe, onCanvas, ...world }: IslandViewProps) {
+         frameloop={!drawing ? 'never' : recipe.frameHz === null ? 'always' : 'demand'}
+         onCreated={({ gl }) => {
+           gl.domElement.tabIndex = 0;
++            (window as any).__gl = gl;
+           setCanvas(gl.domElement);
+         }}
+       >
+diff --git a/src/world/Scenery.tsx b/src/world/Scenery.tsx
+index 45e2a8e..ca9a0f0 100644
+--- a/src/world/Scenery.tsx
++++ b/src/world/Scenery.tsx
+@@ -6,6 +6,7 @@ import type { IslandScatter } from './ground/island';
+ import { shedProp } from './ground/Shed';
+ import { scatterProps } from './ground/Terrain';
+ import { useKit } from './look/kit';
++import { PF } from '../perfFlags';
+ import { bakeProps, type Prop } from './look/scenery';
+ import { toonMaterial } from './look/toon';
+ import { plinthProp, socketProp } from './stations/CrystalStation';
+@@ -47,7 +48,7 @@ export function Scenery({ ground, island, format }: { ground: Ground; island: Is
+     () =>
+       bakeProps(
+         [
+-          ...scatterProps(island),
++          ...(PF.scatter ? scatterProps(island) : []),
+           shedProp(island.shed),
+           ...stationProps(JSON.parse(said) as Format | null, ground),
+         ],
 diff --git a/src/world/WhirlpoolTracker.tsx b/src/world/WhirlpoolTracker.tsx
 index 32df742..d8460f1 100644
 --- a/src/world/WhirlpoolTracker.tsx
@@ -146,36 +183,36 @@ index 32df742..d8460f1 100644
      return () => {
        delete window.__whirlpool;
 diff --git a/src/world/World.tsx b/src/world/World.tsx
-index 4e6733e..b151abe 100644
+index 3a3f4d7..485e8b4 100644
 --- a/src/world/World.tsx
 +++ b/src/world/World.tsx
-@@ -12,6 +12,7 @@ import type { Ground } from './ground/ground';
+@@ -15,6 +15,7 @@ import type { Ground } from './ground/ground';
  import { islandGround, ISLAND } from './ground/island';
  import { Terrain } from './ground/Terrain';
  import { InkHull } from './look/InkHull';
 +import { PF } from '../perfFlags';
+ import { Scenery } from './Scenery';
  import { SkyAndLight } from './look/SkyAndLight';
  import { StudyCamera } from './look/StudyCamera';
- import { spawnAt } from './player/controller';
-@@ -236,7 +237,7 @@ function notesState(sheet: Object3D): NonNullable<WorldDevSnapshot['notes']> {
- function useWorldDevHook(fx: RefObject<{ teleports: number; horns: number; yanks: number }>) {
-   const scene = useThree((s) => s.scene);
+@@ -342,7 +343,7 @@ function useWorldDevHook(fx: RefObject<{ teleports: number; horns: number }>) {
+   const camera = useThree((s) => s.camera);
+   const gl = useThree((s) => s.gl);
    useEffect(() => {
 -    if (!import.meta.env.DEV) return;
 +    if (!true) return;
      window.__world = () => {
        const count = (name: string) => (scene.getObjectByName(name) as InstancedMesh | undefined)?.count ?? 0;
        const beam = scene.getObjectByName('beacon');
-@@ -295,7 +296,7 @@ export function World({ fade, room, colour, name, spawn: stop, onDive }: WorldPr
+@@ -415,7 +416,7 @@ export function World({ fade, room, recipe, colour, name, spawn: stop, onDive }:
    const teleportedAt = useRef<number | null>(null);
    const motion = useRef<Motion>(STILL);
-   const fx = useRef({ teleports: 0, horns: 0, yanks: 0 });
+   const fx = useRef({ teleports: 0, horns: 0 });
 -  const probes = useRef(placeProbes(spawn, ground, probeDistances(window.location.search, import.meta.env.DEV))).current;
 +  const probes = useRef(placeProbes(spawn, ground, probeDistances(window.location.search, true))).current;
    const view = useRetroView(room);
    const flights = useCrystalCubes(view, ground.heightAt);
    const carried = useCarriedCards(room.getView().retro?.toys ?? null);
-@@ -335,7 +336,7 @@ export function World({ fade, room, colour, name, spawn: stop, onDive }: WorldPr
+@@ -445,7 +446,7 @@ export function World({ fade, room, recipe, colour, name, spawn: stop, onDive }:
    );
  
    useEffect(() => {
@@ -184,38 +221,41 @@ index 4e6733e..b151abe 100644
      window.__ground = ground;
      return () => {
        delete window.__ground;
-@@ -346,7 +347,7 @@ export function World({ fade, room, colour, name, spawn: stop, onDive }: WorldPr
-     <>
-       <SkyAndLight startedAt={view?.startedAt ?? null} />
+@@ -457,9 +458,9 @@ export function World({ fade, room, recipe, colour, name, spawn: stop, onDive }:
+       <SkyAndLight startedAt={view?.startedAt ?? null} shadows={recipe.shadows} />
        <Terrain ground={ground} island={ISLAND} />
+       <Suspense fallback={null}>
+-        <Scenery ground={ground} island={ISLAND} format={view?.format ?? null} />
++        <Scenery ground={ground} island={ISLAND} format={PF.stations ? (view?.format ?? null) : null} />
+       </Suspense>
 -      {view && (
 +      {view && PF.stations && (
          <>
            {STATIONS.map(({ id, Render }) => (
              <Render key={id} view={view} ground={ground} crystal={crystal} />
-@@ -372,7 +373,7 @@ export function World({ fade, room, colour, name, spawn: stop, onDive }: WorldPr
+@@ -486,7 +487,7 @@ export function World({ fade, room, recipe, colour, name, spawn: stop, onDive }:
        />
        <WhirlpoolVortex />
        <WhirlpoolTracker player={player} />
--      <RemotePlayers room={room} ground={ground} />
-+      {PF.remote && <RemotePlayers room={room} ground={ground} />}
-       <CameraRig ground={ground} player={player} yaw={yaw} />
+-      <RemotePlayers room={room} ground={ground} oneTagOverlay={recipe.oneTagOverlay} />
++      {PF.remote && <RemotePlayers room={room} ground={ground} oneTagOverlay={recipe.oneTagOverlay} />}
+       <CameraRig ground={ground} player={player} yaw={yaw} room={room} />
        <FirstPersonArms room={room} colour={colour} motion={motion} />
        {view && <Holdables room={room} view={view} />}
-@@ -380,7 +381,7 @@ export function World({ fade, room, colour, name, spawn: stop, onDive }: WorldPr
+@@ -496,7 +497,7 @@ export function World({ fade, room, recipe, colour, name, spawn: stop, onDive }:
        <AimRay player={player} />
        <GrabKeys room={room} />
        <Probes probes={probes} />
 -      {import.meta.env.DEV && <StudyCamera ground={ground} />}
 +      {true && <StudyCamera ground={ground} />}
-       <InkHull />
-     </>
-   );
+       {recipe.smoke && <Smoke />}
+       {recipe.oneTagOverlay && <PoseNameTags />}
+       <InkHull ink={recipe.ink} />
 diff --git a/src/world/camera/CameraRig.tsx b/src/world/camera/CameraRig.tsx
-index defee5d..f24f44c 100644
+index 70884cc..8a75662 100644
 --- a/src/world/camera/CameraRig.tsx
 +++ b/src/world/camera/CameraRig.tsx
-@@ -78,7 +78,7 @@ export function CameraRig({ ground, player, yaw }: CameraRigProps) {
+@@ -101,7 +101,7 @@ export function CameraRig({ ground, player, yaw, room }: CameraRigProps) {
    }, [canvas, yaw]);
  
    useEffect(() => {
@@ -225,10 +265,10 @@ index defee5d..f24f44c 100644
        position: () => camera.position.toArray(),
        target: () => {
 diff --git a/src/world/camera/Hands.tsx b/src/world/camera/Hands.tsx
-index cc498ca..cf9213c 100644
+index fc39154..8814cb2 100644
 --- a/src/world/camera/Hands.tsx
 +++ b/src/world/camera/Hands.tsx
-@@ -93,7 +93,7 @@ export function Hands({ preset, visible, motion, hold, gesture }: HandsProps) {
+@@ -102,7 +102,7 @@ export function Hands({ preset, visible, motion, hold, gesture }: HandsProps) {
    );
  
    useEffect(() => {
@@ -238,42 +278,11 @@ index cc498ca..cf9213c 100644
      return () => {
        delete window.__hands;
 diff --git a/src/world/character/HouseHead.tsx b/src/world/character/HouseHead.tsx
-index 6738989..fd10466 100644
+index 28c0c68..430ec0d 100644
 --- a/src/world/character/HouseHead.tsx
 +++ b/src/world/character/HouseHead.tsx
-@@ -1,3 +1,4 @@
-+import { PF } from '../../perfFlags';
- import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react';
- import { useFrame } from '@react-three/fiber';
- import { Html } from '@react-three/drei';
-@@ -139,7 +140,7 @@ function buildInstance(gltf: GLTFLike, preset: Preset): Instance {
-     if (!m) throw new Error(`house-head.glb mesh ${o.name} has an unknown material`);
-     o.material = m;
-     // Skinned bounds go stale as the clips move the bones; a dozen characters are cheap to always draw.
--    o.frustumCulled = false;
-+    o.frustumCulled = PF.cull;
-     o.castShadow = true;
-   });
- 
-@@ -166,14 +167,14 @@ function buildInstance(gltf: GLTFLike, preset: Preset): Instance {
-     cloud.add(b);
-     return b;
-   });
--  head.add(cloud);
-+  if (PF.smoke) head.add(cloud);
- 
-   const puffs = Array.from({ length: PUFF_POOL }, () => {
-     const p = new Mesh(PUFF, SMOKE);
-     p.visible = false;
-     p.layers.set(NO_INK);
-     p.userData.age = 0;
--    head.add(p);
-+    if (PF.smoke) head.add(p);
-     return p;
-   });
- 
-@@ -304,7 +305,7 @@ export function HouseHead({ preset, moving, running, airborne, name, tag = true,
-   }, [loco, rig]);
+@@ -344,7 +344,7 @@ export function HouseHead({ preset, moving, running, airborne, name, tag = true,
+   }, [playerId]);
  
    useEffect(() => {
 -    if (!import.meta.env.DEV) return;
@@ -281,42 +290,39 @@ index 6738989..fd10466 100644
      const info = (): CharacterInfo => {
        const { act } = anim.current;
        const running = act?.isRunning() ? act : null;
-@@ -370,7 +371,7 @@ export function HouseHead({ preset, moving, running, airborne, name, tag = true,
-   return (
-     <group>
-       <primitive object={inst.root} />
--      {tag && tagReady && (
-+      {PF.tags && tag && tagReady && (
-         // The click that captures the mouse must reach the canvas through the tag.
-         <Html position={[0, inst.tagY, 0]} center style={{ pointerEvents: 'none' }}>
-           <span style={TAG_STYLE}>{name}</span>
 diff --git a/src/world/ground/Terrain.tsx b/src/world/ground/Terrain.tsx
-index c98dbfd..37f3700 100644
+index 9654937..2996644 100644
 --- a/src/world/ground/Terrain.tsx
 +++ b/src/world/ground/Terrain.tsx
-@@ -3,6 +3,7 @@ import { useFrame } from '@react-three/fiber';
- import { BufferAttribute, BufferGeometry, Color, Object3D, Path, PlaneGeometry, Quaternion, Shape, ShapeGeometry, Vector3, type InstancedMesh } from 'three';
+@@ -4,6 +4,7 @@ import { BufferAttribute, BufferGeometry, Color, CylinderGeometry, Object3D, Pat
+ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
  import { inkOnly, noInk } from '../look/InkHull';
  import { KitInstances, place } from '../look/KitInstances';
 +import { PF } from '../../perfFlags';
+ import type { Prop } from '../look/scenery';
  import { LOOK, PALETTE, type PaletteRole } from '../look/palette';
  import { toonMaterial } from '../look/toon';
- import { WHIRLPOOL } from '../whirlpool';
-@@ -240,15 +241,15 @@ export function Terrain({ ground, island }: { ground: Ground; island: IslandScat
+@@ -133,8 +134,8 @@ function landGeometry(ground: Ground): { readonly painted: BufferGeometry; reado
+   const horizonInk = horizon.clone();
+   horizonInk.computeVertexNormals();
+   return {
+-    painted: mergeGeometries([terrainGeometry(ground), paintedGeometry(horizon)])!,
+-    ink: mergeGeometries([hullGeometry(ground), horizonInk])!,
++    painted: mergeGeometries([terrainGeometry(ground), ...(PF.horizon ? [paintedGeometry(horizon)] : [])])!,
++    ink: mergeGeometries([hullGeometry(ground), ...(PF.horizon ? [horizonInk] : [])])!,
+   };
+ }
+ 
+@@ -217,12 +218,12 @@ export function Terrain({ ground, island }: { ground: Ground; island: IslandScat
      <>
-       <mesh geometry={geometry} material={toonMaterial('white', { vertexColors: true })} receiveShadow onUpdate={noInk} />
-       <mesh geometry={hull} onUpdate={inkOnly} />
--      <mesh name="horizon-islands" geometry={horizon.painted} material={toonMaterial('white', { vertexColors: true })} receiveShadow onUpdate={noInk} />
--      <mesh geometry={horizon.ink} onUpdate={inkOnly} />
+       <mesh name="land" geometry={painted} material={GROUND} castShadow receiveShadow onUpdate={noInk} />
+       <mesh name="land-ink" geometry={ink} onUpdate={inkOnly} />
 -      <mesh rotation-x={-Math.PI / 2} geometry={sea} material={toonMaterial('sea', { opacity: LOOK.sea.opacity })} receiveShadow onUpdate={noInk} />
-+      {PF.horizon && <mesh name="horizon-islands" geometry={horizon.painted} material={toonMaterial('white', { vertexColors: true })} receiveShadow onUpdate={noInk} />}
-+      {PF.horizon && <mesh geometry={horizon.ink} onUpdate={inkOnly} />}
 +      {PF.sea && <mesh rotation-x={-Math.PI / 2} geometry={sea} material={toonMaterial('sea', { opacity: LOOK.sea.opacity })} receiveShadow onUpdate={noInk} />}
-       <TrailStones ground={ground} />
-       <ShedMesh shed={island.shed} />
+       <Paving ground={ground} />
        <Suspense fallback={null}>
--        <Scatter island={island} />
-+        {PF.scatter && <Scatter island={island} />}
+-        <Flowers flowers={island.flowers} />
++        {PF.scatter && <Flowers flowers={island.flowers} />}
        </Suspense>
 -      <Clouds clouds={island.clouds} />
 +      {PF.clouds && <Clouds clouds={island.clouds} />}
@@ -324,33 +330,34 @@ index c98dbfd..37f3700 100644
    );
  }
 diff --git a/src/world/look/InkHull.tsx b/src/world/look/InkHull.tsx
-index f694937..0cbd1ab 100644
+index 7a75b53..fa9d9ef 100644
 --- a/src/world/look/InkHull.tsx
 +++ b/src/world/look/InkHull.tsx
 @@ -1,3 +1,4 @@
 +import { PF } from '../../perfFlags';
  import { useEffect, useMemo } from 'react';
  import { useFrame, useThree } from '@react-three/fiber';
- import { BackSide, Color, ShaderMaterial, UniformsLib, UniformsUtils, Vector2, type Material, type Mesh } from 'three';
-@@ -112,7 +113,7 @@ export function InkHull() {
+ import { BackSide, Color, ShaderMaterial, UniformsLib, UniformsUtils, Vector2, type Camera, type Material, type Mesh, type Scene } from 'three';
+@@ -122,7 +123,7 @@ export function InkHull({ ink }: { ink: boolean }) {
  
    useEffect(() => {
      gl.info.autoReset = false;
--    if (import.meta.env.DEV) window.__renderInfo = () => ({ ...last });
-+    if (true) window.__renderInfo = () => ({ ...last });
-     return () => {
-       gl.info.autoReset = true;
-       delete window.__renderInfo;
-@@ -122,16 +123,19 @@ export function InkHull() {
+-    if (import.meta.env.DEV) {
++    if (true) {
+       window.__renderInfo = () => {
+         const { choice, step, recipe } = useClientStore.getState();
+         return { ...last, mixed: mixedMaterials(get().scene, get().camera.layers), tier: choice, step, recipe };
+@@ -137,6 +138,7 @@ export function InkHull({ ink }: { ink: boolean }) {
  
    const hulls = useMemo(() => new WeakMap<Material, ShaderMaterial>(), []);
    const swapped = useMemo(() => [] as [Mesh, Material][], []);
 +  const frameNo = useMemo(() => ({ n: 0 }), []);
  
-   useFrame(({ scene, camera }) => {
+   const drawHulls = (scene: Scene, camera: Camera) => {
      const u = material.uniforms as { buffer: { value: Vector2 }; pixelRatio: { value: number } };
-     gl.getDrawingBufferSize(u.buffer.value);
-     u.pixelRatio.value = gl.getPixelRatio();
+@@ -172,10 +174,12 @@ export function InkHull({ ink }: { ink: boolean }) {
+ 
+   useFrame(({ scene, camera }) => {
      gl.info.reset();
 +    frameNo.n++;
 +    if (PF.shadowEvery > 1) { gl.shadowMap.autoUpdate = false; gl.shadowMap.needsUpdate = frameNo.n % PF.shadowEvery === 0; }
@@ -362,61 +369,41 @@ index f694937..0cbd1ab 100644
        let meshes = 0;
        let casters = 0;
        scene.traverseVisible((o) => {
-@@ -151,7 +155,7 @@ export function InkHull() {
-     gl.shadowMap.autoUpdate = false;
-     camera.layers.disable(NO_INK);
-     camera.layers.enable(INK_ONLY);
--    scene.traverseVisible((o) => {
-+    if (PF.ink) scene.traverseVisible((o) => {
-       const mesh = o as Mesh;
-       if (!mesh.isMesh || Array.isArray(mesh.material) || !mesh.layers.test(camera.layers)) return;
-       let hull = hulls.get(mesh.material);
-@@ -163,7 +167,7 @@ export function InkHull() {
-       swapped.push([mesh, mesh.material]);
-       mesh.material = hull;
-     });
--    gl.render(scene, camera);
-+    if (PF.ink) gl.render(scene, camera);
-     for (const [mesh, m] of swapped) mesh.material = m;
-     swapped.length = 0;
-     camera.layers.disable(INK_ONLY);
 diff --git a/src/world/look/SkyAndLight.tsx b/src/world/look/SkyAndLight.tsx
-index 146441f..f43f870 100644
+index 539a588..0a89b6f 100644
 --- a/src/world/look/SkyAndLight.tsx
 +++ b/src/world/look/SkyAndLight.tsx
-@@ -2,6 +2,7 @@ import { useMemo, useRef } from 'react';
- import { useFrame } from '@react-three/fiber';
+@@ -3,6 +3,7 @@ import { useFrame, useThree } from '@react-three/fiber';
  import { BackSide, Color, Vector3, type DirectionalLight, type Fog, type HemisphereLight, type Mesh, ShaderMaterial } from 'three';
+ import { compileLit, SUN } from '../ShaderWarmup';
  import { noInk } from './InkHull';
 +import { PF } from '../../perfFlags';
  import { LOOK } from './palette';
- import { retroMinute, skyAt } from './sky';
+ import { createSky, retroMinute, skyAt } from './sky';
  
-@@ -58,7 +59,7 @@ function skyMaterial() {
-  */
- export function SkyAndLight({ startedAt }: { startedAt: number | null }) {
+@@ -79,7 +80,7 @@ function useCasting(shadows: boolean): boolean {
+ export function SkyAndLight({ startedAt, shadows }: { startedAt: number | null; shadows: boolean }) {
+   const casting = useCasting(shadows);
    // Dev only: `?minute=<0..60>` pins the hour, to compare with the lab's sky renders.
 -  const pinned = import.meta.env.DEV ? new URLSearchParams(window.location.search).get('minute') : null;
 +  const pinned = true ? new URLSearchParams(window.location.search).get('minute') : null;
    const dome = useRef<Mesh>(null);
    const hemi = useRef<HemisphereLight>(null);
    const sun = useRef<DirectionalLight>(null);
-@@ -98,8 +99,8 @@ export function SkyAndLight({ startedAt }: { startedAt: number | null }) {
-       <hemisphereLight ref={hemi} intensity={LOOK.shading.ambient} />
-       <directionalLight
+@@ -122,7 +123,7 @@ export function SkyAndLight({ startedAt, shadows }: { startedAt: number | null;
          ref={sun}
--        castShadow
+         name={SUN}
+         castShadow={casting}
 -        shadow-mapSize={[2048, 2048]}
-+        castShadow={PF.shadow}
 +        shadow-mapSize={[PF.smap, PF.smap]}
          shadow-bias={-0.0006}
          shadow-normalBias={0.09}
          shadow-camera-left={-SHADOW_REACH}
 diff --git a/src/world/player/Player.tsx b/src/world/player/Player.tsx
-index 144d03b..7de938a 100644
+index d2171ec..f5672f5 100644
 --- a/src/world/player/Player.tsx
 +++ b/src/world/player/Player.tsx
-@@ -132,7 +132,7 @@ export function Player({ ground, state, yaw, fade, teleportedAt, room, colour, n
+@@ -139,7 +139,7 @@ export function Player({ ground, state, yaw, fade, teleportedAt, room, colour, n
    const dived = useRef(false);
  
    useEffect(() => {
@@ -426,12 +413,12 @@ index 144d03b..7de938a 100644
        position: () => {
          const { x, y, z } = state.current.position;
 diff --git a/src/world/spawn.ts b/src/world/spawn.ts
-index 8d30cb6..5683339 100644
+index 064fa44..f12b96a 100644
 --- a/src/world/spawn.ts
 +++ b/src/world/spawn.ts
-@@ -25,7 +25,7 @@ export function arrivalAt(stop: Point, random: () => number = Math.random): Spaw
- 
- export function initialSpawn(search: string, stop: Point): Spawn {
+@@ -33,7 +33,7 @@ export function initialSpawn(search: string, stop: Point, last: Pose | null = nu
+   // A body's ry is its yaw half a turn round.
+   if (last) return { x: last.x, z: last.z, yaw: Math.atan2(-Math.sin(last.ry), -Math.cos(last.ry)) };
    const arrival = arrivalAt(stop);
 -  if (!import.meta.env.DEV) return arrival;
 +  if (!true) return arrival;
@@ -452,10 +439,10 @@ index 2dd23f2..02dd16a 100644
      return () => {
        delete window.__stations;
 diff --git a/src/world/toys/GrabKeys.tsx b/src/world/toys/GrabKeys.tsx
-index 924feeb..3d794a8 100644
+index ca72ae7..b14c219 100644
 --- a/src/world/toys/GrabKeys.tsx
 +++ b/src/world/toys/GrabKeys.tsx
-@@ -108,7 +108,7 @@ export function GrabKeys({ room }: { room: RoomClient }) {
+@@ -126,7 +126,7 @@ export function GrabKeys({ room }: { room: RoomClient }) {
  
      window.addEventListener('keydown', down);
      window.addEventListener('mousedown', click);
@@ -464,7 +451,7 @@ index 924feeb..3d794a8 100644
        window.__carry = () => ({
          you: room.getView().you,
          riders: [...(room.getView().retro?.toys.get().riders ?? [])],
-@@ -120,7 +120,7 @@ export function GrabKeys({ room }: { room: RoomClient }) {
+@@ -138,7 +138,7 @@ export function GrabKeys({ room }: { room: RoomClient }) {
      return () => {
        window.removeEventListener('keydown', down);
        window.removeEventListener('mousedown', click);
@@ -474,15 +461,28 @@ index 924feeb..3d794a8 100644
    }, [room, camera]);
  
 diff --git a/src/world/toys/Holdables.tsx b/src/world/toys/Holdables.tsx
-index 06f7af2..22ae2af 100644
+index 0aba176..061cc8b 100644
 --- a/src/world/toys/Holdables.tsx
 +++ b/src/world/toys/Holdables.tsx
-@@ -81,7 +81,7 @@ export function Holdables({ room, view }: { room: RoomClient; view: PlayerView }
-   );
+@@ -83,7 +83,7 @@ export function Holdables({ room, view }: { room: RoomClient; view: PlayerView }
+   const scratch = useMemo(() => ({ o: new Object3D(), c: new Color() }), []);
  
    useEffect(() => {
 -    if (!import.meta.env.DEV) return;
 +    if (!true) return;
      window.__toys = () => {
        const state = toys?.get() ?? NONE;
-       return { on: state.on, carried: state.carried, drawn: drawn.current, rules: DEV_RULES };
+       return { extras: state.extras, carried: state.carried, drawn: [...drawn.current.map(({ turn: _, ...d }) => d), ...drawnThrowables.current], rules: DEV_RULES };
+diff --git a/src/world/toys/Throwables.tsx b/src/world/toys/Throwables.tsx
+index b67bb2f..298456b 100644
+--- a/src/world/toys/Throwables.tsx
++++ b/src/world/toys/Throwables.tsx
+@@ -83,7 +83,7 @@ function Toys({ room, toys, phase, ground }: { room: RoomClient; toys: ToyStore;
+     };
+     const balls = [BALL_REF].flatMap((toy) => at(toy) ?? []);
+     const flock = PLANE_REFS.flatMap((toy) => at(toy) ?? []);
+-    if (import.meta.env.DEV) drawnThrowables.current = [...balls, ...flock].map(({ toy, at, holder, point, scale }) => ({ toy, at, holder, point, scale }));
++    if (true) drawnThrowables.current = [...balls, ...flock].map(({ toy, at, holder, point, scale }) => ({ toy, at, holder, point, scale }));
+     write(ball.current, balls);
+     write(planes.current, flock);
+   });

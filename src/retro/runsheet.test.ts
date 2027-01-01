@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { HEALTH_BANK } from './health';
 import { DEFAULT_RULES } from './plan';
 import { project } from './project';
 import { LIMITS, can } from './rules';
@@ -229,13 +230,13 @@ const ROWS: readonly Row[] = [
     checks: { planted: 'Flags planted: 0', drafts: 'No drafts left', next: 'Next facilitator chosen' },
   },
   {
-    name: 'actions, a draft blocks finishing',
+    name: 'actions, a draft still on the board',
     build: (ctx) => play(goTo(room(ctx), ctx, 'actions'), ctx, by(F, { type: 'next/set', player: A }), by(A, { type: 'action/draft', outcome: 'Do it' })),
     phase: 'actions',
     ready: false,
     primary: null,
-    checks: { planted: 'Flags planted: 0', drafts: 'Drafts not ready to plant: 1', next: 'Next facilitator chosen' },
-    notReady: 'Drafts not ready to plant: 1.',
+    checks: { planted: 'Flags planted: 0', drafts: 'Drafts still on the board: 1', next: 'Next facilitator chosen' },
+    notReady: 'Drafts still on the board: 1.',
   },
   {
     name: 'actions, ready to finish',
@@ -301,6 +302,20 @@ describe('runSheet', () => {
     expect(sheet).toMatchObject({ ready: false, notReady: 'Voting is still open.' });
   });
 
+  it('adds a topic off the agenda to the count and keeps the agenda to go', () => {
+    const ctx = testCtx();
+    const { s, t1, t2 } = clustered(ctx);
+    const closed = play(goTo(s, ctx, 'vote'), ctx, by(A, { type: 'vote/cast', theme: t1 }), by(F, { type: 'voting/close' }));
+    const running = play(closed, ctx, by(F, { type: 'topic/start', theme: t2 }));
+    const during = facilitator(running);
+    expect(during.checks[1]).toMatchObject({ label: 'Now discussing: Second', done: 0, of: 2, sub: 'More on the agenda: 1.' });
+    expect(during.primary?.type).toBe('topic/end');
+    const after = facilitator(play(running, ctx, by(F, { type: 'topic/end' })));
+    expect(after.checks[1]).toMatchObject({ label: 'Topics discussed: 1 of 2', done: 1, of: 2, ok: false });
+    expect(after.primary?.event).toEqual({ type: 'topic/start', theme: t1 });
+    expect(after.ready).toBe(false);
+  });
+
   it('counts a discussed topic once while it runs again', () => {
     const ctx = testCtx();
     const { closed, t1 } = voted(ctx);
@@ -355,16 +370,16 @@ describe('runSheet', () => {
     expect(sheet?.checks[0]?.sub).toContain(`${LIMITS.revealMinCards} cards from ${LIMITS.revealMinAuthors} people`);
   });
 
-  it('puts Finish in the Next slot in every actions state, disabled while a draft blocks it', () => {
+  it('puts Finish in the Next slot in every actions state, a draft left or not', () => {
     const find = (name: string) => sheets().find(([r]) => r.name === name)?.[1];
-    const blocked = find('actions, a draft blocks finishing');
+    const drafts = find('actions, a draft still on the board');
     const ready = find('actions, ready to finish');
     const spin = find('actions, no next facilitator yet');
-    expect(blocked?.next).toBeNull();
-    expect(blocked?.finish).toMatchObject({ type: 'retro/finish', event: null, disabled: 'Drafts not ready to plant: 1.', soft: false });
-    expect(ready?.finish).toMatchObject({ type: 'retro/finish', event: null, disabled: null });
+    expect(drafts?.next).toBeNull();
+    expect(drafts?.finish).toEqual(ready?.finish);
+    expect(ready?.finish).toMatchObject({ type: 'retro/finish', event: null, soft: false });
     expect(ready?.finish?.irreversible).toBe(COPY.irreversible['retro/finish']);
-    expect(spin?.finish).toMatchObject({ type: 'retro/finish', disabled: null });
+    expect(spin?.finish).toEqual(ready?.finish);
   });
 
   it('gives the strip a room-total pulse and the finished primary its done label', () => {
@@ -388,7 +403,7 @@ describe('runSheet', () => {
       'vote, every topic discussed': ['2/2 topics', null],
       'vote, closed with no pebbles cast': ['0/0 topics', null],
       'actions, no next facilitator yet': ['0 flags', null],
-      'actions, a draft blocks finishing': ['0 flags', null],
+      'actions, a draft still on the board': ['0 flags', null],
       'actions, ready to finish': ['0 flags', null],
       done: ['notes ready', null],
     };
@@ -438,7 +453,7 @@ describe('runSheet', () => {
     expect(sheet.clock).toEqual({ of: 'topic', leftMs: TOPIC_MS - 60_000, durationMs: TOPIC_MS, extend: 'topic/extend' });
     const longer = play(running, ctx, by(F, { type: 'topic/extend', ms: 60_000 }));
     expect(facilitator(longer, ctx.now).clock?.leftMs).toBe(TOPIC_MS);
-    expect(facilitator(longer, ctx.now + 10 * TOPIC_MS).clock?.leftMs).toBe(0);
+    expect(facilitator(longer, ctx.now + 10 * TOPIC_MS).clock?.leftMs).toBe(-9 * TOPIC_MS);
   });
 
   it('reads the pebble count and the topic length from the room\u2019s rules, not LIMITS', () => {
@@ -456,7 +471,7 @@ describe('runSheet', () => {
   it('starts the phase clock from the plan\u2019s minutes', () => {
     const ctx = testCtx();
     const s = goTo(play(room(ctx), ctx, by(F, { type: 'agenda/set', minutes: { context: 5, review: 5, gather: 13, cluster: 10, vote: 20, actions: 10 } })), ctx, 'gather');
-    expect(facilitator(s, ctx.now).clock).toMatchObject({ of: 'phase', leftMs: 13 * 60_000, state: 'idle' });
+    expect(facilitator(s, ctx.now).clock).toMatchObject({ of: 'phase', leftMs: 13 * 60_000, state: 'running' });
   });
 
   it('shows the phase timer otherwise, idle, running and paused', () => {
@@ -484,19 +499,76 @@ describe('runSheet', () => {
     for (const [row, sheet] of sheets()) expect(JSON.stringify(sheet), row.name).not.toMatch(/\{\w+\}/);
   });
 
-  it('holds room totals only: no player id or name in any sheet (D5)', () => {
+  it('holds room totals only: no player id or name in any sheet outside the hands queue (D5)', () => {
     const banned = EVERYONE.flatMap((p) => [p, joined(p).name, joined(p).initials]);
     for (const [row, sheet] of sheets()) {
-      const json = JSON.stringify(sheet);
+      // The queue names its people by design (T69); it is the one field allowed to.
+      const { hands: _hands, ...rest } = sheet;
+      const json = JSON.stringify(rest);
       for (const word of banned) expect(json.includes(word), `${row.name} holds ${word}`).toBe(false);
     }
+  });
+});
+
+describe('hands up', () => {
+  const running = (ctx: TestCtx) => {
+    const { closed, t1 } = voted(ctx);
+    return play(closed, ctx, by(F, { type: 'topic/start', theme: t1 }));
+  };
+
+  it('lists the queue in order with names and colours while a topic runs', () => {
+    const ctx = testCtx();
+    const s = play(running(ctx), ctx, by(C, { type: 'hand/raise' }), by(A, { type: 'hand/raise' }));
+    expect(facilitator(s).hands).toEqual([
+      { player: C, name: 'Cyd', colour: joined(C).colour },
+      { player: A, name: 'Ana', colour: joined(A).colour },
+    ]);
+  });
+
+  it('is empty in every row, where no hand is raised or no topic runs', () => {
+    for (const [row, sheet] of sheets()) expect(sheet.hands, row.name).toEqual([]);
+  });
+
+  it('empties when the topic ends', () => {
+    const ctx = testCtx();
+    const s = play(running(ctx), ctx, by(B, { type: 'hand/raise' }), by(F, { type: 'topic/end' }));
+    expect(facilitator(s).hands).toEqual([]);
+  });
+});
+
+describe('the health check at the campfire', () => {
+  const withCheck = (ctx: TestCtx) => play(room(ctx), ctx, by(F, { type: 'health/set', statements: HEALTH_BANK.slice(0, 5) }));
+  const answer = (s: RetroState, ctx: TestCtx, ...who: (typeof F)[]) =>
+    play(s, ctx, ...who.map((p) => by(p, { type: 'health/score', statement: s.health.statements[0]!.id, score: 4 })));
+
+  it('closes after the moods, with its own count, warning and irreversible line', () => {
+    const ctx = testCtx();
+    const open = answer(withCheck(ctx), ctx, A);
+    expect(facilitator(open)).toMatchObject({
+      primary: { type: 'moods/close' },
+      pulse: '0/4 moods',
+      ready: false,
+      notReady: 'Not everyone has logged a mood (4 to go). Moving on closes the mood check. Not everyone has answered the health check (3 to go). Moving on closes it.',
+    });
+    const moodsDone = play(open, ctx, by(F, { type: 'moods/close' }));
+    const sheet = facilitator(moodsDone);
+    expect(sheet).toMatchObject({ primary: { type: 'health/close', event: { type: 'health/close' } }, pulse: '1/4 health', ready: false, notReady: 'Not everyone has answered the health check (3 to go). Moving on closes it.' });
+    expect(sheet.primary?.irreversible).toBe('Cannot be undone. Everyone sees the totals for each statement 3 or more scored.');
+    expect(sheet.checks.at(-1)).toMatchObject({ id: 'health', label: '1 of 4 answered the health check', done: 1, of: 4, ok: false });
+  });
+
+  it('is ready once everyone has answered, and done once closed', () => {
+    const ctx = testCtx();
+    const all = answer(play(withCheck(ctx), ctx, by(F, { type: 'moods/close' })), ctx, ...EVERYONE);
+    expect(facilitator(all)).toMatchObject({ ready: true, primary: { type: 'health/close' } });
+    expect(facilitator(play(all, ctx, by(F, { type: 'health/close' })))).toMatchObject({ ready: true, primary: null, primaryDone: 'Checks closed', checks: [{ id: 'purpose' }, { id: 'moods' }, { id: 'health', ok: true, label: 'Health check closed' }] });
   });
 });
 
 // T61's hand-off. It merges separately, so this runs once the file is in the repo.
 const SPEC = join(import.meta.dirname, '../../art/facilitator/spec.json');
 
-type SpecCheck = { id: string; label: string; sub?: string; blockedLabel?: string; afterRevealLabel?: string };
+type SpecCheck = { id: string; label: string; sub?: string; remainingLabel?: string; afterRevealLabel?: string };
 type SpecPrimary = { type: string; label: string };
 
 describe.skipIf(!existsSync(SPEC))('copy matches art/facilitator/spec.json', () => {
@@ -514,7 +586,7 @@ describe.skipIf(!existsSync(SPEC))('copy matches art/facilitator/spec.json', () 
     else for (const [k, v] of Object.entries(p.notReady ?? {})) pairs.push([`${phase}.notReady.${k}`, v, c.notReady[k]]);
     const checks: SpecCheck[] = Array.isArray(p.checks) ? p.checks : Object.values<SpecCheck[]>(p.checks).flat();
     for (const ch of checks) {
-      for (const field of ['label', 'sub', 'blockedLabel', 'afterRevealLabel'] as const) {
+      for (const field of ['label', 'sub', 'remainingLabel', 'afterRevealLabel'] as const) {
         if (ch[field] !== undefined) pairs.push([`${phase}.checks.${ch.id}.${field}`, ch[field], c.checks[ch.id]?.[field]]);
       }
     }

@@ -1,21 +1,32 @@
 .join {
   box-sizing: border-box;
   height: 100%;
+  overflow-y: auto;
   display: grid;
   place-items: center;
-  padding: 16px;
+  padding: calc(16px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom) + var(--keyboard-bottom, 0px)) calc(16px + env(safe-area-inset-left));
+  scroll-padding-bottom: var(--keyboard-bottom, 0px);
   background: #9fd4ef;
   font: 16px/1.4 system-ui, sans-serif;
   color: #2b2a33;
 }
 .join form, .join .closed {
-  width: min(100%, 420px);
+  box-sizing: border-box;
+  width: min(100%, 468px);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
   padding: 24px;
   border-radius: 16px;
   background: #fff8ee;
   box-shadow: 0 8px 24px rgb(0 0 0 / 0.12);
+}
+/* The two halves stack in the one column, except beside each other on the creating load. */
+.join-who, .join-go { display: contents; }
+@media (min-width: 800px) {
+  .join form.creating { width: min(100%, 908px); grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 32px; }
+  .join form.creating h1 { grid-column: 1 / -1; }
+  .join form.creating :is(.join-who, .join-go) { display: grid; gap: 16px; align-content: start; }
 }
 .join h1 { margin: 0; font-size: 24px; }
 .join label, .join legend { font-weight: 600; }
@@ -74,6 +85,8 @@
 .join .fac-link h2 { margin: 0; font-size: 16px; }
 .join .fac-link p { margin: 0; font-size: 14px; }
 .join .fac-link code { font-size: 13px; overflow-wrap: anywhere; user-select: all; }
+.join .fac-link .saved { display: flex; align-items: center; gap: 8px; font-size: 15px; cursor: pointer; }
+.join .fac-link .saved input { width: 20px; height: 20px; margin: 0; flex: none; accent-color: #2b2a33; cursor: pointer; }
 .join .room-link { display: grid; gap: 8px; }
 .join .room-link .hint:empty { display: none; }
 .join .secondary,
@@ -81,7 +94,7 @@
 .join .error { margin: 0; color: #a3261b; font-weight: 600; }
 .room-status {
   position: fixed;
-  top: 12px;
+  top: calc(12px + env(safe-area-inset-top));
   left: 50%;
   transform: translateX(-50%);
   padding: 6px 12px;
@@ -90,6 +103,59 @@
   font: 600 14px system-ui, sans-serif;
   color: #2b2a33;
 }
+.reload-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: rgb(43 42 51 / 0.55);
+}
 .join input.initials { width: 6ch; text-transform: uppercase; }
 .join input[aria-invalid='true'] { border-color: #b3261e; }
 .join .field-hint { display: block; margin-top: 4px; font-weight: 400; font-size: 14px; color: #5c574f; }
+/* Under the Join button, so it never moves Join when the browser offers late. */
+.join .install-hint { display: flex; align-items: center; gap: 8px; font-size: 14px; color: #5b5866; }
+.join .install-hint p { flex: 1; margin: 0; }
+.join .install-hint button { flex: none; min-width: 44px; min-height: 44px; padding: 0 12px; }
+.update-ready {
+  position: fixed;
+  top: calc(12px + env(safe-area-inset-top));
+  left: 50%;
+  z-index: 100;
+  transform: translateX(-50%);
+  box-sizing: border-box;
+  width: min(100% - 32px - env(safe-area-inset-left) - env(safe-area-inset-right), 468px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 8px 8px 16px;
+  border-radius: 12px;
+  background: #fff8ee;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.12);
+  font: 600 16px/1.4 system-ui, sans-serif;
+  color: #2b2a33;
+}
+.update-ready p { margin: 0; }
+.update-ready button {
+  min-height: 44px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 8px;
+  background: #2b2a33;
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+}
+.update-ready button:disabled { opacity: 0.5; cursor: default; }
+.update-ready button:focus-visible { outline: 3px solid #3d6fd9; outline-offset: 2px; }
+/* The screen starts below the notice, so nothing on it is covered. */
+.update-ready + .join { padding-top: calc(88px + env(safe-area-inset-top)); }
+/* A tooltip on a laptop. A finger has none, so it is written out. */
+.join .taken-hint { display: none; }
+@media (pointer: coarse) {
+  .join .taken-hint { display: block; margin-top: 8px; }
+  .join .swatches { grid-template-columns: repeat(4, 48px); justify-content: space-between; row-gap: 12px; }
+  .join .closed a { display: inline-block; padding: 11px 0; }
+  .join .fac-link .saved { min-height: 44px; }
+  .join input[type='text'], .join button { min-height: 44px; }
+}

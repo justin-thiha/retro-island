@@ -28,7 +28,7 @@ fi
 
 # Both read no input: wrangler dev otherwise watches stdin for its hotkeys and stops when the launching shell goes.
 trap 'kill 0' INT TERM EXIT
-(cd "$scratch" && WRANGLER_SEND_METRICS=false npx wrangler dev --ip 127.0.0.1 --port "$room" --persist-to "$out/wrangler-state" < /dev/null > "$out/room.log" 2>&1) &
+(cd "$scratch" && WRANGLER_SEND_METRICS=false npx wrangler dev --ip 127.0.0.1 --port "$room" --inspector-port 0 --persist-to "$out/wrangler-state" < /dev/null > "$out/room.log" 2>&1) &
 (cd "$scratch" && npx vite preview --outDir "$out/dist" --host 127.0.0.1 --port "$app" --strictPort < /dev/null > "$out/preview.log" 2>&1) &
 echo "perf stack: app http://127.0.0.1:$app/ room 127.0.0.1:$room, logs in $out"
 wait

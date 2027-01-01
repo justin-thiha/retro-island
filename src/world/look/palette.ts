@@ -2,7 +2,7 @@
 // module only types it, so a palette change there recolours the game with no edit here.
 
 import look from '../../../art/island/look.json';
-import type { Column } from '../../retro/types';
+import { columnOf, type ColumnColour, type ColumnId, type Format } from '../../retro/formats';
 
 export type PaletteRole = keyof typeof look.palette;
 
@@ -29,8 +29,19 @@ export const LOOK = {
     fogFar: look.sky.fogFar,
     sunSize: look.sky.sunSize,
   },
-  sea: { opacity: look.sea.opacity },
+  sea: { opacity: look.sea.opacity, foam: { ...look.sea.foam, role: look.sea.foam.role as PaletteRole } },
 } as const;
 
-/** The reflection columns as the island paints them: monoliths, card bands and tower blocks. */
-export const COLUMN_ROLE: Readonly<Record<Column, PaletteRole>> = { well: 'wentWell', improve: 'improve', ask: 'question' };
+export interface ColumnLook {
+  /** What the island paints: monoliths, card bands and tower blocks. */
+  readonly role: PaletteRole;
+  /** What the flat board uses under white text, and the edge under that. */
+  readonly board: string;
+  readonly shade: string;
+}
+
+// Checked against the names first, since the JSON types a role as any string.
+const columns: Readonly<Record<ColumnColour, { readonly role: string; readonly board: string; readonly shade: string }>> = look.columns;
+export const COLUMN_LOOK = columns as Readonly<Record<ColumnColour, ColumnLook>>;
+
+export const roleOf = (format: Format, column: ColumnId): PaletteRole => COLUMN_LOOK[columnOf(format, column).colour].role;

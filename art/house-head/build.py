@@ -550,6 +550,13 @@ class Pose:
     legX: list = field(default_factory=lambda: [0.0, 0.0])
     spreadMul: float = 1.0
     lid: float = 0.0
+    # Climbing only: depth into the rock, leg roll, and per limb how far its joint slides and how much the arm grows.
+    pz: float = 0.0
+    legZ: list = field(default_factory=lambda: [0.0, 0.0])
+    armAt: list = field(default_factory=lambda: [(0.0, 0.0, 0.0), (0.0, 0.0, 0.0)])
+    armSize: list = field(default_factory=lambda: [1.0, 1.0])
+    legAt: list = field(default_factory=lambda: [(0.0, 0.0, 0.0), (0.0, 0.0, 0.0)])
+    travel: dict = field(default_factory=dict)
 
 
 IDLE_PERIOD = 10 * math.pi / 2.1
@@ -595,6 +602,260 @@ def jump(M):
         air = 1 if lift > 0.05 else 0
         return Pose(py=lift, sq=sq, legX=[0.6 * air, 0.6 * air], armZ=[-0.6 * air, 0.6 * air], hx=-0.12 * air)
     return sample
+
+
+def lerp(a, b, k):
+    return a + (b - a) * k
+
+
+def span(p, a, b):
+    return smooth((p - a) / (b - a))
+
+
+def bump(p, a, b):
+    return 0.0 if p <= a or p >= b else math.sin((p - a) / (b - a) * math.pi)
+
+
+# The climb (T105), ported from art/motion/climb/climb.js; art/motion/climb/check.mjs compares the two.
+# Poses are in the surface's frame: x the character's left, y up the slope, z into the rock, which is
+# the plane z = offset. A limb reaches for a point on the rock, or swings free where its weight is 0.
+CLIMB_ARM, CLIMB_LEG, CLIMB_MITTEN, CLIMB_FOOT = 0.26, 0.122, 0.07, 0.075
+CLIMB_SHOULDER, CLIMB_HIP = (0.12, 0.4488, 0.0), (0.076, 0.17, 0.0)
+CLIMB_SIDE = (-1, 1)
+
+
+@dataclass
+class Limb:
+    x: float = 0.0
+    y: float = 0.0
+    z: float = 0.0
+    w: float = 1.0
+    fx: float = 0.0
+    fz: float = 0.0
+
+
+@dataclass
+class ClimbFrame:
+    """A climbing pose before its limbs are solved. `body` holds the Pose fields it moves."""
+    body: dict
+    hands: list
+    feet: list
+
+
+CLIMB_BODY = {"px": 0.0, "py": 0.0, "pz": 0.0, "rx": 0.0, "ry": 0.0, "rz": 0.0, "sq": 1.0,
+              "hx": 0.0, "hy": 0.0, "hz": 0.0, "lid": 0.0}
+
+
+def climb_frame(hands, feet, **body):
+    return ClimbFrame({**CLIMB_BODY, **body}, hands, feet)
+
+
+def climb_mix(a, b, k):
+    def limbs(p, q):
+        return [Limb(**{n: lerp(v, getattr(y, n), k) for n, v in vars(x).items()}) for x, y in zip(p, q)]
+    return ClimbFrame({n: lerp(v, b.body[n], k) for n, v in a.body.items()}, limbs(a.hands, b.hands), limbs(a.feet, b.feet))
+
+
+def climb_freed(free, held):
+    """The free pose, with each limb still aimed at the hold it lets go of."""
+    def limbs(f, h):
+        return [replace(y, w=0.0, fx=x.fx, fz=x.fz) for x, y in zip(f, h)]
+    return ClimbFrame(dict(free.body), limbs(free.hands, held.hands), limbs(free.feet, held.feet))
+
+
+def climb_free(arms=(0.0, 0.0), rolls=(0.0, 0.0), legs=(0.0, 0.0), **body):
+    return climb_frame([Limb(w=0.0, fx=arms[i], fz=rolls[i]) for i in (0, 1)],
+                       [Limb(w=0.0, fx=legs[i]) for i in (0, 1)], **body)
+
+
+def climb_walking():
+    return climb_free(arms=(-0.45, 0.45), legs=(0.5, -0.5), py=0.04, rx=0.08, rz=0.05, hz=-0.03)
+
+
+def climb_air():
+    return climb_free(rolls=(-0.6, 0.6), legs=(0.6, 0.6), hx=-0.12, sq=1.08)
+
+
+def climb_hold(C, t):
+    b = math.sin(t * 2.1)
+    alternate = C["beats"] - 1
+    return climb_frame(
+        [Limb(s * C["handX"], C["handY"] + (-0.05 if i else 0.07) * alternate, C["offset"] - CLIMB_MITTEN)
+         for i, s in enumerate(CLIMB_SIDE)],
+        [Limb(s * C["footX"], C["footY"] + (0.05 if i else -0.02) * alternate, C["offset"] - CLIMB_FOOT)
+         for i, s in enumerate(CLIMB_SIDE)],
+        py=b * 0.006, rx=-C["lean"], rz=b * 0.012, hx=-C["look"], hz=-b * 0.02)
+
+
+def climb_rate(C, tired=0.0, ladder=False):
+    """(beats per cycle, seconds per beat, metres per beat)."""
+    k = lerp(1, C["tired"]["speedFactor"], tired)
+    if ladder:
+        stride = C["ladder"]["rung"] * C["ladder"]["rungsPerBeat"]
+        return 2, stride / (C["ladder"]["speed"] * k), stride
+    beat = C["periodS"] * lerp(1, C["tired"]["periodFactor"], tired) / C["beats"]
+    return C["beats"], beat, C["speed"] * k * beat
+
+
+def climb_cycle(C, t, direction, tired, ladder):
+    beats, beat, stride = climb_rate(C, tired, ladder)
+    dx, dy = direction
+    hold, surge = (0.5, 1) if ladder else (C["hold"], C["surge"])
+    reach = C["reach"] * (0.6 if dx else 0.75 if dy < 0 else 1) * lerp(1, 0.7, tired)
+    q = t / beat
+    p = q - math.floor(q)
+    pull = min(1, 2 * reach / stride)
+    went = pull * smooth(p / hold) if p < hold else pull + (1 - pull) * smooth((p - hold) / (1 - hold))
+    lag = (went - p) * stride * surge
+    fly = bump(p, hold, 1) if hold < 1 else 0.0
+    caught = bump(p, 0, min(hold, 0.6))
+
+    def place(i, amp, x, y, z, lift, delay):
+        u = (q - delay - (i if beats == 2 else 0)) % beats
+        if u < hold:
+            off, up = amp - 2 * amp * smooth(u / hold), 0.0
+        else:
+            k = (u - hold) / (beats - hold)
+            off, up = -amp + 2 * amp * smooth(k), math.sin(k * math.pi) * lift
+        return Limb(x + dx * (off + lag), y + dy * (off + lag), z - up)
+
+    L = C["ladder"]
+    hand_x, hand_y = (L["handX"], L["handCatch"] - reach) if ladder else (C["handX"], C["handY"])
+    foot_x, foot_y = (L["footX"], L["footCatch"] - C["step"]) if ladder else (C["footX"], C["footY"])
+    hands = [place(i, reach, s * hand_x, hand_y, C["offset"] - CLIMB_MITTEN, 0.06, 0) for i, s in enumerate(CLIMB_SIDE)]
+    feet = [place(1 - i, C["step"], s * foot_x, foot_y, C["offset"] - CLIMB_FOOT, 0.05, 0 if beats == 2 else 0.12)
+            for i, s in enumerate(CLIMB_SIDE)]
+
+    w = math.cos(q * math.pi) if beats == 2 else 0.0
+    sq = C["squash"] * (0.5 if dx else 1)
+    shake = C["tired"]["tremble"] * tired
+    return climb_frame(
+        hands, feet,
+        px=dx * lag + w * 0.02 + math.sin(t * 47) * shake,
+        py=dy * lag - tired * C["tired"]["sag"] + math.sin(t * 39) * shake * 0.6,
+        pz=-C["hopOff"] * fly,
+        rx=-C["lean"] - 0.05 * fly - 0.06 * tired - 0.08 * abs(dx) - (0.1 if dy < 0 else 0),
+        rz=-w * C["roll"] - dx * 0.12,
+        sq=1 + sq * fly - sq * 0.7 * caught,
+        hx=-C["look"] - (0.08 if dy > 0 else 0) + (0.06 if dy < 0 else 0) + 0.05 * tired,
+        hy=dx * 0.22 - (0.2 if dy < 0 else 0),
+        hz=w * C["roll"] * 0.55 + dx * 0.05 + math.sin(t * 2.4) * 0.09 * tired,
+        lid=C["tired"]["lid"] * tired)
+
+
+def climb_grab(C, t, start):
+    p = clamp01(t / C["grabS"])
+    end = climb_hold(C, t - C["grabS"])
+    f = climb_mix(climb_freed(climb_air() if start == "jump" else climb_walking(), end), end, span(p, 0.05, 0.6))
+    for h in f.hands:
+        h.w = span(p, 0, 0.35)
+    for h in f.feet:
+        h.w = span(p, 0.3, 0.65)
+    f.body["sq"] *= 1 + C["squash"] * 0.6 * bump(p, 0.1, 0.45) - (0.1 + C["squash"] * 0.6) * bump(p, 0.45, 0.95)
+    f.body["rz"] += 0.06 * math.sin((p - 0.5) * 12) * bump(p, 0.5, 1)
+    return f, {"onto": span(p, 0.05, 0.55)}
+
+
+def climb_mantle(C, t):
+    p = clamp01(t / C["mantleS"])
+    start = climb_hold(C, 0)
+    rise = C["mantleRise"]
+    up = -0.05 * bump(p, 0, 0.22) + (rise + 0.06) * span(p, 0.12, 0.6) - 0.06 * span(p, 0.68, 0.86)
+    inward = C["mantleIn"] * span(p, 0.46, 0.86)
+    f = climb_mix(start, climb_freed(climb_free(), start), span(p, 0.5, 0.85))
+    for i, h in enumerate(f.hands):
+        h.x = CLIMB_SIDE[i] * lerp(C["handX"], 0.27, span(p, 0.1, 0.5))
+        h.y, h.z = rise - up + 0.03, C["offset"] + 0.03 - inward
+        h.w = 1 - span(p, 0.5, 0.66)
+        h.fx, h.fz = 0.7 * bump(p, 0.5, 1), CLIMB_SIDE[i] * 0.5 * bump(p, 0.5, 1)
+    for i, h in enumerate(f.feet):
+        h.y, h.w = C["footY"] - max(0, up) * 0.4, 1 - span(p, 0.15, 0.4)
+        h.fx = -(0.6 if i else 1.3) * bump(p, 0.25, 0.92)
+    f.body["rx"] = -C["lean"] * (1 - span(p, 0.15, 0.45)) + 0.32 * bump(p, 0.3, 0.88)
+    f.body["rz"] = 0.1 * bump(p, 0.35, 0.85)
+    f.body["sq"] = 1 - 0.12 * bump(p, 0, 0.22) + 0.12 * bump(p, 0.2, 0.6) - (0.1 + C["squash"] * 0.5) * bump(p, 0.8, 1)
+    return f, {"up": up, "in": inward, "upright": span(p, 0.4, 0.8)}
+
+
+def climb_let_go(C, t):
+    c = C["letGoCrouchS"]
+    a = clamp01((t - c) / (C["letGoS"] - c))
+    start = climb_hold(C, 0)
+    f = climb_mix(start, climb_freed(climb_air(), start), smooth(a / 0.6))
+    crouch = bump(t, 0, c * 1.6)
+    for h in f.hands:
+        h.w = 1 - smooth(a / 0.25)
+    for h in f.feet:
+        h.w = 1 - smooth(a / 0.4)
+    f.body["sq"] *= 1 - 0.22 * crouch + 0.14 * bump(a, 0, 0.7)
+    f.body["pz"] += 0.03 * crouch
+    f.body["rx"] -= 0.25 * bump(a, 0, 0.9)
+    return f, {"launched": t >= c, "upright": smooth(a)}
+
+
+def climb_slip(C, t):
+    p = clamp01(t / C["slipS"])
+    start = climb_hold(C, 0)
+    off = span(p, 0.62, 0.8)
+    f = climb_mix(start, climb_freed(climb_air(), start), off)
+    scrabble, wave = bump(p, 0.02, 0.72), t * 34
+    for i, h in enumerate(f.hands):
+        turn = i * math.pi
+        h.y += (0.1 * math.sin(wave + turn) + 0.08) * scrabble
+        h.z -= 0.03 * max(0, math.cos(wave + turn)) * scrabble
+        h.w, h.fx, h.fz = 1 - off, -2.2 + math.sin(wave * 0.6 + turn) * 0.9, CLIMB_SIDE[i] * 0.5
+    for i, h in enumerate(f.feet):
+        h.y += 0.06 * math.sin(wave + (1 - i) * math.pi) * scrabble
+        h.w, h.fx = 1 - off, math.sin(wave * 0.6 + i * math.pi) * 0.7
+    f.body["rz"] += math.sin(wave * 0.5) * 0.07 * scrabble
+    f.body["hx"] -= 0.1 * off
+    f.body["rx"] -= 0.3 * off
+    f.body["sq"] *= 1 + 0.08 * off
+    return f, {"slid": C["slipSlide"] * min(1, p / 0.7) ** 2, "released": p >= 0.7, "upright": 0.6 * off}
+
+
+def climb_aim(body, h, pivot, length, slide, grow, rest):
+    """Points a rigid limb at its hold: the joint slides up to `slide`, then the limb grows up to `grow`."""
+    turned = three_euler(body["rx"], body["ry"], body["rz"]).to_matrix().transposed() @ Vector(
+        (h.x - body["px"], h.y - body["py"], h.z - body["pz"]))
+    wide = 1 / math.sqrt(body["sq"])
+    d = (turned.x / wide - pivot[0], turned.y / body["sq"] - pivot[1], turned.z / wide - pivot[2])
+    n = math.hypot(*d) or 1e-6
+    u = [x / n for x in d]
+    slid = min(slide, max(-slide, n - length))
+    size = min(grow, max(1, (n - slid) / length))
+    return (lerp(h.fx, math.atan2(-u[2], -u[1]), h.w), lerp(h.fz, math.asin(min(1, max(-1, u[0]))) - rest, h.w),
+            tuple(x * slid * h.w for x in u), lerp(1, size, h.w))
+
+
+def climb(C, B, move="climb", direction=(0, 1), tired=0.0, ladder=False, start="walk"):
+    """Sampler and seconds for one climbing move. C is `climb.values` in motion.json, B the spec's body.
+
+    move: climb, hold, grab, mantle, letgo or slip. `travel` on each Pose says how the root moves.
+    """
+    beats, beat, _ = climb_rate(C, tired, ladder)
+    seconds = {"climb": beats * beat, "hold": 2 * math.pi / 2.1, "grab": C["grabS"], "mantle": C["mantleS"],
+               "letgo": C["letGoS"], "slip": C["slipS"]}[move]
+    frames = {
+        "climb": lambda t: (climb_cycle(C, t, direction, tired, ladder), {}),
+        "hold": lambda t: (climb_hold(C, t), {}),
+        "grab": lambda t: climb_grab(C, t, start),
+        "mantle": lambda t: climb_mantle(C, t),
+        "letgo": lambda t: climb_let_go(C, t),
+        "slip": lambda t: climb_slip(C, t),
+    }
+
+    def sample(t):
+        f, travel = frames[move](t)
+
+        def solve(limbs, pivot, length, slide, grow, rest):
+            return list(zip(*(climb_aim(f.body, h, (s * pivot[0], pivot[1], pivot[2]), length, slide, grow, s * rest)
+                              for s, h in zip(CLIMB_SIDE, limbs))))
+        arm_x, arm_z, arm_at, arm_size = solve(f.hands, CLIMB_SHOULDER, CLIMB_ARM, C["slide"], C["grow"], B["armSpread"])
+        leg_x, leg_z, leg_at, _ = solve(f.feet, CLIMB_HIP, CLIMB_LEG, 0.04, 1, 0)
+        return Pose(**f.body, armX=list(arm_x), armZ=list(arm_z), armAt=list(arm_at), armSize=list(arm_size),
+                    legX=list(leg_x), legZ=list(leg_z), legAt=list(leg_at), travel=travel)
+    return sample, seconds
 
 
 def act(M, name, seconds, s):
@@ -674,13 +935,13 @@ def pose_to_bones(P, spec):
     rest = ((0, 0, 0), (0, 0, 0), (1, 1, 1))
     out = {
         "root": rest,
-        "hips": ((P.px, P.py, 0), (P.rx, P.ry, P.rz), (inv, P.sq, inv)),
+        "hips": ((P.px, P.py, P.pz), (P.rx, P.ry, P.rz), (inv, P.sq, inv)),
         "spine": ((0, 0, 0), (0, 0, 0), (1 + b * 0.5, 1 + b * 0.25, 1 + b * 0.9)),
         "head": ((0, P.hLift, 0), (P.hx, P.hy, P.hz), (1, 1, 1)),
     }
     for i, (s, side) in enumerate(SIDES):
-        out[f"arm.{side}"] = ((0, 0, 0), (P.armX[i], 0, s * B["armSpread"] * (P.spreadMul - 1) + P.armZ[i]), (1, 1, 1))
-        out[f"leg.{side}"] = ((0, 0, 0), (P.legX[i], 0, 0), (1, 1, 1))
+        out[f"arm.{side}"] = (P.armAt[i], (P.armX[i], 0, s * B["armSpread"] * (P.spreadMul - 1) + P.armZ[i]), (P.armSize[i],) * 3)
+        out[f"leg.{side}"] = (P.legAt[i], (P.legX[i], 0, P.legZ[i]), (1, 1, 1))
         out[f"lid.{side}"] = ((0, 0, 0), (0, 0, 0), lid)
         out[f"lid_arched.{side}"] = ((0, 0, 0), (0, 0, 0), lid)
     return {k: (Vector(l), three_euler(*r).to_quaternion(), Vector(s)) for k, (l, r, s) in out.items()}

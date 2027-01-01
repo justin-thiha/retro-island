@@ -1,0 +1,660 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Retro effects lab</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600&family=Nunito:wght@400;600;700&display=swap">
+<style>
+/* Same workbench as lab.html. One WebGL canvas lies over the panes; each pane is a window onto its own stage. */
+:root{color-scheme:light dark;
+--bg:light-dark(#FFF4DA,#141A28);--panel:light-dark(#FFFDF5,#1E2637);--ink:light-dark(#1E2430,#F4EEDD);--muted:light-dark(#5B6170,#A9B0C0);
+--line:light-dark(#EAD9B0,#33405A);--sky:light-dark(#1F6FB2,#22336B);
+--accent:light-dark(#C43F14,#FFB31F);--ok:light-dark(#1F7A43,#6FD69A);--bad:light-dark(#B8322A,#FF8A7A);
+--disp:Fredoka,"Avenir Next",system-ui,sans-serif}
+*{box-sizing:border-box;min-width:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 Nunito,system-ui,sans-serif;overflow-x:clip;margin:0}
+.band{padding:20px max(3vw,14px)}
+.in{max-width:1500px;margin:0 auto}
+header.band{background:var(--sky);color:#fff}
+h1{font:600 clamp(28px,4vw,42px)/1.05 var(--disp);margin:0 0 6px}
+header p{margin:0;max-width:75ch}
+h2{font:600 21px/1.15 var(--disp);margin:0 0 8px}
+h3{font:600 16px/1.2 var(--disp);margin:0}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px}
+.acts{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+button{font:700 14px Nunito,system-ui,sans-serif;min-height:40px;padding:6px 14px;border-radius:12px;border:2px solid var(--ink);background:var(--panel);color:var(--ink);cursor:pointer;box-shadow:0 3px 0 var(--ink)}
+button:active{transform:translateY(2px);box-shadow:0 1px 0 var(--ink)}
+button.go{background:var(--accent);border-color:var(--accent);color:var(--bg)}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.seg{display:flex;flex-wrap:wrap;gap:6px}
+.seg button{border:1.5px solid var(--line);border-radius:999px;box-shadow:none;font-weight:600;min-height:36px;padding:4px 12px}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.menu{display:grid;gap:8px;margin-bottom:14px}
+.menu>div{display:grid;grid-template-columns:104px minmax(0,1fr);gap:8px;align-items:center}
+.menu b{font:600 14px var(--disp);color:var(--muted)}
+#stage{position:relative}
+#gl{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#panes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+#panes.solo{grid-template-columns:minmax(0,1fr)}
+.pane{position:relative;aspect-ratio:16/10;border-radius:12px;overflow:hidden}
+#panes.solo .pane{aspect-ratio:16/9;max-height:78vh;width:100%}
+.pane[hidden]{display:none}
+.tag{position:absolute;left:8px;top:8px;z-index:2;background:var(--panel);color:var(--ink);border-radius:999px;padding:2px 10px;font:600 13px var(--disp)}
+.mini{position:absolute;inset:0;background:#E9B784;padding:38px 4% 4%;display:grid;grid-template-columns:repeat(3,1fr);gap:3%;align-items:start}
+.mini div{display:grid;gap:7px}
+.mini b{font:600 12px var(--disp);color:#1E2430;padding:3px 7px;border-radius:6px;white-space:nowrap;overflow:hidden}
+.mini i{height:32px;border-radius:6px;background:#FFFDF5;box-shadow:0 2px 0 #1e243040}
+.mini canvas{position:absolute;inset:0;width:100%;height:100%}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;font-size:13px;color:var(--muted);margin:6px 0 12px;font-variant-numeric:tabular-nums}
+.stats.solo{grid-template-columns:1fr}
+.stats .bad,.bad{color:var(--bad);font-weight:700}
+.time{display:grid;grid-template-columns:minmax(0,1fr) 84px;gap:10px;align-items:center;margin:10px 0}
+.track{display:flex;height:22px;border-radius:7px;overflow:hidden;font-size:12px;font-weight:700}
+.track i{font-style:normal;display:grid;place-items:center;overflow:hidden;white-space:nowrap;color:#1E2430}
+input[type=range]{width:100%;accent-color:var(--accent);height:24px;margin:0}
+.chip{border:1px solid var(--line);background:var(--panel);border-radius:999px;padding:4px 12px;font-size:14px;font-variant-numeric:tabular-nums}
+.chip.on{background:var(--accent);color:var(--bg)}
+.chk{display:flex;gap:8px;align-items:center;font-size:14px;min-height:36px;cursor:pointer}
+.chk input{width:18px;height:18px;accent-color:var(--accent)}
+#ctl{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:12px;margin-top:12px}
+.row{display:grid;grid-template-columns:104px minmax(0,1fr) 54px;gap:8px;align-items:center;font-size:13px}
+.row output{font-variant-numeric:tabular-nums;color:var(--muted);text-align:right}
+.row select{grid-column:2/-1;font:14px Nunito,system-ui,sans-serif;min-height:34px;border-radius:8px;border:1.5px solid var(--line);background:var(--panel);color:var(--ink)}
+.sw{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0}
+.sw button{width:26px;height:26px;min-height:0;padding:0;border:2px solid var(--line);border-radius:7px;box-shadow:none;opacity:.42}
+.sw button[aria-pressed=true]{opacity:1;border-color:var(--ink);box-shadow:0 0 0 1px var(--ink)}
+.masks{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.masks button{padding:4px;display:grid;gap:4px;font-size:12px;box-shadow:none;border-color:var(--line);align-content:start}
+.masks button[aria-pressed=true]{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent)}
+.masks canvas{width:100%;border-radius:6px;display:block}
+.note{font-size:13px;color:var(--muted);margin:8px 0 0}
+pre{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px;font-size:12px;overflow:auto;max-height:420px;margin:10px 0 0}
+@media(max-width:760px){#panes{grid-template-columns:minmax(0,1fr)}.stats{grid-template-columns:1fr;gap:2px}.menu>div{grid-template-columns:1fr;gap:4px}}
+</style></head><body>
+<header class="band"><div class="in">
+  <h1>Retro effects lab</h1>
+  <p>Every particle effect, the tally cover and the full-screen covers, on the island's own toon ramp, ink and palette. High, Medium and Low play the same moment side by side. The picked values are in <code>art/motion/fx.json</code>.</p>
+</div></header>
+<main class="band"><div class="in">
+  <div class="menu" id="menu"></div>
+  <div id="stage"><div id="panes"></div><canvas id="gl" aria-label="The effect on the island in each quality tier"></canvas></div>
+  <div class="time"><div><div class="track" id="track"></div><input type="range" id="scrub" min="0" max="1000" step="1" aria-label="Scrub through the effect"></div><output id="clock">0 ms</output></div>
+  <div class="stats" id="stats"></div>
+  <div class="acts">
+    <button class="go" id="play">Play</button>
+    <span class="seg" id="speed" role="group" aria-label="Playback speed"></span>
+    <span class="seg" id="view" role="group" aria-label="Tiers shown"></span>
+    <label class="chk"><input type="checkbox" id="reduced"> Reduced motion</label>
+    <span class="chip" id="state">Idle</span><span class="chip">Frames drawn <b id="frames">0</b></span>
+  </div>
+  <p class="note" id="about"></p>
+  <div id="ctl"></div>
+  <section style="margin-top:18px"><div class="acts"><h2 style="margin:0">Export</h2><button id="copy">Copy JSON</button><button id="reset">Back to the chosen values</button></div>
+  <p class="note">The page opens on the values in <code>fx.json</code>. Change one and <code>chosen</code> goes empty, because the maintainer has not picked it.</p>
+  <pre id="out"></pre></section>
+</div></main>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js","canvas-confetti":"https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.4/dist/confetti.module.mjs"}}</script>
+<script type="module">
+import * as THREE from "three";
+import confetti from "canvas-confetti";
+const $=s=>document.querySelector(s),clamp=(x,a=0,b=1)=>Math.min(b,Math.max(a,x)),lerp=(a,b,t)=>a+(b-a)*t,TAU=Math.PI*2;
+const V=(x=0,y=0,z=0)=>new THREE.Vector3(x,y,z);
+const smooth=(a,b,x)=>{const t=clamp((x-a)/(b-a));return t*t*(3-2*t)};
+const rng=seed=>{let a=seed|0;return()=>{a=(a+0x6d2b79f5)|0;let t=Math.imul(a^(a>>>15),1|a);t=(t+Math.imul(t^(t>>>7),61|t))^t;return((t^(t>>>14))>>>0)/4294967296}};
+
+/* ================= the look: a copy of art/island/look.json, checked by fx-render.mjs ================= */
+const LOOK={
+palette:{sand:"#FFD98A",wetSand:"#F0BE66",grassLow:"#78CC5C",grassMid:"#66C04F",grassHigh:"#55B046",alpine:"#A3D86A",cliff:"#A58BC4",snow:"#FFFFFF",path:"#FFE9B8",sea:"#2DB3D3",shallows:"#6EDCCF",foliage:"#4FB85A",foliageDark:"#2E9A57",trunk:"#8A5638",rock:"#9C8AAF",wood:"#B5774A",card:"#FFFDF5",flame:"#FFB31F",ember:"#FF6A2B",flag:"#FF6B8B",cave:"#2E2440",wentWell:"#4CC37A",improve:"#FF7A5C",question:"#4AA8F0",columnSun:"#FFD84A",columnPlum:"#7A4FD0",candyPink:"#FF7EB9",candyBlush:"#FFB0D6",candyPurple:"#A57BE8",candyLilac:"#C9A6F5",candyTeal:"#2FCFC1",candyMint:"#7BE8C8",candyOrange:"#FF9846",candyYellow:"#FFD84A"},
+shading:{ambient:1.1,sun:1.9,gradientMap:[140,255]},
+outline:{widthPx:1.5,farWidthPx:.6,thinFrom:20,thinTo:160,colour:"#1E2430"},
+sky:{dawn:{top:"#5C8FE0",horizon:"#FFC2A8",sun:"#FF9E6B"},day:{top:"#3DA9F2",horizon:"#BDE9FA",sun:"#FFF1C9"},golden:{top:"#5872CF",horizon:"#FFB066",sun:"#FF7F3A"}}};
+const P=LOOK.palette,col=r=>new THREE.Color(r==="ink"?LOOK.outline.colour:P[r]);
+
+/* ================= the values =================
+   One effect is a few layers; one layer is one pooled instanced draw. Metres, seconds for speeds, milliseconds for times.
+   A particle's path is closed form (drag, gravity, one bounce), so the game can compute it from age alone. */
+const L=(name,shape,o)=>({name,shape,count:8,lifeMs:500,lifeVar:.25,delayMs:0,sizes:[.1,.16,.24],speed:[1,2],drag:2,gravity:4,colours:["card"],blend:"opaque",dissolve:"shrink",
+  emit:{dir:"dome",cone:60,radius:.1,y:.1},tiers:{medium:.5,low:0},...o});
+const dust=o=>L("dust","puff",{lifeMs:420,drag:5,gravity:-.4,colours:["path"],emit:{dir:"ground",cone:22,radius:.15,y:.1},...o});
+const ring=o=>L("ring","ring",{count:1,lifeMs:300,lifeVar:0,speed:[0,0],drag:0,gravity:0,colours:["card"],blend:"normal",dissolve:"steps",emit:{dir:"none",cone:0,radius:0,y:.05},tiers:{medium:0,low:0},...o});
+const EFFECTS={
+ spawnPoof:{label:"Spawn poof",group:"World",patch:"sand",minute:3,cam:[[2.6,1.9,4.2],[0,.75,0]],lead:0,freezeMs:0,still:170,
+  notes:"Played where a player appears. The body squash-pops 0, 1.15, 0.95, 1 over 430 ms from the first frame, inside the puffs.",
+  layers:[L("puffs","puff",{count:22,lifeMs:560,sizes:[.15,.24,.36],speed:[3.4,6.6],drag:5.5,gravity:-.8,colours:["card","candyBlush"],emit:{dir:"dome",cone:88,radius:.2,y:.45}}),
+   ring({lifeMs:280,sizes:[1.5,1.5,1.5]}),
+   L("stars","star",{count:8,lifeMs:640,lifeVar:.35,delayMs:40,sizes:[.12,.17,.24],speed:[4.5,6.5],drag:3.6,gravity:3,colours:["columnSun","candyPink","candyTeal"],emit:{dir:"dome",cone:75,radius:.2,y:.6}})]},
+ impactPebble:{label:"Pebble",group:"Landings",patch:"grass",minute:40,cam:[[1.9,2.5,3.3],[0,1.35,0]],lead:220,freezeMs:0,still:330,ground:1.2,
+  notes:"The smallest landing: a vote settling on a tower. Fires as each pebble of a drop lands, so it stays tiny. When a big tally shrinks the gap, play it at most once every tallyCover.pebbles.gapMs on each tower, so the pool stays small.",
+  layers:[dust({count:7,lifeMs:320,sizes:[.06,.09,.13],speed:[2.2,3.2]}),L("chips","chip",{count:4,lifeMs:340,sizes:[.03,.04,.06],speed:[1.2,2.2],drag:1,gravity:9,emit:{dir:"dome",cone:55,radius:.1,y:.1}})]},
+ impactFlag:{label:"Flag",group:"Landings",patch:"snow",minute:55,cam:[[2.4,1.9,4.6],[.3,1.15,0]],lead:160,freezeMs:0,still:270,
+  notes:"The pole's foot striking the ground when an outcome is planted.",
+  layers:[ring({lifeMs:240,sizes:[.75,.75,.75]}),dust({count:7,lifeMs:380,sizes:[.08,.12,.18],speed:[1.3,2.6]}),L("clods","chip",{count:5,lifeMs:420,sizes:[.04,.06,.09],speed:[1.8,3],drag:.8,gravity:10,colours:["grassHigh","trunk"],emit:{dir:"dome",cone:40,radius:.08,y:.05}})]},
+ impactSignpost:{label:"Signpost",group:"Landings",patch:"grass",minute:8,cam:[[2.6,2.1,4.6],[.8,.6,0]],lead:360,freezeMs:0,still:450,
+  notes:"A done action's post toppling. emit.line spreads the dust along the fallen post, in metres from its foot.",
+  layers:[dust({count:14,lifeMs:460,sizes:[.1,.17,.26],speed:[1.2,2.6],emit:{dir:"ground",cone:25,radius:.2,y:.08,line:2}}),L("splinters","chip",{count:5,lifeMs:460,sizes:[.04,.07,.1],speed:[1.8,3.2],drag:.8,gravity:10,colours:["wood","card"],emit:{dir:"dome",cone:45,radius:.1,y:.1,line:2}})]},
+ impactBall:{label:"Beach ball",group:"Landings",patch:"sand",minute:15,cam:[[2.2,1.7,4.2],[0,.6,0]],lead:260,freezeMs:0,still:350,
+  notes:"First bounce only; later bounces under 2 m/s are silent.",
+  layers:[ring({lifeMs:260,sizes:[.9,.9,.9]}),dust({count:8,lifeMs:360,sizes:[.07,.11,.17],speed:[1.4,2.8],colours:["sand"]}),L("sparks","spark",{count:4,lifeMs:220,sizes:[.05,.06,.08],speed:[3,4.6],drag:5,gravity:0,emit:{dir:"dome",cone:70,radius:.15,y:.1}})]},
+ impactPlayer:{label:"Thrown player",group:"Landings",patch:"grass",minute:30,cam:[[2.7,1.8,4.6],[0,.7,0]],lead:320,freezeMs:80,still:520,
+  notes:"The body holds its squash for freezeMs, tinted 60% towards card, then the particles leave. The camera never moves.",
+  layers:[ring({lifeMs:320,sizes:[1.7,1.7,1.7]}),dust({count:12,lifeMs:520,sizes:[.13,.21,.32],speed:[2,4]}),L("sparks","spark",{count:6,lifeMs:260,sizes:[.06,.08,.1],speed:[4,6.5],drag:5,gravity:0,colours:["columnSun"],emit:{dir:"dome",cone:75,radius:.25,y:.15}}),
+   L("stars","star",{count:5,lifeMs:560,lifeVar:.2,delayMs:20,sizes:[.13,.18,.24],speed:[4.4,6],drag:3,gravity:3,colours:["columnSun"],emit:{dir:"dome",cone:50,radius:.2,y:.7}})]},
+ tallyBreak:{label:"Tally cover break",group:"Celebrations",patch:"grass",minute:50,cam:[[4.6,4.2,9.6],[0,1.75,0]],lead:200,freezeMs:80,still:470,
+  notes:"Voting closes: the whole cover swaps for its cracked chunks, holds for freezeMs, then the chunks fly and shrink. The pebbles then fall one at a time on every tower: see tallyCover.pebbles. They fall by the same times when nothing breaks (Low, or celebrations off), and are simply there under reduced motion.",
+  layers:[dust({count:20,lifeMs:620,sizes:[.24,.38,.58],speed:[4,8],emit:{dir:"ground",cone:30,radius:1.1,y:.2}})]},
+ confetti:{label:"Reveal confetti, world",group:"Celebrations",patch:"grass",minute:15,cam:[[2,4,15.5],[0,3.6,0]],lead:0,freezeMs:0,still:560,
+  notes:"One burst from the top of each monolith when a batch is revealed. Counts are for the whole effect, however many columns there are.",
+  layers:[L("flakes","flake",{count:90,lifeMs:1500,lifeVar:.15,sizes:[.19,.26,.34],speed:[7,12],drag:2.4,gravity:6.5,colours:["candyPink","columnSun","candyTeal","candyPurple","card"],emit:{dir:"dome",cone:34,radius:.5,y:6,spots:[[-4.6,0],[0,-1],[4.6,0]]}})]},
+ confettiBoard:{label:"Reveal confetti, board",group:"Celebrations",board:true,lead:0,freezeMs:0,still:0,
+  notes:"canvas-confetti's options for a board 640 CSS pixels wide, two bursts from the lower corners, the right one mirrored (180 - angle). On another width, multiply startVelocity, gravity and scalar by max(width / 640, 0.6), and by the canvas's pixel ratio if it is not drawn at 1. originY is origin.y. The flakes' flutter runs at canvas-confetti's own fixed rate. ticks caps the life at 60 a second, so 150 is 2.5 seconds.",
+  confetti:{particleCount:45,angle:62,spread:52,startVelocity:34,decay:.9,gravity:.95,ticks:105,scalar:1.15,drift:0,originY:.95},colours:["candyPink","columnSun","candyTeal","candyPurple"],tiers:{medium:.5,low:0}},
+ campfireSparks:{label:"Campfire sparks",group:"Celebrations",patch:"sand",minute:3,cam:[[2.8,2.6,6.4],[0,1.8,0]],lead:0,freezeMs:0,still:560,
+  notes:"The mood check closes and the fire answers. The flame swells by a third and settles over the first 710 ms.",
+  layers:[L("sparks","spark",{count:44,lifeMs:1050,lifeVar:.3,delayMs:0,staggerMs:320,sizes:[.05,.07,.1],speed:[2.6,5.2],drag:1.4,gravity:-1.2,colours:["flame","ember","columnSun"],emit:{dir:"dome",cone:24,radius:.35,y:.9},swirl:.3}),
+   L("cores","glow",{count:14,lifeMs:700,lifeVar:.3,staggerMs:200,sizes:[.04,.06,.09],speed:[2,3.6],drag:1.6,gravity:-1,colours:["flame"],blend:"additive",emit:{dir:"dome",cone:20,radius:.3,y:.8},swirl:.2,tiers:{medium:0,low:0}})]},
+ fireworks:{label:"Summit fireworks",group:"Celebrations",patch:"snow",minute:58,cam:[[0,2.2,15],[0,5.7,0]],lead:0,freezeMs:0,still:700,
+  notes:"Three shells, 510 ms apart, each a rising spark and then a round burst in one colour. Bursts sit 6 to 9 m up, off to the sides of the printed sheet.",
+  shells:{count:3,gapMs:360,riseMs:320,spots:[[-4.4,7,-2],[4.6,8.2,-3],[-.6,9.6,-5]]},
+  layers:[L("bursts","spark",{count:120,lifeMs:900,lifeVar:.12,sizes:[.14,.18,.23],speed:[9,10.5],drag:3,gravity:3.2,colours:["candyPink","columnSun","candyTeal"],emit:{dir:"sphere",cone:180,radius:.1,y:0}}),
+   L("flash","glow",{count:3,lifeMs:180,lifeVar:0,sizes:[.45,.45,.45],speed:[0,0],drag:0,gravity:0,colours:["card"],blend:"normal",dissolve:"steps",emit:{dir:"none",cone:0,radius:0,y:0},tiers:{medium:0,low:0}})]},
+};
+const TALLY={shape:"cloche",placement:"station",chunks:11,thickness:.12,seed:7,launch:[3.4,6.2],lift:3.2,drag:.4,gravity:14,spin:7,shrinkMs:400,chunkLifeMs:950,crackOpen:.05,
+ // One pebble at a time on every tower, all towers on the same clock, so the tallest stack finishes last.
+ pebbles:{startMs:180,fallMs:700,gapMs:90,maxSpreadMs:630,height:6},
+ placements:{station:"one large cover on its own pad beside the towers",tower:"a small cover on top of every tower"}};
+// Lathe profiles, bottom to top: [radius, height, role], in metres at the station size. A role paints the band above its point.
+const SHAPES={
+ cloche:{label:"Cloche",smooth:true,sides:20,inner:"columnPlum",profile:[[1.62,0,"columnSun"],[1.62,.2,"candyPurple"],[1.5,.22,"candyPurple"],[1.5,.7,"candyPurple"],[1.42,1.15,"candyPurple"],[1.22,1.6,"candyPurple"],[.9,1.95,"candyPurple"],[.45,2.17,"candyPurple"],[.16,2.22,"columnSun"],[.14,2.34,"columnSun"],[.3,2.46,"columnSun"],[.3,2.62,"columnSun"],[.15,2.74,"columnSun"],[0,2.77,"columnSun"]]},
+ pot:{label:"Upturned pot",smooth:false,sides:12,inner:"trunk",profile:[[1.7,0,"candyTeal"],[1.7,.5,"candyTeal"],[1.45,.52,"candyOrange"],[1.35,.95,"candyOrange"],[1.25,1.4,"card"],[1.18,1.68,"candyOrange"],[1.05,2.2,"candyOrange"],[.95,2.55,"candyOrange"],[.45,2.58,"candyOrange"],[0,2.58,"candyOrange"]]},
+ boulder:{label:"Boulder",smooth:false,sides:9,inner:"cave",jitter:.16,profile:[[1.35,0,"rock"],[1.7,.55,"rock"],[1.66,1.15,"rock"],[1.32,1.8,"rock"],[.72,2.3,"rock"],[0,2.45,"rock"]]},
+};
+const COVERS={
+ context:{label:"Entering context",mask:"tongues",inMs:280,holdMs:140,outMs:380,out:"through",colour:"flame",band:"card",bandWidth:.09,minute:[0,3],patch:"sand"},
+ vote:{label:"Entering vote",mask:"pebbles",inMs:280,holdMs:140,outMs:380,out:"through",colour:"columnPlum",band:"candyLilac",bandWidth:.09,minute:[30,31],patch:"grass"},
+ finish:{label:"The finish",mask:"starburst",inMs:280,holdMs:140,outMs:380,out:"through",colour:"candyTeal",band:"columnSun",bandWidth:.09,minute:[56,60],patch:"snow"},
+ teleport:{label:"Teleport iris",mask:"house",inMs:200,holdMs:80,outMs:320,out:"reverse",colour:"cave",band:"candyPurple",bandWidth:.05,minute:[15,15],patch:"grass"},
+};
+// The day the maintainer picked the values above. Change it only with a new pick.
+const CHOSEN="2026-12-28";
+const FADE_MS=150,INK_PX=3,COVER_EASE=1.7;
+/* The tables above were tuned at full speed; the maintainer then picked 0.7x for everything. Times stretch, and speeds,
+   drag and gravity fall to match, so every path keeps its shape and only takes longer. The freeze stops at D22's 100 ms. */
+const PACE=.7,ms=x=>Math.round(x/PACE/10)*10;
+(()=>{const r2=x=>+x.toFixed(2),r3=x=>+x.toFixed(3),slow=x=>r2(x*PACE),fall=x=>r2(x*PACE*PACE);
+ const times=(o,...ks)=>{for(const k of ks)if(o[k])o[k]=ms(o[k])};
+ for(const f of Object.values(EFFECTS)){times(f,"lead","still");f.freezeMs=Math.min(100,ms(f.freezeMs));if(f.shells)times(f.shells,"gapMs","riseMs");
+  for(const l of f.layers||[]){times(l,"lifeMs","delayMs","staggerMs");l.speed=l.speed.map(slow);l.drag=slow(l.drag);l.gravity=fall(l.gravity)}
+  // canvas-confetti counts in frames, and its gravity is a steady drift rather than an acceleration.
+  if(f.confetti){const c=f.confetti;c.ticks=Math.round(c.ticks/PACE);c.startVelocity=slow(c.startVelocity);c.gravity=r3(c.gravity*PACE);c.decay=r3(c.decay**PACE)}}
+ times(TALLY,"shrinkMs","chunkLifeMs");times(TALLY.pebbles,"startMs","fallMs","gapMs","maxSpreadMs");TALLY.launch=TALLY.launch.map(slow);for(const k of ["lift","drag","spin"])TALLY[k]=slow(TALLY[k]);TALLY.gravity=fall(TALLY.gravity);
+ for(const c of Object.values(COVERS))times(c,"inMs","holdMs","outMs")})();
+const INITIAL=structuredClone({EFFECTS,TALLY,COVERS});
+
+/* ================= masks: greyscale, black covers first ================= */
+const MW=512,MH=288,ASP=MW/MH;
+// Star-shaped outlines: the radius at angle a (0 right, up is positive).
+const R={
+ round:()=>1,
+ cloud:a=>.9+.13*Math.abs(Math.sin(a*3.5+.4)),
+};
+const POLY={
+ star:Array.from({length:10},(_,i)=>{const a=i*TAU/10+Math.PI/2,r=i%2?.55:1.15;return[Math.cos(a)*r,Math.sin(a)*r]}),
+ flame:[[.42,-.7],[.76,-.3],[.74,.2],[.66,.78],[.33,.44],[.14,1.4],[-.24,.56],[-.52,1.02],[-.58,.36],[-.78,-.05],[-.66,-.5],[-.34,-.74]],
+ leaf:[[1,0],[.55,.27],[0,.38],[-.55,.27],[-1,0],[-.55,-.27],[0,-.38],[.55,-.27]],
+ house:[[-.72,-.85],[.72,-.85],[.72,.02],[1,.16],[.42,.62],[.42,.95],[.2,.95],[.2,.82],[0,1],[-1,.16],[-.72,.02]],
+};
+const rayPoly=(poly,a)=>{const dx=Math.cos(a),dy=Math.sin(a);let best=0;poly.forEach(([x1,y1],i)=>{const [x2,y2]=poly[(i+1)%poly.length],ex=x2-x1,ey=y2-y1,d=dx*ey-dy*ex;if(Math.abs(d)<1e-9)return;const t=(x1*ey-y1*ex)/d,u=(x1*dy-y1*dx)/d;if(t>0&&u>=-1e-6&&u<=1+1e-6)best=Math.max(best,t)});return best||.01};
+// Outlines are looked up from a table, since a mask asks for them millions of times.
+for(const k in POLY)R[k]=a=>rayPoly(POLY[k],a);
+for(const k in R){const f=R[k],N=2048,t=Float32Array.from({length:N+1},(_,i)=>f(i/N*TAU));R[k]=a=>{const x=(((a/TAU)%1)+1)%1*N,i=x|0;return t[i]+(t[i+1]-t[i])*(x-i)}}
+const centred=(shape,cy=0)=>(x,y)=>{const dy=y-cy;return Math.hypot(x,dy)/R[shape](Math.atan2(dy,x))};
+function cells(seed,n,shape,delay,grow,{turn=0,size=.35}={}){
+ const r=rng(seed),list=[];
+ const cols=Math.round(Math.sqrt(n*ASP)),rows=Math.ceil(n/cols);
+ for(let j=0;j<rows;j++)for(let i=0;i<cols;i++){const x=((i+.5+(j%2?.25:-.25)+(r()-.5)*.5)/cols*2-1)*ASP,y=(j+.5+(r()-.5)*.5)/rows*2-1;list.push({x,y,t:delay(x/ASP,y,r()),a:(r()-.5)*turn,s:1+(r()-.5)*size})}
+ return(x,y)=>{let m=9;for(const c of list){const dx=x-c.x,dy=y-c.y,far=Math.hypot(dx,dy);if(c.t+grow*far/(c.s*1.2)>=m)continue;const v=c.t+grow*far/(c.s*R[shape](Math.atan2(dy,dx)-c.a));if(v<m)m=v}return m};
+}
+const tongues=(seed,n,h,sharp,lean)=>{const r=rng(seed),t=Array.from({length:n},(_,i)=>({c:((i+.5+(r()-.5)*.5)/n*2-1)*ASP,w:ASP/n*(1.5+r()*.8),h:h*(.55+r()*.7)}));
+ return(x,y)=>{const u=x+lean*Math.sin(y*2.4+x);let k=0;for(const q of t){const d=Math.abs(u-q.c)/q.w;if(d<1)k=Math.max(k,q.h*Math.pow(1-d,sharp))}return y-k}};
+const MASKS={
+ context:{flame:["One flame grows",centred("flame",-.25)],tongues:["Flames climb",tongues(5,7,1.1,1.7,.16)],leaves:["Leaves drift in",cells(4,40,"leaf",(x,y,r)=>(x+1)*.42+r*.3,1.1,{turn:5,size:.5})]},
+ vote:{pebbles:["Pebbles pile up",cells(11,46,"round",(x,y,r)=>(y+1)*.6+r*.22,1,{size:.7})],ridge:["The ridge rises",tongues(9,5,1.2,1,0)],clouds:["Clouds close",(()=>{const l=cells(3,26,"cloud",x=>(1-Math.abs(x))*1.1,.8,{turn:6,size:.6});return l})()]},
+ finish:{pennant:["A pennant sweeps past",(x,y)=>x-.75*(1-Math.abs(y))+.05*Math.sin(y*4+x*3)],starburst:["A star opens",centred("star",0)],fireworks:["Fireworks fill the sky",cells(21,11,"star",(x,y,r)=>r*.55,.62,{turn:2,size:.7})]},
+ teleport:{house:["House",(x,y)=>-centred("house")(x,y)],round:["Circle",(x,y)=>-centred("round")(x,y)],cloud:["Cloud",(x,y)=>-centred("cloud")(x,y)]},
+};
+const maskCache={};
+/** The mask as 8-bit values, 0 covered first and 255 last. Dithered, because a browser hands WebGL 8 bits even
+    of a 16-bit PNG and undithered steps show as a jagged edge; the shader averages the dither away. */
+function mask8(cover,id){
+ const key=cover+"/"+id;if(maskCache[key])return maskCache[key];
+ const f=MASKS[cover][id][1],v=new Float32Array(MW*MH);let lo=1e9,hi=-1e9;
+ for(let j=0;j<MH;j++)for(let i=0;i<MW;i++){const m=f(((i+.5)/MW*2-1)*ASP,1-(j+.5)/MH*2);v[j*MW+i]=m;lo=Math.min(lo,m);hi=Math.max(hi,m)}
+ const out=new Uint8Array(MW*MH),r=rng(1);v.forEach((m,i)=>out[i]=clamp(Math.round((m-lo)/(hi-lo)*253+1+r()-.5),0,255));
+ return maskCache[key]=out;
+}
+const maskTex={};
+function maskTexture(cover,id){
+ const key=cover+"/"+id;if(maskTex[key])return maskTex[key];
+ const src=mask8(cover,id),d=new Uint8Array(MW*MH);
+ for(let j=0;j<MH;j++)for(let i=0;i<MW;i++)d[(MH-1-j)*MW+i]=src[j*MW+i];
+ const t=new THREE.DataTexture(d,MW,MH,THREE.RedFormat);t.minFilter=t.magFilter=THREE.LinearFilter;t.unpackAlignment=1;t.needsUpdate=true;return maskTex[key]=t;
+}
+
+/* ================= renderer, toon materials and the game's ink hull ================= */
+const canvas=$("#gl"),renderer=new THREE.WebGLRenderer({canvas,antialias:true,alpha:true,preserveDrawingBuffer:true});
+renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFShadowMap;renderer.info.autoReset=false;renderer.autoClear=false;
+const NO_INK=2;
+const GRAD=(()=>{const g=LOOK.shading.gradientMap,d=new Uint8Array(g.flatMap(v=>[v,v,v,255])),t=new THREE.DataTexture(d,g.length,1,THREE.RGBAFormat);t.minFilter=t.magFilter=THREE.NearestFilter;t.needsUpdate=true;return t})();
+const NOISE=`float h3(vec3 p){p=fract(p*.3183+.1);p*=17.;return fract(p.x*p.y*p.z*(p.x+p.y+p.z));}
+float n3(vec3 x){vec3 i=floor(x),f=fract(x);f=f*f*(3.-2.*f);return mix(mix(mix(h3(i),h3(i+vec3(1,0,0)),f.x),mix(h3(i+vec3(0,1,0)),h3(i+vec3(1,1,0)),f.x),f.y),mix(mix(h3(i+vec3(0,0,1)),h3(i+vec3(1,0,1)),f.x),mix(h3(i+vec3(0,1,1)),h3(i+vec3(1,1,1)),f.x),f.y),f.z);}`;
+const mats={};
+function toon(role,o={}){const k=role+JSON.stringify(o);if(mats[k])return mats[k];
+ const m=new THREE.MeshToonMaterial({color:role==="white"?0xffffff:col(role),gradientMap:GRAD,vertexColors:!!o.vc,side:o.double?THREE.DoubleSide:THREE.FrontSide});
+ if(o.glow){m.emissive.copy(col(role));m.emissiveIntensity=o.glow}
+ if(o.opacity){m.transparent=true;m.opacity=o.opacity}
+ if(o.erode)m.onBeforeCompile=s=>{
+  s.vertexShader=s.vertexShader.replace("void main() {","attribute float iErode;varying float vE;varying vec3 vP;void main(){vE=iErode;vP=position*2.4+instanceMatrix[3].xyz*.001+float(gl_InstanceID)*3.7;");
+  s.fragmentShader=s.fragmentShader.replace("void main() {",`varying float vE;varying vec3 vP;${NOISE}void main(){if(vE>0.&&n3(vP)<vE)discard;`)};
+ return mats[k]=m}
+function hull(erode){return new THREE.ShaderMaterial({side:THREE.BackSide,defines:erode?{ERODE:1}:{},
+ uniforms:{ink:{value:col("ink")},width:{value:new THREE.Vector2(LOOK.outline.widthPx,LOOK.outline.farWidthPx)},thin:{value:new THREE.Vector2(LOOK.outline.thinFrom,LOOK.outline.thinTo)},pixelRatio:{value:1},buffer:{value:new THREE.Vector2(1,1)}},
+ vertexShader:`#include <common>
+ #include <skinning_pars_vertex>
+ uniform vec2 width,thin,buffer;uniform float pixelRatio;
+ #ifdef ERODE
+ attribute float iErode;varying float vE;varying vec3 vP;
+ #endif
+ void main(){
+ #ifdef ERODE
+ vE=iErode;vP=position*2.4+instanceMatrix[3].xyz*.001+float(gl_InstanceID)*3.7;
+ #endif
+ #include <beginnormal_vertex>
+ #include <skinbase_vertex>
+ #include <skinnormal_vertex>
+ #include <begin_vertex>
+ #include <skinning_vertex>
+ #include <project_vertex>
+ vec4 base=vec4(transformed,1.);vec3 n=objectNormal;
+ #ifdef USE_INSTANCING
+ base=instanceMatrix*base;n=mat3(instanceMatrix)*n;
+ #endif
+ vec4 inward=projectionMatrix*modelViewMatrix*vec4(base.xyz-normalize(n)*.05,1.);
+ vec2 d=(gl_Position.xy/gl_Position.w-inward.xy/max(inward.w,1e-4))*buffer;float len=length(d);
+ float px=mix(width.x,width.y,smoothstep(thin.x,thin.y,-mvPosition.z))*pixelRatio;
+ if(len>1e-6&&inward.w>0.)gl_Position.xy+=(d/len)*(2.*px/buffer)*gl_Position.w;}`,
+ fragmentShader:`uniform vec3 ink;
+ #ifdef ERODE
+ varying float vE;varying vec3 vP;${NOISE}
+ #endif
+ void main(){
+ #ifdef ERODE
+ if(vE>0.&&n3(vP)<vE)discard;
+ #endif
+ gl_FragColor=vec4(ink,1.);
+ #include <colorspace_fragment>
+ }`})}
+const hulls=new Map(),hullBase=[hull(false),hull(true)];
+function hullFor(m){if(!hulls.has(m)){const b=hullBase[m===mats['white{"erode":1}']?1:0],c=b.clone();c.uniforms=b.uniforms;hulls.set(m,c)}return hulls.get(m)}
+
+/* ================= particle shapes ================= */
+const flatMat=blend=>new THREE.ShaderMaterial({side:THREE.DoubleSide,transparent:blend!=="opaque",depthWrite:blend==="opaque",blending:blend==="additive"?THREE.AdditiveBlending:THREE.NormalBlending,
+ vertexShader:`attribute vec3 iCol;attribute float iA;varying vec3 vC;varying float vA;varying vec3 vN;void main(){vC=iCol;vA=iA;vN=normalize(normalMatrix*mat3(instanceMatrix)*normal);gl_Position=projectionMatrix*modelViewMatrix*instanceMatrix*vec4(position,1.);}`,
+ fragmentShader:`varying vec3 vC;varying float vA;varying vec3 vN;uniform float shade;void main(){gl_FragColor=vec4(vC*(shade>0.&&abs(vN.z)<.62?.62:1.),vA);
+ #include <colorspace_fragment>
+ }`,uniforms:{shade:{value:0}}});
+function starGeo(n=5,inner=.45){const s=new THREE.Shape();for(let i=0;i<n*2;i++){const a=i*Math.PI/n+Math.PI/2,r=i%2?inner:1;s[i?"lineTo":"moveTo"](Math.cos(a)*r,Math.sin(a)*r)}return new THREE.ShapeGeometry(s)}
+const sparkGeo=()=>{const s=new THREE.Shape();s.moveTo(-1,0);s.lineTo(.35,.5);s.lineTo(1,0);s.lineTo(.35,-.5);return new THREE.ShapeGeometry(s)};
+const puffGeo=()=>{const g=new THREE.IcosahedronGeometry(1,3);g.setAttribute("normal",g.attributes.position.clone());return g};
+const SHAPE={puff:{geo:puffGeo(),toon:true},chip:{geo:new THREE.IcosahedronGeometry(1,0),toon:true},ring:{geo:new THREE.RingGeometry(.84,1,48).rotateX(-Math.PI/2)},star:{geo:starGeo()},flake:{geo:new THREE.PlaneGeometry(1.5,1),shade:1},spark:{geo:sparkGeo()},glow:{geo:new THREE.CircleGeometry(1,20)}};
+const CAP=260;
+class Pool{ // one instanced draw (two with its ink) per shape and blend
+ constructor(shape,blend){const S=SHAPE[shape],g=S.geo.clone();this.toon=S.toon;
+  if(S.toon){g.setAttribute("iErode",this.e=new THREE.InstancedBufferAttribute(new Float32Array(CAP),1));this.mesh=new THREE.InstancedMesh(g,toon("white",{erode:1}),CAP);this.mesh.setColorAt(0,new THREE.Color(1,1,1))}
+  else{g.setAttribute("iCol",this.c=new THREE.InstancedBufferAttribute(new Float32Array(CAP*3),3));g.setAttribute("iA",this.a=new THREE.InstancedBufferAttribute(new Float32Array(CAP),1));const m=flatMat(blend);m.uniforms.shade.value=S.shade||0;this.mesh=new THREE.InstancedMesh(g,m,CAP);this.mesh.layers.set(NO_INK);if(blend!=="opaque")this.mesh.renderOrder=blend==="additive"?3:2}
+  this.mesh.frustumCulled=false;this.mesh.count=0}
+ add(mat4,colour,alpha,erode){const i=this.mesh.count++;this.mesh.setMatrixAt(i,mat4);if(this.toon){this.mesh.setColorAt(i,colour);this.e.setX(i,erode)}else{this.c.setXYZ(i,colour.r,colour.g,colour.b);this.a.setX(i,alpha)}}
+ flush(){this.mesh.visible=this.mesh.count>0;this.mesh.instanceMatrix.needsUpdate=true;for(const b of [this.e,this.c,this.a,this.toon&&this.mesh.instanceColor])if(b)b.needsUpdate=true}
+}
+
+/* ================= particle paths ================= */
+const tierScale=(l,tier)=>tier==="high"?1:l.tiers[tier];
+function flight(p0,v0,k,g,floor){ // position at age t, with one bounce on the floor
+ const at=(p,v,t)=>{if(k<.02)return V(p.x+v.x*t,p.y+v.y*t-g*t*t/2,p.z+v.z*t);const e=(1-Math.exp(-k*t))/k,vt=-g/k;return V(p.x+v.x*e,p.y+vt*t+(v.y-vt)*e,p.z+v.z*e)};
+ const vel=(v,t)=>{const e=Math.exp(-k*t);return k<.02?V(v.x,v.y-g*t,v.z):V(v.x*e,(v.y+g/k)*e-g/k,v.z*e)};
+ const hit=(p,v)=>{if(g<=0)return Infinity;let a=0;for(let t=1/60;t<3;t+=1/60){if(at(p,v,t).y<floor&&vel(v,t).y<0){let lo=a,hi=t;for(let i=0;i<14;i++){const m=(lo+hi)/2;at(p,v,m).y<floor?hi=m:lo=m}return lo}a=t}return Infinity};
+ const t1=hit(p0,v0);let p1,v1,t2=Infinity;if(t1<Infinity){p1=at(p0,v0,t1);p1.y=floor;v1=vel(v0,t1);v1.set(v1.x*.5,-v1.y*.35,v1.z*.5);t2=t1+hit(p1.clone().setY(floor+1e-4),v1)}
+ return t=>t<t1?{p:at(p0,v0,t),v:vel(v0,t)}:t<t2?{p:at(p1,v1,t-t1),v:vel(v1,t-t1)}:{p:at(p1,v1,t2-t1).setY(floor),v:V()};
+}
+function direction(e,r){const a=r()*TAU;
+ if(e.dir==="none")return V();
+ if(e.dir==="sphere"){const y=r()*2-1,s=Math.sqrt(1-y*y);return V(Math.cos(a)*s,y,Math.sin(a)*s)}
+ if(e.dir==="ground"){const up=r()*e.cone*Math.PI/180;return V(Math.cos(a)*Math.cos(up),Math.sin(up),Math.sin(a)*Math.cos(up))}
+ const t=Math.sqrt(r())*e.cone*Math.PI/180;return V(Math.cos(a)*Math.sin(t),Math.cos(t),Math.sin(a)*Math.sin(t))}
+function spawn(fx,tier,reduce){
+ const out=[];if(reduce||tier==="low")return out;
+ const start=fx.lead+fx.freezeMs,ground=fx.ground||0;
+ fx.layers.forEach((l,li)=>{const n=Math.round(l.count*tierScale(l,tier)),r=rng(97+li*31),e=l.emit;
+  for(let i=0;i<n;i++){
+   const band=+"0102100120"[i%10],dir=direction(e,r);
+   // Even turns round the circle, so a small count never leaves a gap or leans to one side.
+   if(e.dir==="ground"||e.dir==="dome"){const a=e.dir==="ground"?(i+r()*.7)/n*TAU:i*2.39996+r()*.8,h=Math.hypot(dir.x,dir.z);dir.x=Math.cos(a)*h;dir.z=Math.sin(a)*h}
+   if(e.dir==="sphere"){const m=fx.shells?fx.shells.count:1,j=Math.floor(i/m),c=Math.ceil(n/m),y=1-(j+.5)/c*2,h=Math.sqrt(1-y*y);dir.set(Math.cos(j*2.39996)*h,y,Math.sin(j*2.39996)*h)}
+   const s=lerp(l.speed[0],l.speed[1],r()),p0=V(dir.x*e.radius,e.y+ground,dir.z*e.radius);
+   if(fx===EFFECTS.tallyBreak){const q=TALLY.placement==="tower"?TOWERS[i%3]:null;if(q)p0.set(q[2]+dir.x*.6,.2+q[0]*1.17+.15,q[3]+dir.z*.6);else{p0.x+=.2;p0.z+=1.1}}
+   if(e.line)p0.x+=.3+r()*e.line;
+   if(e.spots){const q=e.spots[i%e.spots.length];p0.x+=q[0];p0.z+=q[1]}
+   let delay=start+l.delayMs+(l.staggerMs||0)*r(),colour=l.colours[i%l.colours.length];
+   if(fx.shells){const S=fx.shells,k=i%S.count,q=S.spots[k%S.spots.length];p0.add(V(...q));delay+=k*S.gapMs+S.riseMs;colour=l.colours[k%l.colours.length]}
+   out.push({l,pool:l.shape+"/"+(SHAPE[l.shape].toon?"opaque":l.blend),delay,life:l.lifeMs*(1+(r()*2-1)*l.lifeVar),size:l.sizes[band],colour:col(colour),path:flight(p0,dir.multiplyScalar(s),l.drag,l.gravity,ground+.02),r1:r()*TAU,r2:(r()*2-1),r3:r()*TAU});
+  }});
+ if(fx.shells){const S=fx.shells,m=tier==="medium"?Math.max(1,Math.round(S.count*1)):S.count;for(let k=0;k<m;k++){const q=S.spots[k%S.spots.length];out.push({l:fx.layers[0],rise:true,pool:"spark/opaque",delay:k*S.gapMs,life:S.riseMs,size:.16,colour:col("card"),path:t=>{const u=clamp(t*1000/S.riseMs),e=1-(1-u)**2;return{p:V(q[0]*.7+q[0]*.3*u,e*q[1],q[2]),v:V(q[0]*.6,10*(1.05-u),0).multiplyScalar(PACE)}},r1:0,r2:0,r3:0})}}
+ return out}
+const _m=new THREE.Matrix4(),_q=new THREE.Quaternion(),_e=new THREE.Euler();
+function place(p,t,cam,pools){
+ const age=t-p.delay;if(age<0||age>=p.life)return;
+ const u=age/p.life,beat=age*PACE,{l}=p,{p:pos,v}=p.path(age/1000),s=V(1,1,1);let size=p.size,alpha=1,erode=0;
+ if(l.swirl){pos.x+=Math.sin(p.r1+beat*.005)*l.swirl*u;pos.z+=Math.cos(p.r3+beat*.004)*l.swirl*u}
+ const grow=1-(1-clamp(u/.18))**3;
+ if(l.shape==="ring"){size*=1-(1-u)**2.4;alpha=u<.4?.95:u<.7?.6:.3}
+ else if(l.dissolve==="steps"){alpha=u<.35?.9:u<.7?.55:.25;size*=.5+.5*grow}
+ else if(l.dissolve==="erode"){size*=grow*(1+.18*u);erode=clamp((u-.35)/.6)*.86}
+ else size*=grow*(u<.5?1:1-((u-.5)/.5)**2);
+ if(p.rise)size=p.size;
+ if(l.shape==="star")size*=1+.22*Math.sin(beat*.022+p.r1);
+ s.setScalar(size);
+ if(l.shape==="puff"||l.shape==="chip"){_e.set(p.r1+u*p.r2*5,p.r3+u*3,0);_q.setFromEuler(_e);if(l.shape==="puff")pos.y=Math.max(pos.y,size*.35)}
+ else if(l.shape==="flake"){_e.set(p.r1+beat*.009*(1+p.r2*.5),p.r3,p.r1+beat*.004);_q.setFromEuler(_e);pos.x+=Math.sin(p.r3+beat*.006)*.22*u}
+ else if(l.shape==="ring")_q.identity();
+ else{_q.copy(cam.quaternion);
+  if(l.shape==="spark"||p.rise){const c=v.clone().applyQuaternion(cam.quaternion.clone().invert());_q.multiply(new THREE.Quaternion().setFromAxisAngle(V(0,0,1),Math.atan2(c.y,c.x)));s.x*=clamp(1+Math.hypot(c.x,c.y)/PACE*.45,1,4.5)}
+  else if(l.shape==="star")_q.multiply(new THREE.Quaternion().setFromAxisAngle(V(0,0,1),p.r1*.3+u*p.r2*2))}
+ pools(p.pool).add(_m.compose(pos,_q,s),p.colour,alpha,erode)}
+
+/* ================= geometry helpers and props ================= */
+function mesh(geo,role,x=0,y=0,z=0,o={}){const m=new THREE.Mesh(geo,toon(role,o));m.position.set(x,y,z);m.castShadow=!o.glow;m.receiveShadow=!o.glow;if(o.glow)m.layers.set(NO_INK);return m}
+const box=(w,h,d)=>new THREE.BoxGeometry(w,h,d),cyl=(a,b,h,n=8)=>new THREE.CylinderGeometry(a,b,h,n);
+const flat=g=>{const f=g.index?g.toNonIndexed():g;f.computeVertexNormals();return f};
+const group=(...c)=>{const g=new THREE.Group();if(c.length)g.add(...c);return g};
+function houseHead(role="candyTeal"){ // a stand-in for the character at its real size
+ const roof=new THREE.Shape([[-.41,0],[0,.38],[.41,0]].map(a=>new THREE.Vector2(...a))),rg=new THREE.ExtrudeGeometry(roof,{depth:.82,bevelEnabled:false}).translate(0,0,-.41);
+ const g=group(mesh(new THREE.SphereGeometry(.2,14,10),role,0,.36,0),mesh(box(.64,.41,.64),role,0,.76,0),mesh(rg,"columnPlum",0,.95,0),mesh(box(.12,.24,.12),"columnPlum",.2,1.24,-.08));
+ g.children[0].scale.set(1,1.15,.9);for(const s of [-1,1])g.add(mesh(cyl(.08,.09,.2),role,s*.1,.1,0),mesh(new THREE.SphereGeometry(.075,10,8),role,s*.27,.34,.02),mesh(box(.14,.14,.03),"card",s*.16,.82,.32),mesh(box(.09,.09,.03),"columnSun",s*.16,.82,.335));
+ g.add(mesh(box(.15,.17,.03),"trunk",0,.645,.32));return g}
+function tower(n,stripe,x,z){const g=group(mesh(flat(cyl(1.5,1.6,.2,10)),"path",0,.1,0));g.position.set(x,0,z);for(let i=0;i<n;i++){const b=group(mesh(box(1.15,1.15,1.15),"card"),mesh(box(1.17,.17,1.17),stripe,0,-.35,0));b.position.y=.2+.575+i*1.17;b.rotation.y=Math.sin(i*2.3+x)*.14;g.add(b)}g.userData.top=.2+n*1.17;return g}
+const pebbleGeo=new THREE.IcosahedronGeometry(.3,0);
+const tree=(role,x,z,s=1)=>{const g=group(mesh(flat(cyl(.2,.28,1.6,6)),"trunk",0,.8,0),mesh(new THREE.IcosahedronGeometry(1.35,1),role,0,2.5,0));g.position.set(x,0,z);g.scale.setScalar(s);return g};
+const rock=(x,z,s)=>{const m=mesh(new THREE.IcosahedronGeometry(1,0),"rock",x,.1,z);m.scale.set(s*1.3,s,s);m.rotation.y=x;return m};
+function flagProp(role="flag"){const cloth=mesh(box(1.1,.7,.06).translate(.55,0,0),role,0,2.35,0);const g=group(mesh(cyl(.06,.08,2.6),"wood",0,1.3,0),cloth);g.userData.cloth=cloth;return g}
+function fire(){const g=group();for(let i=0;i<9;i++){const a=i/9*TAU,m=mesh(new THREE.IcosahedronGeometry(.27,0),"rock",Math.cos(a)*1.05,.12,Math.sin(a)*1.05);m.rotation.y=a*3;g.add(m)}
+ for(let i=0;i<5;i++){const a=i/5*TAU,m=mesh(cyl(.09,.11,1.2,6),"wood",Math.cos(a)*.3,.45,Math.sin(a)*.3);m.rotation.set(-Math.sin(a)*.6,0,Math.cos(a)*.6);g.add(m)}
+ const f=group(mesh(new THREE.ConeGeometry(.55,1.4,7),"flame",0,.7,0,{glow:1}),mesh(new THREE.ConeGeometry(.32,.85,7),"ember",0,.45,.02,{glow:.9}));f.children[1].renderOrder=1;f.position.y=.3;g.add(f);g.userData.flame=f;
+ for(const s of [-1,1]){const b=mesh(flat(cyl(.3,.32,2.2,8)),"trunk",s*2.7,.3,-.5);b.rotation.set(Math.PI/2,0,s*.5);g.add(b)}return g}
+function monolith(role,x,z,h){const g=group(mesh(box(3,h,1.6),role,0,h/2,0),mesh(box(2.4,.9,.16),"card",0,h-1.4,.82),mesh(flat(cyl(2.2,2.5,.5,8)),"rock",0,.2,0));g.position.set(x,0,z);return g}
+function ball(){const g=new THREE.Group();["candyPink","card","candyYellow","card","candyTeal","card"].forEach((r,i)=>g.add(mesh(new THREE.SphereGeometry(.4,6,16,i*TAU/6,TAU/6),r)));return g}
+
+/* ================= the tally cover: a lathe, cracked into shell pieces =================
+   Each surface triangle belongs to its nearest seed, so cracks follow the facets. A chunk is its outer
+   triangles, the same triangles moved `thickness` inwards, and walls along its cracks. All chunks are one
+   skinned mesh with one bone each: one draw and one ink draw, and the game's hull already skins. */
+function buildCover(){
+ const S=SHAPES[TALLY.shape],r=rng(TALLY.seed),N=S.sides,rows=S.profile.length,vs=[],tris=[];
+ const jit=S.jitter||0;
+ const grid=S.profile.map(([rad,y],j)=>Array.from({length:N},(_,i)=>{const a=(i+(j%2)*.5)/N*TAU,k=1+(rad>.01&&jit?(r()-.5)*2*jit:0);vs.push(V(Math.cos(a)*rad*k,y+(j&&rad>.01&&jit?(r()-.5)*jit:0),Math.sin(a)*rad*k));return vs.length-1}));
+ for(let j=0;j<rows-1;j++)for(let i=0;i<N;i++){const n=(i+1)%N,[a,b,c,d]=[grid[j][i],grid[j][n],grid[j+1][i],grid[j+1][n]],role=S.profile[j][2];
+  // The rows are offset by half a side in turn, so each strip splits along its own diagonal.
+  if(j%2===0){tris.push([a,c,b,role],[b,c,d,role])}else{tris.push([a,c,d,role],[a,d,b,role])}}
+ const key=v=>v.toArray().map(x=>x.toFixed(4)).join(),area=t=>vs[t[1]].clone().sub(vs[t[0]]).cross(vs[t[2]].clone().sub(vs[t[0]])).length();
+ const good=tris.filter(t=>area(t)>1e-5),normal=new Map();
+ for(const t of good){const n=vs[t[1]].clone().sub(vs[t[0]]).cross(vs[t[2]].clone().sub(vs[t[0]]));for(const i of t.slice(0,3)){const k=key(vs[i]);normal.set(k,(normal.get(k)||V()).add(n))}}
+ for(const n of normal.values())n.normalize();
+ const top=S.profile.at(-1)[1],seeds=[],crown=Math.max(2,Math.round(TALLY.chunks*.28)),low=Math.ceil((TALLY.chunks-crown)*.55),mid=TALLY.chunks-crown-low;
+ for(const [n,h,rad,o] of [[low,.18,1.6,0],[mid,.55,1.4,.5],[crown,.9,.6,.2]])for(let i=0;i<n;i++){const a=(i+o+(r()-.5)*.35)/n*TAU;seeds.push(V(Math.cos(a)*rad,top*(h+(r()-.5)*.08),Math.sin(a)*rad))}
+ const parts=seeds.map(()=>[]);
+ for(const t of good){const c=vs[t[0]].clone().add(vs[t[1]]).add(vs[t[2]]).divideScalar(3);let b=0,bd=1e9;seeds.forEach((s,i)=>{const d=c.distanceTo(s);if(d<bd){bd=d;b=i}});parts[b].push(t)}
+ const make=()=>({p:[],n:[],c:[],w:[]}),whole=make(),chunks=make(),centres=[],inner=col(S.inner);
+ const push=(g,a,b,c,na,nb,nc,colour,bone)=>{for(const [v,n] of [[a,na],[b,nb],[c,nc]]){g.p.push(...v.toArray());g.n.push(...n.toArray());g.c.push(colour.r,colour.g,colour.b);g.w.push(bone)}};
+ const faceN=(a,b,c)=>b.clone().sub(a).cross(c.clone().sub(a)).normalize();
+ for(const part of parts){if(!part.length)continue;const bone=centres.length,mid=V();let n=0;const edges=new Map();
+  for(const t of part){const v=t.slice(0,3).map(i=>vs[i]),N3=v.map(x=>normal.get(key(x))),f=faceN(...v),nn=S.smooth?N3:[f,f,f],c=col(t[3]);
+   push(whole,...v,...nn,c,0);push(chunks,...v,...nn,c,bone);
+   const i3=v.map((x,k)=>x.clone().addScaledVector(N3[k],-TALLY.thickness)),fi=f.clone().negate();push(chunks,i3[0],i3[2],i3[1],fi,fi,fi,inner,bone);
+   v.forEach(x=>{mid.add(x);n++});
+   for(let k=0;k<3;k++){const a=key(v[k]),b=key(v[(k+1)%3]);if(edges.has(b+"|"+a))edges.delete(b+"|"+a);else edges.set(a+"|"+b,[v[k],v[(k+1)%3],i3[k],i3[(k+1)%3]])}}
+  for(const [a,b,ia,ib] of edges.values()){const f=faceN(a,ia,b);if(!isFinite(f.x))continue;push(chunks,a,ia,b,f,f,f,inner,bone);push(chunks,b,ia,ib,f,f,f,inner,bone)}
+  centres.push(mid.divideScalar(n))}
+ const geo=(g,skin)=>{const b=new THREE.BufferGeometry();b.setAttribute("position",new THREE.Float32BufferAttribute(g.p,3));b.setAttribute("normal",new THREE.Float32BufferAttribute(g.n,3));b.setAttribute("color",new THREE.Float32BufferAttribute(g.c,3));
+  if(skin){const i=new Uint16Array(g.w.length*4),w=new Float32Array(g.w.length*4);g.w.forEach((x,k)=>{i[k*4]=x;w[k*4]=1});b.setAttribute("skinIndex",new THREE.BufferAttribute(i,4));b.setAttribute("skinWeight",new THREE.BufferAttribute(w,4))}return b};
+ const m1=new THREE.Mesh(geo(whole),toon("white",{vc:1})),m2=new THREE.SkinnedMesh(geo(chunks,true),toon("white",{vc:1,skin:1}));m1.castShadow=m2.castShadow=true;m1.receiveShadow=true;m2.frustumCulled=false;
+ const bones=centres.map(c=>{const b=new THREE.Bone();b.position.copy(c);m2.add(b);return b});m2.updateMatrixWorld(true);m2.bind(new THREE.Skeleton(bones));
+ const rr=rng(TALLY.seed+50),top2=top*.45;
+ const fly=centres.map(c=>{const d=V(c.x,(c.y-top2)*.35,c.z).normalize();const s=lerp(...TALLY.launch,rr());return{c,v:d.multiplyScalar(s).add(V(0,TALLY.lift*(.7+rr()*.6),0)),axis:V(rr()-.5,rr()-.5,rr()-.5).normalize(),spin:TALLY.spin*(.6+rr()*.8)}});
+ const g=group(m1,m2);g.userData={count:centres.length,pose(t,scale=1){ // t: ms since the break, or null while whole
+   m1.visible=t===null;const end=TALLY_FREEZE()+TALLY.chunkLifeMs;m2.visible=t!==null&&t<end;if(!m2.visible)return;
+   const a=t-TALLY_FREEZE();fly.forEach((f,i)=>{const b=bones[i];if(a<0){b.position.copy(f.c).multiplyScalar(1+TALLY.crackOpen);b.quaternion.identity();b.scale.setScalar(1);return}
+    const s=a/1000,out=V(f.c.x,f.c.y,f.c.z).multiplyScalar(1+TALLY.crackOpen);b.position.copy(flight(out,f.v.clone().divideScalar(scale**.5),TALLY.drag,TALLY.gravity/scale**.5,.15)(s).p);b.quaternion.setFromAxisAngle(f.axis,f.spin*s);
+    b.scale.setScalar(Math.max(.0001,1-clamp((a-(TALLY.chunkLifeMs-TALLY.shrinkMs))/TALLY.shrinkMs)**2))})}};
+ return g}
+const TALLY_FREEZE=()=>EFFECTS.tallyBreak.freezeMs;
+
+/* ================= one stage per tier: a small patch of island and its props ================= */
+const SKY=LOOK.sky,mixKey=(a,b,k,f)=>col2(a[f]).lerp(col2(b[f]),k),col2=h=>new THREE.Color(h),WHITE=new THREE.Color(1,1,1);
+const HARD=(x,a,b)=>clamp((x-a)/(b-a));
+class Stage{
+ constructor(tier){this.tier=tier;const s=this.scene=new THREE.Scene();this.cam=new THREE.PerspectiveCamera(42,1.6,.1,400);this.cam.layers.enable(NO_INK);
+  this.hemi=new THREE.HemisphereLight(0xffffff,0xffffff,LOOK.shading.ambient);const l=this.sun=new THREE.DirectionalLight(0xffffff,1.9);l.castShadow=true;l.shadow.mapSize.set(2048,2048);l.shadow.bias=-.0006;l.shadow.normalBias=.04;Object.assign(l.shadow.camera,{left:-12,right:12,top:14,bottom:-12,near:1,far:80});
+  this.sky=new THREE.Mesh(new THREE.SphereGeometry(200,24,12),new THREE.ShaderMaterial({side:THREE.BackSide,depthWrite:false,uniforms:{top:{value:new THREE.Color()},horizon:{value:new THREE.Color()}},vertexShader:`varying vec3 d;void main(){d=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,fragmentShader:`uniform vec3 top,horizon;varying vec3 d;void main(){gl_FragColor=vec4(mix(horizon,top,pow(smoothstep(0.,1.,max(normalize(d).y,0.)),.55)),1.);
+  #include <colorspace_fragment>
+  }`}));this.sky.layers.set(NO_INK);this.sky.renderOrder=-1;
+  s.add(this.hemi,l,l.target,this.sky);this.sets={};this.pools={};this.patches={};this.particles=[]}
+ pool(k){if(!this.pools[k]){const [s,b]=k.split("/");this.pools[k]=new Pool(s,b);this.scene.add(this.pools[k].mesh)}return this.pools[k]}
+ patch(kind){for(const k in this.patches)this.patches[k].visible=k===kind;if(this.patches[kind])return;
+  const g=new THREE.PlaneGeometry(34,34,24,24).rotateX(-Math.PI/2).toNonIndexed(),p=g.attributes.position,c=[];
+  for(let i=0;i<p.count;i++){const x=p.getX(i),z=p.getZ(i),d=Math.hypot(x,z);p.setY(i,-smooth(8.2,14.5,d+Math.sin(x*.7)*.9+Math.cos(z*.9)*.8)*3.4+(d>7?Math.sin(x*1.3+z)*.12:0))}
+  const rr=rng(5);for(let i=0;i<p.count;i+=3){const y=(p.getY(i)+p.getY(i+1)+p.getY(i+2))/3,x=p.getX(i),z=p.getZ(i),k=Math.sin(x*.7)*Math.cos(z*.9);
+   let role=y<-2.2?"shallows":y<-1?"wetSand":y<-.35||kind==="sand"?"sand":k>.3?"grassLow":k>-.3?"grassMid":"grassHigh";if(kind==="snow")role=y<-1.1?"cliff":k>.62?"snow":"alpine";
+   const q=col(role);if(role!=="snow")q.offsetHSL(0,0,(rr()-.5)*.05);for(let j=0;j<3;j++)c.push(q.r,q.g,q.b)}
+  g.setAttribute("color",new THREE.Float32BufferAttribute(c,3));g.computeVertexNormals();const m=new THREE.Mesh(g,toon("white",{vc:1,terrain:1}));m.receiveShadow=true;
+  const sea=new THREE.Mesh(new THREE.CircleGeometry(190,40).rotateX(-Math.PI/2),toon("sea",{opacity:.84}));sea.position.y=kind==="snow"?-9:-1.5;sea.layers.set(NO_INK);
+  this.scene.add(this.patches[kind]=group(m,sea))}
+ light(min){const t=min/60,a=t<.5?SKY.dawn:SKY.day,b=t<.5?SKY.day:SKY.golden,k=t<.5?t*2:t*2-1,top=mixKey(a,b,k,"top"),hz=mixKey(a,b,k,"horizon"),sun=mixKey(a,b,k,"sun");
+  const el=(7+53*Math.sin(Math.PI*t)-4*t+21*Math.max(0,2*t-1)**2)*Math.PI/180;this.sky.material.uniforms.top.value.copy(top);this.sky.material.uniforms.horizon.value.copy(hz);
+  this.sun.position.set(Math.cos(el)*.55,Math.max(.42,Math.sin(el)),Math.cos(el)*.75).multiplyScalar(30);this.sun.intensity=LOOK.shading.sun*(.75+.25*Math.sin(Math.PI*t));this.sun.color.copy(sun).lerp(WHITE,.35);this.hemi.color.copy(top).lerp(WHITE,.55);this.hemi.groundColor.copy(hz).lerp(col("grassMid"),.5)}
+ set(id){for(const k in this.sets)this.sets[k].visible=k===id;if(!this.sets[id]){this.sets[id]=PROPS[id]?PROPS[id]():new THREE.Group();this.scene.add(this.sets[id])}return this.sets[id]}
+}
+const scenery=()=>[tree("candyPink",-6,-5.5),tree("candyMint",6.4,-6.5,.9),rock(4.9,-3.4,.7)];
+const flash=(g,k)=>g.traverse(o=>{if(!o.isMesh)return;if(k>0){o.userData.own??=o.material;o.userData.lit??=o.material.clone();o.userData.lit.color.copy(o.userData.own.color).lerp(col("card"),k);o.material=o.userData.lit}else if(o.userData.own)o.material=o.userData.own});
+const TOWERS=[[3,"wentWell",-3.6,-2.4],[2,"improve",3.7,-1.6],[4,"question",.4,-4.6]];
+const STACKS=[5,3,7],MOST=Math.max(...STACKS);
+/** One gap for every tower, shrunk evenly when the tallest stack would take longer than maxSpreadMs to drop. */
+const pebbleGap=()=>Math.min(TALLY.pebbles.gapMs,TALLY.pebbles.maxSpreadMs/Math.max(1,MOST-1));
+const towersSet=()=>{const g=group(...scenery()),ts=TOWERS.map(t=>tower(...t));g.add(...ts);const stones=[];ts.forEach((t,k)=>{for(let i=0;i<STACKS[k];i++){const m=mesh(pebbleGeo,"card",t.position.x+Math.cos(i*2.1)*.35,t.userData.top+.3+Math.floor(i/3)*.3,t.position.z+Math.sin(i*2.1)*.35);m.userData={y:m.position.y,k:i};stones.push(m);g.add(m)}});g.userData={ts,stones};return g};
+function dressTally(g){const k=JSON.stringify(TALLY);if(g.userData.key===k)return;g.userData.key=k;g.userData.covers?.forEach(c=>{g.remove(c);c.children[1].skeleton.dispose();c.children.forEach(m=>m.geometry.dispose())});
+ if(TALLY.placement==="station"){const c=buildCover();c.position.set(.2,.2,1.1);g.userData.pad.visible=true;g.userData.covers=[c]}
+ else{g.userData.pad.visible=false;g.userData.covers=g.userData.ts.map(t=>{const c=buildCover();c.position.set(t.position.x,t.userData.top,t.position.z);c.scale.setScalar(.58);return c})}
+ g.add(...g.userData.covers)}
+const PROPS={
+ spawnPoof:()=>{const g=group(...scenery(),houseHead());g.userData.hero=g.children.at(-1);return g},
+ impactPebble:()=>{const g=group(...scenery(),tower(1,"question",0,0));const h=mesh(pebbleGeo,"card");g.add(h);g.userData.hero=h;return g},
+ impactFlag:()=>{const g=group(rock(-3.4,-2.6,.8),flagProp("candyTeal"),flagProp());g.children[1].position.set(-2.6,0,-2.4);g.userData.hero=g.children[2];return g},
+ impactSignpost:()=>{const h=group(mesh(box(.16,2.1,.16),"wood",0,1.05,0),mesh(box(1.1,.5,.09),"card",.1,1.65,.1));const g=group(...scenery(),h);g.userData.hero=h;return g},
+ impactBall:()=>{const h=ball(),g=group(...scenery(),h);g.userData.hero=h;return g},
+ impactPlayer:()=>{const h=houseHead("candyOrange"),g=group(...scenery(),h);g.userData.hero=h;return g},
+ tallyBreak:()=>{const g=towersSet();g.add(g.userData.pad=mesh(flat(cyl(1.95,2.05,.2,12)),"path",.2,.1,1.1));return g},
+ confetti:()=>group(monolith("wentWell",-4.6,-1.4,5.6),monolith("improve",0,-2.4,6.2),monolith("question",4.6,-1.4,5.4)),
+ campfireSparks:()=>{const f=fire(),g=group(tree("candyPurple",-5.4,-5.5),rock(4.4,-3.4,.7),f);g.userData.flame=f.userData.flame;return g},
+ fireworks:()=>{const g=group(rock(-2.4,-1.6,.7));["flag","candyTeal","flag"].forEach((r,i)=>{const f=flagProp(r);f.position.set(-1.7+i*1.9,0,-.4-(i%2));g.add(f)});const h=houseHead();h.position.set(1.1,0,2.2);h.rotation.y=Math.PI;const k=houseHead("candyPink");k.position.set(-.6,0,2.6);k.rotation.y=Math.PI;g.add(h,k);return g},
+ context:()=>{const f=fire(),h=houseHead();h.position.set(1.8,0,1.4);h.rotation.y=-1.6;const g=group(tree("candyPink",-5.4,-5.5),f,h);g.userData.flame=f.userData.flame;return g},
+ vote:()=>{const g=towersSet(),h=houseHead("candyYellow");h.position.set(-1.2,0,3);h.rotation.y=Math.PI*.9;g.add(h,g.userData.pad=mesh(flat(cyl(1.95,2.05,.2,12)),"path",.2,.1,1.1));g.userData.stones.forEach(s=>s.visible=false);return g},
+ finish:()=>PROPS.fireworks(),
+ teleport:()=>{const h=houseHead(),there=group(monolith("wentWell",-4,-4,5),monolith("improve",0,-5,5.6),monolith("question",4,-4,5.2)),here=group(...scenery());const g=group(here,there,h);g.userData={here,there,hero:h};return g},
+};
+const fallIn=(t,lead,h)=>t>=lead?0:h*(1-(t/lead)**2);
+const POSE={
+ spawnPoof(g,t,q){const k=q.still?1:t<=0?.001:t<170?lerp(.001,1.15,t/170):t<300?lerp(1.15,.95,(t-170)/130):t<430?lerp(.95,1,(t-300)/130):1;g.userData.hero.scale.set(1/Math.sqrt(Math.max(k,.3))*Math.min(1,k*2),k,1/Math.sqrt(Math.max(k,.3))*Math.min(1,k*2))},
+ impactPebble(g,t,q,f){g.userData.hero.position.set(0,1.2+.17+.24+(q.still?0:fallIn(t,f.lead,1.6)),0);g.userData.hero.rotation.set(.3,t<f.lead&&!q.still?t*PACE*.01:2,0)},
+ impactFlag(g,t,q,f){const h=g.userData.hero,a=t-f.lead;h.position.y=q.still?0:fallIn(t,f.lead,1);const u=q.still?1:clamp(a/ms(320));h.userData.cloth.scale.set(lerp(.2,1,1-(1-u)**3*Math.cos(u*7)),1,lerp(3,1,u))},
+ impactSignpost(g,t,q,f){const u=q.still?1:clamp(t/f.lead),a=t-f.lead,b=q.still||a<0||a>ms(200)?0:Math.sin(a/ms(200)*Math.PI)*.07;g.userData.hero.rotation.z=-(u**2.4*1.47-b)},
+ impactBall(g,t,q,f){const a=(t-f.lead)*PACE/1000,h=g.userData.hero,sq=q.still||a<0||a>.12?0:Math.sin(a/.12*Math.PI)*.28;const T=.56;h.position.set(q.still?.8:t*PACE*.0011-.4,.4*(1-sq)+(q.still?0:a<0?fallIn(t,f.lead,2.2):a<T?Math.max(0,4.4*a*(1-a/T)*1.0):0),0);h.scale.set(1+sq*.5,1-sq,1+sq*.5);h.rotation.set(.4,.3,-h.position.x*2)},
+ impactPlayer(g,t,q,f){const h=g.userData.hero,a=t-f.lead,held=a>=0&&a<f.freezeMs;let k=1;if(!q.still){if(held)k=.62;else if(a>=0&&a<ms(260)){const u=(a-f.freezeMs)/(ms(260)-f.freezeMs);k=1+(-.38)*(1-u)**2*Math.cos(u*6)}}
+  h.position.set(q.still||a>=0?0:-2.2*(1-t/f.lead),q.still||a>=0?0:fallIn(t,f.lead,1.9),0);h.rotation.z=q.still||a>=0?0:-.5*(1-t/f.lead);h.scale.set(1/Math.sqrt(k),k,1/Math.sqrt(k));flash(h,held&&!q.still?.6:0)},
+ tallyBreak(g,t,q,f){dressTally(g);const a=t-f.lead,plain=q.still||q.tier==="low";g.userData.covers.forEach(c=>{c.visible=!(plain&&a>=0);c.userData.pose(a<0?null:a,c.scale.x)});
+  const F=TALLY.pebbles,gap=pebbleGap();
+  for(const s of g.userData.stones){const d=a-F.startMs-s.userData.k*gap;s.visible=a>=0&&(d>=0||q.still);s.position.y=s.userData.y+(q.still?0:F.height*(1-clamp(d/F.fallMs)**2))}},
+ campfireSparks(g,t,q){const u=clamp(t/ms(500)),k=q.still?1:1+.34*Math.sin(u*Math.PI);g.userData.flame.scale.set(1+(k-1)*.5,k*(q.still||u>=1?1:1+Math.sin(t*PACE*.03)*.05),1+(k-1)*.5)},
+ context(g,t,q,c){const lit=q.after;g.userData.flame.visible=lit},
+ vote(g,t,q){dressTally(g);g.userData.covers.forEach(c=>{c.visible=q.after;c.userData.pose(null)});g.userData.pad.visible=q.after&&TALLY.placement==="station"},
+ teleport(g,t,q){g.userData.here.visible=!q.after;g.userData.there.visible=q.after},
+};
+const COVER_CAM={context:[[2.8,2.6,7.2],[0,1.2,0]],vote:[[3.4,3.8,10.5],[0,2,0]],finish:[[0,2.2,9],[0,1.7,0]],teleport:[[0,2.1,4.6],[0,.72,0]]};
+
+/* ================= the cover: one quad ================= */
+const coverMat=new THREE.ShaderMaterial({transparent:true,depthTest:false,depthWrite:false,uniforms:{uMask:{value:null},uP:{value:0},uOut:{value:0},uMain:{value:new THREE.Color()},uBand:{value:new THREE.Color()},uInk:{value:col("ink")},uW:{value:.1},uInkPx:{value:3},uAlpha:{value:-1},uFit:{value:new THREE.Vector2(1,1)},uTexel:{value:new THREE.Vector2(1/MW,1/MH)},uView:{value:new THREE.Vector2(1,1)}},
+ vertexShader:`varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}`,
+ fragmentShader:`uniform sampler2D uMask;uniform float uP,uOut,uW,uInkPx,uAlpha;uniform vec3 uMain,uBand,uInk;uniform vec2 uFit,uTexel,uView;varying vec2 vUv;
+ // d is how far past the edge this pixel is, in mask units; slope turns it into pixels for the ink line.
+ float at(vec2 u){float m=texture2D(uMask,u).r;return uOut>.5?1.-m:m;}
+ void main(){
+  if(uAlpha>=0.){gl_FragColor=vec4(uMain,uAlpha);
+  #include <colorspace_fragment>
+  return;}
+  vec2 u=(vUv-.5)*uFit+.5,e=uTexel*2.;float p=uP*(1.+uW+.04)-.02;
+  float r=at(u+vec2(e.x,0.)),l=at(u-vec2(e.x,0.)),t=at(u+vec2(0.,e.y)),b=at(u-vec2(0.,e.y)),m=(at(u)+r+l+t+b)/5.;
+  float slope=length(vec2(r-l,t-b)/(2.*e)*uFit/uView);
+  float d=p-m,px=d/max(slope,1e-5);
+  float cover=smoothstep(-.7,.7,px),ink=1.-smoothstep(uInkPx-.7,uInkPx+.7,px),band=1.-smoothstep(-.7,.7,(d-uW)/max(slope,1e-5)),ink2=1.-smoothstep(uInkPx*.6-.7,uInkPx*.6+.7,abs((d-uW)/max(slope,1e-5)));
+  vec3 c=mix(uMain,uBand,band);c=mix(c,uInk,max(ink,ink2));gl_FragColor=vec4(c,cover);
+  #include <colorspace_fragment>
+ }`});
+const quad=new THREE.Mesh(new THREE.PlaneGeometry(2,2),coverMat);quad.frustumCulled=false;const quadScene=new THREE.Scene();quadScene.add(quad);const quadCam=new THREE.Camera();
+const total=c=>c.inMs+c.holdMs+c.outMs;
+function coverState(c,t,fade){ // {p: 0..1 covered, out: the reveal carries on through the mask, after: the world has changed}
+ if(fade)return{alpha:t<=0||t>=FADE_MS?0:1-Math.abs(t/FADE_MS*2-1),after:t>=FADE_MS/2};
+ if(t<c.inMs)return{p:(t/c.inMs)**COVER_EASE,out:0,after:false};
+ if(t<c.inMs+c.holdMs)return{p:1,out:0,after:true};
+ const u=clamp((t-c.inMs-c.holdMs)/c.outMs);return{p:(1-u)**COVER_EASE,out:c.out==="through"?1:0,after:true}}
+
+/* ================= state, drawing, the loop that only runs while something plays ================= */
+const TIERS=["high","medium","low"],stages=TIERS.map(t=>new Stage(t));
+const S={id:"spawnPoof",view:"all",speed:1,t:0};
+const isCover=()=>S.id in COVERS,cfg=()=>isCover()?COVERS[S.id]:EFFECTS[S.id];
+const reduced=()=>$("#reduced").checked;
+let raf=0,frames=0,last=0,playing=false,built="";
+function duration(tier="high"){if(isCover())return total(cfg());const f=cfg();if(f.board)return f.confetti.ticks/60*1000;
+ const ps=spawn(f,tier,false),F=TALLY.pebbles,props={spawnPoof:430,impactFlag:ms(320),impactSignpost:ms(200),impactBall:ms(560),impactPlayer:ms(260),tallyBreak:Math.max(f.freezeMs+TALLY.chunkLifeMs,F.startMs+pebbleGap()*(MOST-1)+F.fallMs),campfireSparks:ms(500)}[S.id]||0;
+ return Math.max(f.lead+props,...ps.map(p=>p.delay+p.life))}
+function draw(bare=false){
+ const id=S.id,f=cfg(),cover=isCover();
+ const key=JSON.stringify([id,f,TALLY.placement,reduced()]);if(key!==built){built=key;stages.forEach(s=>s.particles=cover||f.board?[]:spawn(f,s.tier,reduced()))}
+ frames++;$("#frames").textContent=frames;$("#clock").textContent=Math.round(S.t)+" ms";
+ renderer.setScissorTest(false);renderer.setClearColor(0,0);renderer.clear();renderer.info.reset();if(f.board)return;
+ renderer.setScissorTest(true);
+ const host=canvas.getBoundingClientRect(),pr=renderer.getPixelRatio();
+ stages.forEach((s,i)=>{const el=$("#pane-"+s.tier);if(el.hidden)return;const r=el.getBoundingClientRect(),x=r.left-host.left,y=host.bottom-r.bottom,w=r.width,h=r.height;if(!w)return;
+  renderer.setViewport(x,y,w,h);renderer.setScissor(x,y,w,h);
+  const low=s.tier==="low"||reduced(),q={tier:s.tier,still:!cover&&(reduced()&&(id!=="tallyBreak"||S.t>=f.lead)),after:false};let st;
+  if(cover){st=coverState(f,S.t,low);q.after=st.after}
+  const set=s.set(id);s.patch(id==="teleport"&&!q.after?"sand":f.patch);s.light(cover?f.minute[q.after?1:0]:f.minute);
+  POSE[id]?.(set,S.t,q,f);
+  const [p,look]=cover?COVER_CAM[id]:f.cam;s.cam.position.set(...p);s.cam.aspect=w/h;s.cam.lookAt(...look);s.cam.updateProjectionMatrix();s.cam.updateMatrixWorld();
+  for(const k in s.pools)s.pools[k].mesh.count=0;if(!bare)for(const a of s.particles)place(a,S.t,s.cam,k=>s.pool(k));for(const k in s.pools)s.pools[k].flush();
+  for(const h0 of hullBase){h0.uniforms.pixelRatio.value=pr;h0.uniforms.buffer.value.set(w*pr,h*pr)}
+  renderer.shadowMap.autoUpdate=true;renderer.render(s.scene,s.cam);
+  renderer.shadowMap.autoUpdate=false;s.cam.layers.disable(NO_INK);const sw=[];
+  s.scene.traverseVisible(o=>{if(o.isMesh&&o.layers.test(s.cam.layers)){sw.push([o,o.material]);o.material=hullFor(o.material.userData.of||o.material)}});
+  renderer.render(s.scene,s.cam);for(const [o,m] of sw)o.material=m;s.cam.layers.enable(NO_INK);
+  if(st&&(st.alpha>0||st.p>0)){const u=coverMat.uniforms,asp=w/h;u.uMask.value=maskTexture(id,f.mask);u.uP.value=st.p||0;u.uOut.value=st.out||0;u.uAlpha.value=low?st.alpha:-1;u.uW.value=f.bandWidth;u.uInkPx.value=INK_PX*pr*(w>700?1:.6);u.uMain.value.copy(col(f.colour));u.uBand.value.copy(col(f.band));u.uView.value.set(w*pr,h*pr);
+   asp>ASP?u.uFit.value.set(1,ASP/asp):u.uFit.value.set(asp/ASP,1);renderer.render(quadScene,quadCam)}
+ });
+}
+function resize(){const r=canvas.getBoundingClientRect();renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.setSize(r.width,r.height,false);if(!raf)draw()}
+function setT(t){S.t=t;$("#scrub").value=t;draw()}
+function state(on){playing=on;$("#state").textContent=on?"Drawing":"Idle";$("#state").classList.toggle("on",on)}
+function loop(now){raf=0;const dt=last?Math.min(50,now-last)*S.speed:0;last=now;const end=duration();
+ if(cfg().board){draw();if(boardBusy)raf=requestAnimationFrame(loop);else{state(false);last=0}return}
+ setT(Math.min(end,S.t+dt));if(S.t<end)raf=requestAnimationFrame(loop);else{state(false);last=0}}
+function play(){cancelAnimationFrame(raf);last=0;S.t=0;state(true);if(cfg().board)fireBoard();else draw();raf=requestAnimationFrame(loop)}
+function stop(){cancelAnimationFrame(raf);raf=0;last=0;state(false)}
+
+/* the flat board uses canvas-confetti itself */
+let boardBusy=0;const cannons={};
+function fireBoard(){const f=EFFECTS.confettiBoard;
+ for(const t of TIERS){const el=$("#pane-"+t);if(el.hidden||t==="low"||reduced())continue;const cv=el.querySelector("canvas");cv.width=el.clientWidth*2;cv.height=el.clientHeight*2;cannons[t]??=confetti.create(cv,{resize:false,useWorker:false});
+  const {originY,...o}=f.confetti,n=Math.round(o.particleCount*(t==="medium"?f.tiers.medium:1)),k=el.clientWidth/640;
+  for(const side of [0,1]){boardBusy++;cannons[t]({...o,particleCount:n,startVelocity:o.startVelocity*2*Math.max(k,.6),scalar:o.scalar*2*Math.max(k,.6),gravity:o.gravity*2*Math.max(k,.6),angle:side?180-o.angle:o.angle,origin:{x:side,y:originY},colors:f.colours.map(c=>P[c])}).then(()=>boardBusy--)}}}
+
+/* ================= the page around it ================= */
+$("#panes").innerHTML=TIERS.map(t=>`<div class="pane" id="pane-${t}"><span class="tag">${t[0].toUpperCase()+t.slice(1)}</span></div>`).join("");
+function mini(on){for(const t of TIERS){const el=$("#pane-"+t);el.querySelector(".mini")?.remove();delete cannons[t];if(on){const d=document.createElement("div");d.className="mini";d.innerHTML=[["Went well","wentWell",4],["To improve","improve",3],["Questions","question",3]].map(([n,c,k])=>`<div><b style="background:${P[c]}">${n}</b>${"<i></i>".repeat(k)}</div>`).join("")+"<canvas></canvas>";el.append(d)}}}
+const seg=(el,items,get,set)=>{el.innerHTML="";for(const [v,label] of items){const b=document.createElement("button");b.textContent=label;b.dataset.v=v;b.onclick=()=>{set(v);mark()};el.append(b)}const mark=()=>[...el.children].forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.v===String(get()))));mark();return mark};
+const menuMarks=[];
+for(const g of ["World","Landings","Celebrations","Covers"]){const row=document.createElement("div");row.innerHTML=`<b>${g}</b><span class="seg" role="group" aria-label="${g}"></span>`;$("#menu").append(row);
+ menuMarks.push(seg(row.querySelector(".seg"),g==="Covers"?Object.entries(COVERS).map(([k,c])=>[k,c.label]):Object.entries(EFFECTS).filter(([,e])=>e.group===g).map(([k,e])=>[k,e.label]),()=>S.id,v=>{select(v);play()}))}
+seg($("#speed"),[[1,"1x"],[.5,"0.5x"],[.2,"0.2x"]],()=>S.speed,v=>S.speed=v);
+const viewMark=seg($("#view"),[["all","All tiers"],...TIERS.map(t=>[t,t[0].toUpperCase()+t.slice(1)])],()=>S.view,setView);
+function setView(v){S.view=v;for(const t of TIERS)$("#pane-"+t).hidden=v!=="all"&&v!==t;$("#panes").classList.toggle("solo",v!=="all");resize();stats()}
+$("#play").onclick=play;$("#scrub").oninput=e=>{stop();setT(+e.target.value)};
+$("#reduced").checked=matchMedia("(prefers-reduced-motion: reduce)").matches;$("#reduced").onchange=()=>{stats();draw()};
+
+// WCAG 2.3.1's saturated red, and one flash pair per cover.
+const lin=h=>{const c=new THREE.Color(h);return[c.r,c.g,c.b]},isRed=h=>{const [r,g,b]=lin(h);return r/(r+g+b)>=.8};
+function stats(){const f=cfg(),el=$("#stats");el.classList.toggle("solo",S.view!=="all");
+ el.innerHTML=TIERS.filter(t=>S.view==="all"||S.view===t).map(t=>{const low=t==="low"||reduced();
+  if(isCover())return`<div>${low?`${FADE_MS} ms fade, 1 extra draw`:`${total(f)} ms, 1 extra draw`}${isRed(P[f.colour])?' <span class="bad">Saturated red: not for a full screen</span>':""}</div>`;
+  if(f.board)return`<div>${low?"No particles":`${Math.round(f.confetti.particleCount*(t==="medium"?f.tiers.medium:1))*2} flakes, about ${(f.confetti.ticks/60).toFixed(1)} s`}</div>`;
+  const ps=spawn(f,t,reduced()),pools=new Set(ps.map(p=>p.pool)),draws=[...pools].reduce((n,p)=>n+(SHAPE[p.split("/")[0]].toon?2:1),0),end=low?0:Math.max(0,...ps.map(p=>p.delay+p.life))-f.lead,cap=f.group==="Celebrations"?3000:ms(f.group==="Landings"?780:900);
+  return`<div>${low?"No particles":`${ps.length} particles, ${draws} draws with ink, <span class="${end>cap?"bad":""}">over in ${Math.round(end)} ms</span>`}</div>`}).join("");
+ const T=duration(),parts=isCover()?[["in",f.inMs,"#FFD84A"],["hold",f.holdMs,"#FF9846"],["out",f.outMs,"#7BE8C8"]]:[["lead-in",f.lead,"#C9A6F5"],["freeze",f.freezeMs,"#FF9846"],["effect",T-f.lead-f.freezeMs,"#7BE8C8"]];
+ $("#track").innerHTML=parts.filter(p=>p[1]>0).map(([n,d,c])=>`<i style="flex:${d};background:${c}">${n} ${Math.round(d)}</i>`).join("");$("#scrub").max=Math.round(T);
+ $("#out").textContent=JSON.stringify(exportJSON(),null,1).replace(/\[\s+([^\[\]{}]*?)\s+\]/g,(_,a)=>"["+a.replace(/\s*\n\s*/g," ")+"]")}
+function changed(){stats();S.t=Math.min(S.t,duration());draw()}
+const num=(host,label,o,k,min,max,step)=>{const r=document.createElement("label");r.className="row";r.innerHTML=`<span>${label}</span><input type="range" min="${min}" max="${max}" step="${step}"><output></output>`;const [i,out]=[r.querySelector("input"),r.querySelector("output")];i.value=o[k];out.textContent=o[k];i.oninput=()=>{o[k]=+i.value;out.textContent=o[k];changed()};host.append(r)};
+const pick=(host,label,o,k,items)=>{const r=document.createElement("label");r.className="row";r.innerHTML=`<span>${label}</span><select>${items.map(v=>`<option>${v}</option>`).join("")}</select>`;const s=r.querySelector("select");s.value=o[k];s.onchange=()=>{o[k]=s.value;changed()};host.append(r)};
+const swatches=(host,get,toggle)=>{const d=document.createElement("div");d.className="sw";const mark=()=>[...d.children].forEach(b=>b.setAttribute("aria-pressed",String(get().includes(b.title))));for(const r of Object.keys(P)){const b=document.createElement("button");b.title=r;b.ariaLabel=r;b.style.background=P[r];b.onclick=()=>{toggle(r);mark();changed()};d.append(b)}mark();host.append(d)};
+const panel=t=>{const p=document.createElement("div");p.className="panel";p.innerHTML=`<h3>${t}</h3>`;$("#ctl").append(p);return p};
+const multi=(host,o,k)=>swatches(host,()=>o[k],r=>{o[k]=o[k].includes(r)?(o[k].length>1?o[k].filter(x=>x!==r):o[k]):[...o[k],r]});
+function preset(k){const base=INITIAL.EFFECTS[S.id],f=EFFECTS[S.id],m={light:[.6,.85,.85],recommended:[1,1,1],big:[1.5,1.25,1.15]}[k],r2=x=>+x.toFixed(2);
+ if(f.board){Object.assign(f.confetti,base.confetti,{particleCount:Math.round(base.confetti.particleCount*m[0]),scalar:r2(base.confetti.scalar*m[1])});return}
+ f.layers=structuredClone(base.layers);for(const l of f.layers){if(l.shape==="ring"){l.sizes=l.sizes.map(s=>r2(s*m[1]));continue}l.count=Math.round(l.count*m[0]);l.sizes=l.sizes.map(s=>r2(s*m[1]));l.lifeMs=Math.round(l.lifeMs*m[2]/10)*10}}
+const presetOf={};
+function controls(){const c=$("#ctl");c.innerHTML="";const f=cfg();$("#about").textContent=f.notes||"Black in the mask is covered first. The world changes at full cover. Low and reduced motion play a 150 ms fade in the same colour.";
+ if(isCover()){
+  let p=panel("Mask");const box=document.createElement("div");box.className="masks";box.style.marginTop="8px";p.append(box);
+  for(const [id,[label]] of Object.entries(MASKS[S.id])){const b=document.createElement("button"),cv=document.createElement("canvas");cv.width=MW/4;cv.height=MH/4;const d=mask8(S.id,id),im=new ImageData(MW/4,MH/4);for(let j=0;j<MH/4;j++)for(let i=0;i<MW/4;i++){const v=d[j*4*MW+i*4];im.data.set([v,v,v,255],(j*MW/4+i)*4)}cv.getContext("2d").putImageData(im,0,0);b.append(cv,label);b.setAttribute("aria-pressed",String(f.mask===id));b.onclick=()=>{f.mask=id;controls();changed();play()};box.append(b)}
+  p=panel("Timing");num(p,"In, ms",f,"inMs",100,600,10);num(p,"Hold, ms",f,"holdMs",0,400,10);num(p,"Out, ms",f,"outMs",100,700,10);pick(p,"Reveal",f,"out",["through","reverse"]);num(p,"Band width",f,"bandWidth",0,.3,.01);
+  p=panel("Cover colour");swatches(p,()=>[f.colour],r=>f.colour=r);p.append(Object.assign(document.createElement("h3"),{textContent:"Band colour"}));swatches(p,()=>[f.band],r=>f.band=r);return}
+ let p=panel("Preset");const s=document.createElement("div");s.className="seg";s.style.margin="8px 0";p.append(s);seg(s,[["light","Light"],["recommended","Chosen"],["big","Big"]],()=>presetOf[S.id]||"recommended",v=>{presetOf[S.id]=v;preset(v);controls();changed();play()});
+ if(!f.board){num(p,"Freeze, ms",f,"freezeMs",0,140,5);if(f.layers.some(l=>l.shape==="puff")){const b=document.createElement("div");b.className="seg";p.append(b);seg(b,[["shrink","Puffs shrink"],["erode","Puffs dissolve"]],()=>f.layers.find(l=>l.shape==="puff").dissolve,v=>{f.layers.forEach(l=>{if(l.shape==="puff")l.dissolve=v});controls();changed();play()})}}
+ if(S.id==="tallyBreak"){p=panel("Cover");const b=document.createElement("div");b.className="seg";b.style.margin="8px 0";p.append(b);seg(b,Object.entries(SHAPES).map(([k,v])=>[k,v.label]),()=>TALLY.shape,v=>{TALLY.shape=v;changed();play()});const b2=document.createElement("div");b2.className="seg";p.append(b2);seg(b2,[["station","One at the station"],["tower","One per tower"]],()=>TALLY.placement,v=>{TALLY.placement=v;changed();play()});
+  num(p,"Chunks",TALLY,"chunks",6,12,1);num(p,"Shell, m",TALLY,"thickness",.04,.3,.01);num(p,"Slowest, m/s",TALLY.launch,0,1,8,.01);num(p,"Fastest, m/s",TALLY.launch,1,2,12,.01);num(p,"Lift, m/s",TALLY,"lift",0,8,.01);num(p,"Gravity",TALLY,"gravity",4,25,.01);num(p,"Spin, rad/s",TALLY,"spin",0,15,.01);num(p,"Shrink, ms",TALLY,"shrinkMs",150,700,10);num(p,"Chunk life, ms",TALLY,"chunkLifeMs",500,1600,10);num(p,"Drag",TALLY,"drag",0,3,.01);
+  p=panel("Pebbles");const F=TALLY.pebbles;num(p,"Start, ms",F,"startMs",0,1200,10);num(p,"Fall, ms",F,"fallMs",300,1500,10);num(p,"Gap, ms",F,"gapMs",0,400,10);num(p,"Longest, ms",F,"maxSpreadMs",100,2000,10);num(p,"Height, m",F,"height",1,10,.5)}
+ if(f.shells){p=panel("Shells");num(p,"Shells",f.shells,"count",1,3,1);num(p,"Gap, ms",f.shells,"gapMs",334,700,2);num(p,"Rise, ms",f.shells,"riseMs",150,600,10)}
+ if(f.board){p=panel("canvas-confetti");for(const [k,a,b,s] of [["particleCount",5,80,1],["spread",10,120,1],["angle",30,90,1],["startVelocity",7,60,.1],["decay",.8,.98,.001],["gravity",.1,2,.005],["ticks",40,240,5],["scalar",.4,1.6,.05],["drift",-1,1,.1]])num(p,k,f.confetti,k,a,b,s);multi(p,f,"colours");return}
+ for(const l of f.layers){p=panel(l.name+" ("+l.shape+")");num(p,"Count",l,"count",0,160,1);num(p,"Life, ms",l,"lifeMs",80,2600,10);num(p,"Life spread",l,"lifeVar",0,.6,.05);num(p,"Delay, ms",l,"delayMs",0,500,10);const top=Math.max(.5,Math.ceil(l.sizes[2]*3*10)/10);["Small, m","Medium, m","Large, m"].forEach((n,i)=>num(p,n,l.sizes,i,.02,top,.01));
+  if(l.emit.dir!=="none"){num(p,"Slowest, m/s",l.speed,0,0,16,.01);num(p,"Fastest, m/s",l.speed,1,0,16,.01);num(p,"Drag",l,"drag",0,8,.01);num(p,"Gravity",l,"gravity",-5,15,.01);num(p,"Cone, degrees",l.emit,"cone",0,180,1)}
+  if(SHAPE[l.shape].toon)pick(p,"Goes by",l,"dissolve",["shrink","erode"]);else{pick(p,"Goes by",l,"dissolve",["shrink","steps"]);pick(p,"Blend",l,"blend",["opaque","normal","additive"])}multi(p,l,"colours")}}
+function select(id){stop();S.id=id;S.t=0;mini(!!cfg().board);menuMarks.forEach(m=>m());controls();stats();setT(isCover()?0:cfg().still)}
+function exportJSON(){
+ const effects={};for(const [k,f] of Object.entries(EFFECTS)){effects[k]=f.board?{engine:"canvas-confetti",confetti:f.confetti,colours:f.colours,freezeMs:0,tiers:f.tiers,notes:f.notes}:{freezeMs:f.freezeMs,...(f.shells?{shells:f.shells}:{}),layers:Object.fromEntries(f.layers.map(({name,...l})=>[name,l])),notes:f.notes}}
+ const {placements,...tally}=TALLY,{label,...shape}=SHAPES[TALLY.shape];
+ const covers={};for(const [k,c] of Object.entries(COVERS))covers[k]={...(k==="teleport"?{shape:c.mask,outline:POLY[c.mask]}:{mask:`masks/${k}.png`,design:c.mask}),inMs:c.inMs,holdMs:c.holdMs,outMs:c.outMs,out:c.out,colour:c.colour,band:c.band,bandWidth:c.bandWidth};
+ return{version:1,name:"Effects",chosen:JSON.stringify({EFFECTS,TALLY,COVERS})===JSON.stringify(INITIAL)?CHOSEN:null,source:"art/motion/fx-lab.html is the page these values were tuned in. Its defaults match this file; where they disagree, this file wins. Masks and renders come from node art/motion/fx-render.mjs write.",
+  units:"Milliseconds for keys ending in Ms, metres, metres per second, degrees for cones. sizes are small, medium and large, picked in the repeating order 0102100120 (0 small, 1 medium, 2 large), so a halved count keeps the mix. Colours are palette roles in art/island/look.json. tallyCover.pebbles: on every tower at once, pebble k (from 0, bottom first) starts falling startMs + k * gap after the break and takes fallMs from height metres up, easing in; gap is gapMs, shrunk evenly on every tower so the tallest stack's last pebble starts within maxSpreadMs. tallyCover.profile is a lathe, bottom to top: radius, height, colour role.",
+  tiers:{high:"everything",medium:"each layer's count times tiers.medium; soft layers (blend normal or additive) are 0",low:"no particles; covers become the fade",fadeMs:FADE_MS},
+  effects,tallyCover:{...tally,shape:TALLY.shape,...shape,pad:{radius:2,height:.2,colour:"path"},notes:"The cover stands on its pad beside the towers. The cracks (buildCover in the lab) give each face to its nearest of `chunks` seeds: a low ring of 5, a middle ring of 3 and a crown of 3. A chunk is its outer faces, the same faces moved thickness inwards in the inner colour, and walls along its cracks. While held, chunks sit crackOpen further out. Each then leaves outwards from the middle at a speed between launch's two, plus 0.7 to 1.3 of lift upwards."},
+  particleRules:{stretch:+(.45/PACE).toFixed(3),
+   path:"Closed form from age, with drag and gravity, and one bounce on the ground that keeps 0.35 of the vertical speed and 0.5 of the rest. Life varies by lifeVar either way.",
+   directions:"dome: up to cone degrees from straight up. ground: up to cone degrees above the ground, all the way round. sphere: evenly in every direction. Even turns round the circle, so a small count never leans to one side.",
+   size:"With u the share of life passed. shrink: grows over the first 0.18 by 1 - (1 - u / 0.18)^3, holds, then from 0.5 multiplies by 1 - ((u - 0.5) / 0.5)^2. steps: half size growing to full over the same 0.18, at opacity 0.9, then 0.55 from 0.35 and 0.25 from 0.7. ring: 1 - (1 - u)^2.4 of its size, at opacity 0.95, then 0.6 from 0.4 and 0.3 from 0.7.",
+   sparks:"A spark is one quad along its velocity on the screen, 1 + speed * stretch times as long, between 1 and 4.5.",
+   shells:"A shell climbs as one spark in card, size 0.16, for riseMs: x from 0.7 of its spot to all of it at a steady rate, y as 1 - (1 - u)^2 of its height. The burst starts where it ends.",
+   more:"Spin, twinkle and swirl are in place() in the lab."},
+  coverRules:{easePower:COVER_EASE,inkPx:INK_PX,notes:"Covered share: (t / inMs) ^ easePower on the way in, 1 through holdMs, (1 - t / outMs) ^ easePower on the way out. A pixel is covered once share * (1 + bandWidth + 0.04) - 0.02 passes its mask value, black first, so the band has left the screen at full cover. out through: the way out reads the mask inverted, so the shape carries on across the screen; reverse: it opens back the way it closed. The band is a strip in the band colour behind the edge, bandWidth of the mask's range wide, with an ink line inkPx pixels wide on the edge and a thinner one behind it. The world changes at full cover. Masks are dithered: average each sample with its neighbours two texels away, load them with no colour space, and crop rather than stretch to the screen. The iris has no mask file: outline is its shape, centred on the player, x right and y up, closing from the outside in."},
+  covers,
+  quarks:{adopted:false,reason:"No effect needs ribbon trails, frame-blended flipbooks or sub-emitters. Sparks and rocket trails are one quad stretched along its velocity, and a firework's burst is a delayed start in the same pooled draw, because every shell's time and place are known at the start."}}}
+$("#copy").onclick=e=>{const b=e.currentTarget;navigator.clipboard.writeText($("#out").textContent).then(()=>b.textContent="Copied",()=>b.textContent="Copy blocked, select the text below");setTimeout(()=>b.textContent="Copy JSON",2000)};
+$("#reset").onclick=()=>{const c=structuredClone(INITIAL);for(const k in EFFECTS)Object.assign(EFFECTS[k],c.EFFECTS[k]);Object.assign(TALLY,c.TALLY);for(const k in COVERS)Object.assign(COVERS[k],c.COVERS[k]);for(const k in presetOf)delete presetOf[k];select(S.id)};
+new ResizeObserver(resize).observe($("#stage"));
+select("spawnPoof");viewMark();
+window.__fx={LOOK,EFFECTS,TALLY,SHAPES,COVERS,MASKS,MW,MH,mask8,select,play,setView,setT:t=>{stop();setT(t)},changed,exportJSON,duration,frames:()=>frames,playing:()=>playing,preset,total,
+ /** Draw calls the particles add at this moment, ink included, measured on the renderer. */
+ added:()=>{draw();const n=renderer.info.render.calls;draw(true);const m=renderer.info.render.calls;draw();return n-m}};
+</script></body></html>

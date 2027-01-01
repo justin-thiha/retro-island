@@ -1,0 +1,13 @@
+ts	phase	decision	why	evidence	result
+2026-12-27T10:34:55Z	T102	start	blocker T98 has a done row on main; T85 and T92 merged first, so this lands second; gates allow it (R1 and R2 hold)	docs/build-log/T98.tsv docs/build-log/T92.tsv docs/build-log/T85.tsv	started
+2026-12-27T12:13:39Z	T102	one owner builds the scene; wall state, stack height and columns are pure helpers in vote.ts	a break plays only at a close this client watched, so a reload or a hidden board shows the result	src/board/phases/vote	built
+2026-12-27T12:13:39Z	T102	the facilitator's Start buttons and More themes stay on the ranked plinths	T92's criteria need them; only the lab's own Start buttons are left out	src/board/phases/vote/Ranking.tsx	kept
+2026-12-27T12:13:39Z	T102	adversarial review by two independent Claude reviewers	found: one Enter too many took the last pebble back, a drag of the last pebble lost the focus, the tray covered part of a focused button; all fixed, and the first reviewer's repro script run again shows them gone; the fixes had no second review	src/board/focus.ts; src/board/phases/vote/Casting.tsx; voting verify feature	no unresolved blocker
+2026-12-27T12:13:39Z	T102	typecheck, test and build on origin/main 38472b8	merge bar	npm run typecheck; npm test; npm run build	PASS, 1864 tests
+2026-12-27T12:13:39Z	T102	verify voting, reveal-authors, reflections, follow, board-shell and setup with --gpu	merge bar; focus.ts is shared by the board and setup	verify-evidence/voting/2026-12-27T12-10-58-447Z	PASS
+2026-12-27T12:13:39Z	T102	left alone: voting closing while a vote button is focused drops the focus to the page	as before this ticket	src/board/phases/vote/VotePanel.tsx	noted
+2026-12-27T12:13:39Z	T102	pause	pushing and opening the PR wait for the maintainer's approval	docs/build-log/T102.tsv	merge bar met
+2026-12-27T12:42:53Z	T102	start	the maintainer approved the push	origin/main moved, so bring it in with merge commits and recheck	resumed
+2026-12-27T13:09:14Z	T102	fixed a race in the voting feature's wall check	it read the page's frame recorder one frame too early and failed one run of four; it now waits for the recorder	verify.mjs voting, three runs in a row	PASS
+2026-12-27T13:09:14Z	T102	recheck with origin/main a721ab4 merged in: typecheck, 2006 tests, build, voting and board-shell on Metal; reveal-authors, reflections, follow, setup and help on d8197e2	main moved several times before the merge, later only outside the vote board	verify-evidence/voting/2026-12-27T13-08-10-938Z	PASS
+2026-12-27T13:09:14Z	T102	done	merge bar met; Safari, Firefox and touch drag not tested	PR #123	elapsed 154m, interventions 4

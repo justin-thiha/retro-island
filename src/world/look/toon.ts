@@ -1,8 +1,9 @@
 // One material system for the island: every surface is a MeshToonMaterial on the same
-// two-step ramp, coloured by a palette role. Materials are cached, so meshes that share a
-// role share a material and the renderer switches state less.
+// two-step ramp, coloured by a palette role. Materials are cached, so meshes of one kind that
+// share a role share a material and the renderer switches state less.
 
 import { DataTexture, DoubleSide, FrontSide, MeshToonMaterial, NearestFilter, RGBAFormat } from 'three';
+import type { MeshKind } from './meshKind';
 import { LOOK, PALETTE, type PaletteRole } from './palette';
 
 function gradientTexture(texels: readonly number[]): DataTexture {
@@ -21,18 +22,25 @@ export const GRADIENT = gradientTexture(LOOK.shading.gradientMap);
 export type Paint = PaletteRole | 'white';
 
 export interface ToonOptions {
+  /** The kind of mesh that draws it, plain unless said. */
+  readonly kind?: MeshKind;
   readonly vertexColors?: boolean;
   readonly doubleSided?: boolean;
   /** Glows at its own colour: flames and embers. */
   readonly emissive?: number;
   /** Translucent: water. */
   readonly opacity?: number;
+  /**
+   * Casts from its sunlit faces: open ground. three.js casts from back faces by default, which on
+   * a heightfield are the slopes facing away from the sun, so they stripe with their own shadow.
+   */
+  readonly castsFromFront?: boolean;
 }
 
 const cache = new Map<string, MeshToonMaterial>();
 
-export function toonMaterial(paint: Paint, opts: ToonOptions = {}): MeshToonMaterial {
-  const key = `${paint}|${JSON.stringify(opts)}`;
+export function toonMaterial(paint: Paint, { kind = 'plain', ...opts }: ToonOptions = {}): MeshToonMaterial {
+  const key = `${paint}|${kind}|${JSON.stringify(opts)}`;
   const hit = cache.get(key);
   if (hit) return hit;
   const colour = paint === 'white' ? '#ffffff' : PALETTE[paint];
@@ -46,6 +54,7 @@ export function toonMaterial(paint: Paint, opts: ToonOptions = {}): MeshToonMate
     m.transparent = true;
     m.opacity = opts.opacity;
   }
+  if (opts.castsFromFront) m.shadowSide = FrontSide;
   cache.set(key, m);
   return m;
 }

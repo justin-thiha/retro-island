@@ -1,13 +1,15 @@
 // A player as the room server sees one: a plain WebSocket and the frames it received.
 import { randomUUID } from 'node:crypto';
 import { WebSocket } from 'ws';
-import { encode, encodeCreateRequest, encodeEvent, newEventId, newFacToken, parseServerMessage, type FacToken, type RoomId, type ServerMessage } from '../src/net/protocol';
+import { encode, encodeCreateRequest, encodeEvent, newEventId, newFacToken, parseServerMessage, type FacToken, type Received, type RoomId } from '../src/net/protocol';
 import type { PlayerEvent } from '../src/retro/types';
+import type { Extras } from '../src/toys/extras';
+import type { Reaction } from '../src/toys/reactions';
 import type { PlayerView } from '../src/retro/project';
 import { roomIdOfSync } from './core';
 import { joinFrame } from './roomkit';
 
-type Of<T extends ServerMessage['type']> = Extract<ServerMessage, { type: T }>;
+type Of<T extends Received['type']> = Extract<Received, { type: T }>;
 
 export const roomUrl = (base: string, room: string) => `${base}/parties/retro-room/${room}`;
 
@@ -22,7 +24,7 @@ export async function openRoomOn(base: string): Promise<{ room: RoomId; facToken
 }
 
 export class TestClient {
-  readonly received: ServerMessage[] = [];
+  readonly received: Received[] = [];
   closed = false;
   private readonly waiters = new Set<() => void>();
 
@@ -64,13 +66,27 @@ export class TestClient {
     return this.until('an answer', () => this.received.find((m): m is Of<'ack'> | Of<'reject'> => (m.type === 'ack' || m.type === 'reject') && m.id === id));
   }
 
+  /** Sends the room's extras switch and resolves with the server's ack or reject. */
+  async extras(patch: Partial<Extras>): Promise<Of<'ack'> | Of<'reject'>> {
+    const id = newEventId();
+    this.send(encode({ type: 'extras', id, extras: patch }));
+    return this.until('an answer', () => this.received.find((m): m is Of<'ack'> | Of<'reject'> => (m.type === 'ack' || m.type === 'reject') && m.id === id));
+  }
+
+  /** Sends a quick reaction and resolves with the server's ack or reject. */
+  async react(reaction: Reaction, on: 'head' | 'board'): Promise<Of<'ack'> | Of<'reject'>> {
+    const id = newEventId();
+    this.send(encode({ type: 'react', id, reaction, on }));
+    return this.until('an answer', () => this.received.find((m): m is Of<'ack'> | Of<'reject'> => (m.type === 'ack' || m.type === 'reject') && m.id === id));
+  }
+
   async claim(facToken: FacToken): Promise<void> {
     const id = newEventId();
     this.send(encode({ type: 'claim', id, facToken }));
     await this.until('the claim to be accepted', () => this.received.find((m) => m.type === 'ack' && m.id === id));
   }
 
-  next<T extends ServerMessage['type']>(type: T): Promise<Of<T>> {
+  next<T extends Received['type']>(type: T): Promise<Of<T>> {
     return this.until(type, () => this.received.find((m): m is Of<T> => m.type === type));
   }
 
@@ -79,6 +95,18 @@ export class TestClient {
       const last = this.received.filter((m): m is Of<'view'> => m.type === 'view').at(-1);
       return last && test(last.view) ? last.view : undefined;
     });
+  }
+
+  /** The last toys frame, once it passes `test`. */
+  toys(what: string, test: (toys: Of<'toys'>) => boolean, ms?: number): Promise<Of<'toys'>> {
+    return this.until(
+      what,
+      () => {
+        const last = this.received.filter((m): m is Of<'toys'> => m.type === 'toys').at(-1);
+        return last && test(last) ? last : undefined;
+      },
+      ms,
+    );
   }
 
   untilClosed(): Promise<true> {

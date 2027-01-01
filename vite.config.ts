@@ -2,6 +2,7 @@ import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 import { existsSync, readFileSync } from 'node:fs';
 import type { Plugin } from 'vite';
+import { installable } from './vite.pwa.ts';
 
 const LICENCES = 'THIRD-PARTY-LICENSES.txt';
 
@@ -30,7 +31,8 @@ function fillLicenceGaps(): Plugin {
 }
 
 export default defineConfig(({ mode }) => ({
-  plugins: [react(), fillLicenceGaps()],
+  // The embed build is part of another site's page, which is not ours to install.
+  plugins: [react(), fillLicenceGaps(), mode !== 'embed' && installable({ licences: LICENCES })],
   // Relative, so the built page runs from any folder. Its address must end in a slash.
   base: './',
   // `--mode embed`: one script, one stylesheet, models/ and stops/, for another site's page (src/embed.tsx).
@@ -38,14 +40,19 @@ export default defineConfig(({ mode }) => ({
   build: {
     // The licence of every package in the bundle, read from the bundle itself, written beside it.
     // fillLicenceGaps adds the ones a package does not ship.
-    license: { fileName: 'THIRD-PARTY-LICENSES.txt' },
+    license: { fileName: LICENCES },
     ...(mode === 'embed' && {
       outDir: 'dist-embed',
+      // One script, as a host page expects, so an embedded Board only still downloads the world.
+      rolldownOptions: { output: { codeSplitting: false } },
       lib: { entry: 'src/embed.tsx', formats: ['es' as const], fileName: 'retro-island', cssFileName: 'retro-island' },
     }),
   },
   // The verify skill saves report files here mid-run; a changed .html would reload every open page.
   server: { watch: { ignored: ['**/verify-evidence/**'] } },
+  // Found before the first page load: three turning up when the island mounts would reload the page mid-retro.
+  // canvas-confetti by name, because its first burst fetches it.
+  optimizeDeps: { entries: ['src/app/main.tsx', 'src/world/IslandView.tsx'], include: ['canvas-confetti'] },
   test: {
     include: ['src/**/*.test.ts', 'server/**/*.test.ts'],
   },

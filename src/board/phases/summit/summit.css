@@ -1,0 +1,1266 @@
+/* The summit, on top of scene/scene.css: art/actions/lab.html is its source. Its colours are look.json's roles. */
+
+@font-face {
+  font-family: 'Report Fredoka';
+  font-weight: 600;
+  src: url('@fontsource/fredoka/files/fredoka-latin-600-normal.woff2') format('woff2');
+}
+
+.summit {
+  --spring: cubic-bezier(0.3, 1.45, 0.5, 1);
+  --snow-shade: color-mix(in srgb, var(--pal-cliff) 17%, var(--pal-snow));
+  --snow-line: color-mix(in srgb, var(--pal-cliff) 58%, var(--pal-snow));
+  --night: color-mix(in srgb, var(--pal-cliff) 55%, var(--pal-cave));
+  flex: 1 0 auto;
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding-top: 16px;
+}
+
+:where(.summit) p {
+  margin: 0;
+}
+
+.summit-inked {
+  stroke: var(--ink);
+  stroke-width: 3;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+/* Capture. */
+
+.summit-capture,
+.summit-orphan {
+  /* In front of the clouds. */
+  position: relative;
+  z-index: 1;
+  align-self: center;
+  width: min(860px, 100% - 32px);
+}
+
+.summit-orphan {
+  margin-top: 12px;
+}
+
+.summit-capture-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 14px;
+}
+
+.summit .summit-capture h3 {
+  font-size: 19px;
+}
+
+.summit-capture-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.summit-capture-line textarea {
+  flex: 1;
+  min-width: 0;
+  min-height: 52px;
+  padding: 11px 14px;
+  font-size: 17px;
+}
+
+.summit-capture-line .btn {
+  min-height: 52px;
+  font-size: 17px;
+  white-space: nowrap;
+}
+
+.summit :is(textarea, input, select) {
+  box-sizing: border-box;
+  border: 3px solid var(--ink);
+  border-radius: 12px;
+  background: #fff;
+  color: var(--ink);
+  font-family: var(--body);
+}
+
+.summit textarea {
+  resize: none;
+  overflow: hidden;
+  line-height: 1.35;
+}
+
+.summit textarea::placeholder {
+  color: var(--muted);
+}
+
+.summit :is(input, select) {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 10px;
+  font-size: 15px;
+}
+
+.summit-capture-under {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px 10px;
+  margin-top: 10px;
+}
+
+.summit-capture-under > label {
+  flex: 1 1 130px;
+  min-width: 0;
+  max-width: 200px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.summit-capture-under > p {
+  flex: 1 0 100%;
+}
+
+.summit-capture-under > .summit-quiet {
+  margin-left: auto;
+}
+
+.flag-kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.flag-kinds .btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 11px;
+}
+
+.flag-kinds svg {
+  flex: none;
+  width: 18px;
+  height: 21px;
+  stroke: var(--ink);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.flag-kinds .btn[aria-pressed='true'],
+.summit .btn.primary {
+  background: var(--sun);
+}
+
+.board .summit-quiet {
+  min-height: 44px;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  font-family: var(--display);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.board .summit-quiet:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.summit-nudge {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 10px;
+  min-height: 44px;
+  margin-top: 8px;
+  padding: 0 10px;
+  border: 2px solid var(--ink);
+  border-radius: 10px;
+  background: var(--pal-path);
+  font-weight: 600;
+}
+
+/* The terraces: a row of flags to each, its snow running down behind everything below. */
+
+.summit-ground {
+  --flag: 236px;
+  --gap: 24px;
+  flex: none;
+  box-sizing: border-box;
+  align-self: center;
+  width: 100%;
+  max-width: 1352px;
+  margin-top: auto;
+  padding: 44px 16px 0;
+  display: grid;
+  grid-template-columns: repeat(calc(var(--columns) * 2), minmax(0, calc((var(--flag) - var(--gap)) / 2)));
+  grid-template-rows: repeat(var(--rows), auto);
+  justify-content: center;
+  align-items: end;
+  gap: 26px var(--gap);
+}
+
+.summit-flags {
+  display: contents;
+  list-style: none;
+}
+
+.summit-horizon,
+.summit-terrace {
+  grid-column: 1 / -1;
+  align-self: end;
+  justify-self: center;
+  position: relative;
+  width: 100cqw;
+  pointer-events: none;
+}
+
+.summit-horizon {
+  grid-row: 1;
+  height: 74px;
+  background: var(--pal-sea);
+}
+
+.summit-horizon::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--pal-cave);
+  opacity: 0;
+  transition: opacity 0.9s;
+}
+
+.done .summit-horizon::after {
+  opacity: 0.45;
+}
+
+.summit-sun,
+.summit-cloud {
+  position: absolute;
+  bottom: 100%;
+}
+
+.summit-sun {
+  right: 11%;
+  width: 76px;
+  transition: opacity 0.9s;
+}
+
+.done .summit-sun {
+  opacity: 0;
+}
+
+.summit-cloud {
+  left: 4%;
+  bottom: calc(100% + 250px);
+  width: 124px;
+  fill: color-mix(in srgb, var(--pal-path) 85%, var(--pal-candyOrange));
+  stroke: var(--ink);
+  stroke-width: 3;
+  stroke-linejoin: round;
+  transition: fill 0.9s;
+}
+
+.done .summit-cloud {
+  fill: color-mix(in srgb, var(--night) 70%, var(--pal-path));
+}
+
+.summit-cloud ~ .summit-cloud {
+  left: 74%;
+  bottom: calc(100% + 290px);
+  width: 140px;
+}
+
+.summit-night,
+.summit-snow,
+.summit-terrace,
+.summit-terrace::after {
+  transition: opacity 0.9s, fill 0.9s, background-color 0.9s;
+}
+
+.summit-terrace {
+  --snow: var(--pal-snow);
+  height: 36px;
+}
+
+.summit-terrace:nth-child(odd) {
+  --snow: var(--snow-shade);
+}
+
+.done .summit-terrace {
+  --snow: color-mix(in srgb, var(--night) 42%, var(--pal-snow));
+}
+
+.done .summit-terrace:nth-child(odd) {
+  --snow: color-mix(in srgb, var(--night) 48%, var(--snow-shade));
+}
+
+.summit-terrace::after {
+  content: '';
+  position: absolute;
+  inset: calc(100% - 1px) 0 auto;
+  height: 9000px;
+  background: var(--snow);
+}
+
+.summit-terrace svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.summit-snow {
+  fill: var(--snow);
+}
+
+.summit-snow-edge {
+  fill: none;
+  stroke: var(--snow-line);
+  stroke-width: 3;
+  stroke-linejoin: round;
+}
+
+.summit-horizon + .summit-terrace .summit-snow-edge {
+  stroke: var(--ink);
+  stroke-width: 4;
+}
+
+.summit-none {
+  grid-row: 1;
+  grid-column: 1 / -1;
+  justify-self: center;
+  position: relative;
+  width: max-content;
+  max-width: calc(100cqw - 32px);
+  margin-bottom: 44px;
+  text-align: center;
+}
+
+/* One flag. The list item holds no position of its own, so its form is placed in the scene. */
+
+.flag {
+  --cloth: var(--pal-flag);
+  z-index: 1;
+  align-self: end;
+  min-width: 0;
+}
+
+.flag[data-flag-outcome-kind='experiment'] {
+  --cloth: var(--pal-candyTeal);
+}
+
+.flag[data-flag-outcome-kind='insight'] {
+  --cloth: var(--pal-candyYellow);
+}
+
+.flag.open {
+  z-index: 5;
+}
+
+.flag-stand {
+  position: relative;
+  padding: 0 0 var(--stem) 10px;
+}
+
+.flag-pole {
+  box-sizing: border-box;
+  position: absolute;
+  left: 0;
+  top: -13px;
+  bottom: 0;
+  width: 12px;
+  border: 3px solid var(--ink);
+  border-radius: 5px 5px 2px 2px;
+  background: var(--pal-wood);
+}
+
+.flag-mound {
+  position: absolute;
+  z-index: 1;
+  left: -15px;
+  bottom: -22px;
+  width: 96px;
+  height: 30px;
+}
+
+.flag-shadow {
+  fill: var(--pal-cliff);
+  opacity: 0.5;
+}
+
+.flag-cloth {
+  position: relative;
+  transform-origin: 0 40%;
+  transition: transform 0.15s;
+}
+
+.flag-cloth-art {
+  position: absolute;
+  inset: 0;
+  transform-origin: 0 50%;
+  animation: flag-wave 2.8s ease-in-out infinite alternate;
+}
+
+/* The top and bottom hems keep their depth however tall the cloth, so a wave never reaches the words. */
+.flag-cloth-art svg {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 12px;
+  overflow: visible;
+}
+
+.flag-cloth-art svg:first-child {
+  top: 10px;
+  height: calc(100% - 20px);
+}
+
+.flag-cloth-art svg:last-child {
+  top: auto;
+  bottom: 0;
+}
+
+.flag:nth-child(even) .flag-cloth-art {
+  animation-delay: -1.3s;
+}
+
+@keyframes flag-wave {
+  from {
+    transform: skewY(-0.7deg);
+  }
+  to {
+    transform: skewY(0.9deg) scaleY(1.02);
+  }
+}
+
+.flag-cloth-body {
+  fill: var(--cloth);
+}
+
+.flag-cloth-fold {
+  fill: color-mix(in srgb, var(--cloth) 82%, var(--pal-cave));
+}
+
+.flag[data-flag-outcome-kind='experiment'] .flag-cloth-fold {
+  fill: var(--pal-card);
+}
+
+.flag-cloth-line,
+.flag-roll .flag-cloth-body {
+  stroke: var(--ink);
+  stroke-width: 3;
+  stroke-linejoin: round;
+}
+
+.flag-cloth-line {
+  fill: none;
+}
+
+.flag-words {
+  position: relative;
+  box-sizing: border-box;
+  min-height: 92px;
+  padding: 15px 20px 17px 14px;
+}
+
+.flag[data-flag-outcome-kind='experiment'] .flag-words {
+  padding: 15px 40px 17px 28px;
+}
+
+.flag-kind {
+  display: block;
+  font: 600 14px/1.2 var(--display);
+}
+
+.flag-outcome,
+.board button.flag-outcome {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: 600 16px/1.25 var(--body);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.summit .flag-outcome {
+  margin: 2px 0 5px;
+}
+
+/* The whole cloth, tag or lamp opens the form. */
+button.flag-outcome::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 8px;
+}
+
+.board button.flag-outcome:focus-visible {
+  outline: 0;
+  box-shadow: none;
+}
+
+button.flag-outcome:focus-visible::after {
+  outline: 3px solid var(--ask);
+  outline-offset: 4px;
+  box-shadow: 0 0 0 4px var(--paper);
+}
+
+.flag-facts {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.flag-facts a {
+  position: relative;
+  z-index: 1;
+  color: inherit;
+}
+
+@media (hover: hover) {
+  .summit:not(.done) .flag:hover .flag-cloth {
+    transform: rotate(-1.2deg);
+  }
+}
+
+.flag.open :is(.flag-cloth, .flag-tag, .flag-lamp) {
+  filter: drop-shadow(0 0 7px var(--pal-snow));
+}
+
+/* A draft is a rolled flag with its words on a paper tag. */
+
+.flag-roll {
+  position: absolute;
+  z-index: 1;
+  left: -7px;
+  top: -4px;
+  width: 30px;
+  height: 92px;
+}
+
+.flag-roll-tie {
+  fill: none;
+  stroke: var(--pal-card);
+  stroke-width: 5;
+}
+
+.flag-roll-crease {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 2;
+  opacity: 0.5;
+}
+
+.flag-tag,
+.flag-lamp {
+  position: relative;
+  padding: 9px 11px 10px;
+  border: 3px solid var(--ink);
+  border-radius: 10px;
+}
+
+.flag-tag {
+  margin-left: 20px;
+  border-style: dashed;
+  background: var(--paper);
+}
+
+.flag-tag .flag-facts {
+  font-weight: 400;
+}
+
+.board .flag-tag .btn {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  margin-top: 6px;
+  padding: 0 4px;
+}
+
+/* An insight is a stone lantern: no pole, no cloth. */
+
+.flag-lamp {
+  margin-left: 50px;
+  background: var(--pal-path);
+}
+
+.flag-lantern {
+  position: absolute;
+  left: -12px;
+  bottom: -3px;
+  width: 60px;
+  height: 118px;
+  overflow: visible;
+}
+
+.flag[data-flag-stage='planted'][data-flag-outcome-kind='insight'] .flag-stand {
+  min-height: 116px;
+  box-sizing: border-box;
+}
+
+/* How sure we are, on a card nailed to the pole. */
+
+.flag-sure {
+  position: relative;
+  margin: 10px 0 0 -4px;
+  padding: 5px 7px 7px;
+  border: 3px solid var(--ink);
+  border-radius: 10px;
+  background: var(--paper);
+  font-size: 14px;
+  line-height: 1.3;
+}
+
+.flag-sure .scores {
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.flag-sure .scores .btn {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 0;
+}
+
+.flag-rejected,
+.flag-warning {
+  padding: 4px 8px;
+  border-left: 6px solid var(--sun);
+  background: var(--pal-path);
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.flag-stand > .flag-rejected {
+  position: relative;
+  margin: 8px 0 0 20px;
+}
+
+.flag.drop .flag-stand > :is(.flag-pole, .flag-mound, .flag-roll) {
+  animation: flag-drop 0.34s cubic-bezier(0.5, 0, 0.9, 0.6) backwards;
+}
+
+.flag.drop :is(.flag-cloth, .flag-tag) {
+  animation: flag-unfurl 0.5s 0.3s var(--spring) backwards;
+  transform-origin: 0 40%;
+}
+
+.flag.unfurl .flag-cloth {
+  animation: flag-unfurl 0.5s var(--spring) backwards;
+}
+
+.flag:is(.drop, .unfurl) :is(.flag-lamp, .flag-lantern) {
+  animation: summit-pop 0.45s var(--spring) backwards;
+}
+
+@keyframes flag-drop {
+  from {
+    transform: translateY(-110px);
+    opacity: 0;
+  }
+}
+
+@keyframes flag-unfurl {
+  from {
+    transform: scaleX(0.06);
+  }
+}
+
+@keyframes summit-pop {
+  from {
+    transform: scale(0.7);
+    opacity: 0;
+  }
+}
+
+/* The form that opens on a flag. */
+
+/* Over its own pole and roll, which stand in front of the cloth. */
+.flag-form {
+  position: absolute;
+  z-index: 2;
+  top: 0;
+  left: 12px;
+  width: min(470px, 100cqw - 24px);
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px 12px;
+}
+
+.flag-form > * {
+  min-width: 0;
+}
+
+.flag-wide,
+.flag-form > p {
+  grid-column: 1 / -1;
+}
+
+.flag-form label {
+  display: block;
+  font-weight: 600;
+}
+
+.flag-form :is(textarea, input, select) {
+  display: block;
+  width: 100%;
+  margin-top: 3px;
+  font-weight: 400;
+}
+
+.flag-form textarea {
+  min-height: 44px;
+  padding: 9px 10px;
+  font-size: 16px;
+}
+
+.flag-meta {
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.summit .flag-kinds + .flag-meta {
+  margin-top: 4px;
+}
+
+.flag-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.flag-buttons .flag-remove {
+  margin-left: auto;
+}
+
+/* Under the flags: the beacon, a crew who are only decoration, and who runs the next one. */
+
+.summit-fore {
+  flex: none;
+  box-sizing: border-box;
+  align-self: center;
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  max-width: 1352px;
+  min-height: 160px;
+  padding: 10px 16px 12px;
+}
+
+.summit-beacon {
+  flex: none;
+  position: relative;
+  width: 96px;
+}
+
+.summit-beacon svg {
+  display: block;
+  position: relative;
+  width: 100%;
+  overflow: visible;
+}
+
+.summit-beacon::before {
+  content: '';
+  position: absolute;
+  left: -190px;
+  top: -190px;
+  width: 480px;
+  height: 420px;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--pal-candyYellow) 80%, transparent), color-mix(in srgb, var(--pal-candyOrange) 33%, transparent) 45%, transparent);
+  opacity: 0;
+  transition: opacity 0.9s;
+}
+
+.done .summit-beacon::before {
+  opacity: 1;
+}
+
+.summit-flame {
+  transform: scale(0);
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+  transition: transform 0.6s var(--spring);
+}
+
+.done .summit-flame {
+  transform: none;
+}
+
+.summit-flicker {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+}
+
+.done .summit-flicker {
+  animation: summit-flicker 0.7s ease-in-out infinite alternate;
+}
+
+.done .summit-flicker + .summit-flicker {
+  animation-duration: 0.43s;
+}
+
+@keyframes summit-flicker {
+  to {
+    transform: scale(0.93, 1.08);
+  }
+}
+
+.summit-beacon-log,
+.summit-beacon-bark {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 11;
+  stroke-linecap: round;
+}
+
+.summit-beacon-bark {
+  stroke: var(--pal-wood);
+  stroke-width: 6;
+}
+
+.summit-beacon-shade {
+  fill: var(--pal-cave);
+  opacity: 0.25;
+}
+
+.summit-crew,
+.summit-next {
+  /* In front of the beacon's glow. */
+  position: relative;
+}
+
+.summit-crew {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 4px;
+}
+
+.summit-crew svg {
+  flex: 0 1 46px;
+  min-width: 0;
+  height: 62px;
+}
+
+.summit-next {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.summit-next .scene-sign {
+  max-width: 190px;
+  margin-bottom: 14px;
+  padding: 7px 12px;
+}
+
+.summit-next strong {
+  display: block;
+  font: 600 18px/1.2 var(--display);
+}
+
+.summit-compass {
+  flex: none;
+  width: 74px;
+  height: 78px;
+}
+
+.summit-needle {
+  transform-origin: 37px 22px;
+  transition: transform 1s cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+
+.summit-tray {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+}
+
+.summit-tray > p {
+  max-width: 70ch;
+  font-size: 14px;
+}
+
+/* Finished. */
+
+.summit-end {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 0 16px;
+}
+
+.summit-banner {
+  position: relative;
+  z-index: 1;
+  max-width: 600px;
+  text-align: center;
+}
+
+.celebrating .summit-banner {
+  animation: summit-pop 0.45s var(--spring) backwards;
+}
+
+.summit .summit-banner h3 {
+  font-size: clamp(24px, 4cqw, 34px);
+  line-height: 1.1;
+}
+
+/* It takes the focus when what held it has gone; it is not a control. */
+.summit-banner h3:focus-visible {
+  outline: 0;
+  box-shadow: none;
+}
+
+.summit-lost {
+  display: grid;
+  gap: 6px;
+  text-align: left;
+}
+
+.summit-banner .summit-lost {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 3px solid var(--ink);
+}
+
+.summit-lost [data-not-planted-text] {
+  max-height: 30vh;
+  overflow: auto;
+  padding: 7px 10px;
+  border: 2px solid var(--ink);
+  border-radius: 10px;
+  background: #fff;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.summit-skip {
+  position: relative;
+  z-index: 3;
+  margin-top: 14px;
+}
+
+.summit-print-cloud {
+  position: relative;
+  z-index: 2;
+  flex: none;
+  width: 230px;
+  height: 78px;
+  margin-top: 12px;
+}
+
+.summit-sheet {
+  width: min(1000px, 100%);
+  margin-top: -27px;
+  display: grid;
+  grid-template-rows: 1fr auto;
+  justify-items: center;
+}
+
+.summit-sheet.unrolling {
+  animation: summit-unroll 0.9s cubic-bezier(0.3, 0, 0.4, 1) backwards;
+}
+
+@keyframes summit-unroll {
+  from {
+    grid-template-rows: 0fr auto;
+  }
+}
+
+.summit-roller {
+  min-height: 0;
+  width: 100%;
+  overflow: hidden;
+}
+
+.summit-report {
+  position: relative;
+  max-height: 470px;
+  overflow: hidden;
+  border: 3px solid var(--ink);
+  border-radius: 0 0 12px 12px;
+}
+
+.summit-sheet.open .summit-report {
+  max-height: none;
+}
+
+.summit-sheet:not(.open) .summit-report::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 92px;
+  background: linear-gradient(transparent, var(--paper) 75%);
+  pointer-events: none;
+}
+
+.summit-sheet > .btn {
+  margin-top: 10px;
+}
+
+.summit-copies {
+  width: min(860px, 100%);
+  margin-top: 12px;
+}
+
+.summit-copies summary {
+  min-height: 44px;
+  line-height: 44px;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.summit-copies pre {
+  max-height: 60vh;
+  overflow: auto;
+  margin: 0;
+  padding: 12px 14px;
+  border: 3px solid var(--ink);
+  border-radius: 12px;
+  background: #fff;
+  font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The celebration. Each burst starts 0.55 s after the last, so no second sees three, and the last is over by 1.8 s. */
+
+.summit-fireworks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.summit-fireworks > div {
+  position: absolute;
+}
+
+.summit-fireworks span {
+  box-sizing: border-box;
+  position: absolute;
+  translate: -50% -50%;
+  border: 2px solid var(--ink);
+  border-radius: 50%;
+  background: var(--spark);
+  opacity: 0;
+  animation: summit-burst 0.7s calc(var(--burst) * 0.55s) cubic-bezier(0.1, 0.8, 0.3, 1) both;
+}
+
+@keyframes summit-burst {
+  0% {
+    transform: scale(0.2);
+    opacity: 0;
+  }
+  8% {
+    transform: none;
+    opacity: 1;
+  }
+  60% {
+    transform: translate(var(--x), var(--y));
+    opacity: 1;
+    animation-timing-function: ease-in;
+  }
+  100% {
+    transform: translate(calc(var(--x) * 1.08), calc(var(--y) + 34px)) scale(0.3);
+    opacity: 0;
+  }
+}
+
+.celebrating .summit-crew svg {
+  animation: summit-hop 0.32s ease-out 5 alternate;
+}
+
+.celebrating .summit-crew svg:nth-child(even) {
+  animation-delay: 0.12s;
+}
+
+@keyframes summit-hop {
+  to {
+    transform: translateY(-13px);
+  }
+}
+
+@container scene (max-width: 1099px) {
+  .summit-ground {
+    --flag: 208px;
+    --gap: 16px;
+  }
+}
+
+@container scene (max-width: 592px) {
+  .summit {
+    padding-top: 10px;
+  }
+
+  .summit-capture,
+  .summit-orphan {
+    width: calc(100% - 20px);
+    padding-inline: 12px;
+  }
+
+  .summit-capture-line {
+    flex-wrap: wrap;
+  }
+
+  .summit-capture-line textarea {
+    flex: 1 1 100%;
+  }
+
+  .summit-capture-line .btn {
+    flex: 1;
+  }
+
+  .summit-capture-under .flag-kinds {
+    width: 100%;
+  }
+
+  .flag-kinds .btn {
+    flex: 1 1 auto;
+    justify-content: center;
+    gap: 4px;
+    padding: 0 5px;
+  }
+
+  .summit-capture-under > label {
+    max-width: none;
+  }
+
+  .summit-ground {
+    --gap: 12px;
+    padding-inline: 10px;
+    /* Two flags share the width; one alone keeps a flag's size. */
+    grid-template-columns: repeat(calc(var(--columns) * 2), minmax(0, calc((50cqw - 16px - var(--gap)) / 2)));
+  }
+
+  .flag-words {
+    padding: 14px 13px 16px 10px;
+  }
+
+  .flag[data-flag-outcome-kind='experiment'] .flag-words {
+    padding: 14px 28px 16px 20px;
+  }
+
+  .summit .flag-outcome {
+    font-size: 15px;
+  }
+
+  .flag-tag {
+    margin-left: 15px;
+    padding-inline: 8px;
+  }
+
+  .flag-lamp {
+    margin-left: 44px;
+    padding-inline: 8px;
+  }
+
+  .flag-sure {
+    padding-inline: 4px;
+  }
+
+  /* Five in a row would be too narrow for a thumb. */
+  .flag-sure .scores {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+  }
+
+  .summit-fore {
+    min-height: 0;
+    gap: 4px;
+    padding-inline: 10px;
+  }
+
+  .summit-beacon {
+    width: 70px;
+  }
+
+  .summit-crew svg:nth-child(n + 3) {
+    display: none;
+  }
+
+  .summit-next .scene-sign {
+    max-width: 128px;
+    padding: 6px 9px;
+  }
+
+  .summit-compass {
+    width: 54px;
+    height: 57px;
+  }
+
+  .flag-form {
+    grid-template-columns: 1fr;
+  }
+
+  .summit-end {
+    padding-inline: 10px;
+  }
+}
+
+@media (pointer: coarse) {
+  .summit :is(input, select) {
+    font-size: 16px;
+  }
+
+  .board button.flag-outcome {
+    min-height: 44px;
+  }
+
+  .flag-facts a {
+    display: inline-block;
+    min-width: 44px;
+    padding-block: 13px;
+  }
+
+  .flag-sure .scores {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(44px, 1fr));
+  }
+}
+
+/* The form is taller than what the keyboard leaves, so its buttons stay at the bottom of it. */
+@media (pointer: coarse) and (max-width: 480px), (pointer: coarse) and (max-height: 480px) {
+  .flag-form .flag-buttons {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    padding-block: 6px;
+    background: var(--paper);
+  }
+
+  .flag-form :is(textarea, input, select) {
+    scroll-margin-block: 30px 124px;
+  }
+}
+
+@media (pointer: coarse) and (max-height: 480px) {
+  .flag-form :is(textarea, input, select) {
+    scroll-margin-bottom: 72px;
+  }
+}

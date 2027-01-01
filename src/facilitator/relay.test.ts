@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RoomId } from '../net/protocol';
-import { project } from '../retro/project';
+import { project, type PlayerView } from '../retro/project';
 import { F, room as retroRoom, testCtx } from '../retro/testkit';
 import type { PlayerEvent } from '../retro/types';
 import { channelName, consoleWindowName, hostConsole, RelayRoom, type ConsoleRequest, type IslandMessage, type IslandSide, type Locks } from './relay';
+import { DEFAULT_EXTRAS } from '../toys/extras';
 
 const ROOM = 'room-one' as RoomId;
 const OTHER = 'room-two' as RoomId;
@@ -60,12 +61,12 @@ function browserLocks() {
   };
 }
 
-function island(locks: Locks, room = ROOM, { hang = false } = {}) {
+function island(locks: Locks, room = ROOM, { hang = false, view = VIEW } = {}) {
   const opens: boolean[] = [];
   const performed: ConsoleRequest[] = [];
   const side: IslandSide = {
-    view: () => VIEW,
-    grabbing: () => true,
+    view: () => view,
+    extras: () => DEFAULT_EXTRAS,
     perform: async (r) => {
       performed.push(r);
       if (hang) return new Promise<never>(() => {});
@@ -86,7 +87,7 @@ function track<T extends { close(): void }>(x: T): T {
 }
 
 describe('the console relay', () => {
-  it('opens on hello, relays the facilitator view and the grabbing flag, and runs requests through the island', async () => {
+  it('opens on hello, relays the facilitator view and the extras, and runs requests through the island', async () => {
     const b = browserLocks();
     const isl = island(b.tab());
     track(isl.host);
@@ -94,12 +95,27 @@ describe('the console relay', () => {
     await vi.waitFor(() => expect(relay.status()).toBe('live'));
     expect(isl.open()).toBe(true);
     expect(relay.view()).toEqual(VIEW);
-    expect(relay.toys.get().on).toBe(true);
+    expect(relay.toys.get().extras).toEqual(DEFAULT_EXTRAS);
     const advance: PlayerEvent = { type: 'phase/advance' };
     expect(await relay.dispatch(advance)).toBeNull();
     expect(await relay.dispatch({ type: 'phase/back' })).toEqual({ code: 'no-previous-phase' });
     expect(await relay.gather()).toBeNull();
-    expect(isl.performed).toEqual([{ type: 'event', event: advance }, { type: 'event', event: { type: 'phase/back' } }, { type: 'gather' }]);
+    expect(await relay.setExtras({ throwPlayers: true })).toBeNull();
+    expect(isl.performed).toEqual([
+      { type: 'event', event: advance },
+      { type: 'event', event: { type: 'phase/back' } },
+      { type: 'gather' },
+      { type: 'extras', extras: { throwPlayers: true } },
+    ]);
+  });
+
+  it('reads an island tab from before T85, T84 and T83, which sends no topic notes, wrap-up answers or health check, as having none', async () => {
+    const b = browserLocks();
+    const { topicNotes: _none, confidence: _c, rating: _r, health: _h, ...old } = VIEW;
+    track(island(b.tab(), ROOM, { view: old as PlayerView }).host);
+    const relay = track(new RelayRoom(ROOM, b.tab()));
+    await vi.waitFor(() => expect(relay.status()).toBe('live'));
+    expect(relay.view()).toMatchObject({ topicNotes: {}, confidence: { kind: 'open', answered: 0 }, rating: { kind: 'open', answered: 0 }, health: { kind: 'off' } });
   });
 
   it('a goodbye from the console closes it on the island', async () => {

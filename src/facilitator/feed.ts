@@ -1,6 +1,7 @@
 // The console's feed (spec layouts.console.feed): room totals, joins and leaves only (D5).
 // Read off two successive facilitator views, so it can show nothing the view does not hold.
 
+import { totalCount } from '../retro/formats';
 import type { PlayerView } from '../retro/project';
 import { runSheet } from '../retro/runsheet';
 
@@ -10,7 +11,6 @@ export type FeedEvent =
   /** The run sheet's own count, so the feed and the check agree. */
   | { readonly kind: 'cards'; readonly written: number };
 
-const othersPending = (v: PlayerView) => v.pending.well + v.pending.improve + v.pending.ask;
 const present = (v: PlayerView) => v.players.filter((p) => p.present);
 
 /**
@@ -27,7 +27,7 @@ export function feedEvents(prev: PlayerView, next: PlayerView): FeedEvent[] {
   if (prev.mood.kind === 'open' && next.mood.kind === 'open' && prev.mood.logged !== next.mood.logged) {
     out.push({ kind: 'moods', logged: next.mood.logged, everyone: next.players.length });
   }
-  if (othersPending(prev) !== othersPending(next) && prev.batches === next.batches) {
+  if (totalCount(prev.pending) !== totalCount(next.pending) && prev.batches === next.batches) {
     out.push({ kind: 'cards', written: runSheet(next, 0).waiting });
   }
   return out;

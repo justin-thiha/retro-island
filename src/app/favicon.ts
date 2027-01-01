@@ -5,7 +5,7 @@
 // preset's eyes, door, trim or chimney, which do not read at 16 px.
 
 import { useEffect } from 'react';
-import type { Colour, Refusal } from '../net/protocol';
+import type { ClientRefusal, Colour } from '../net/protocol';
 import type { PlayerId } from '../retro/types';
 
 // The board's ink (board.css --ink), so the icon matches the 2D UI.
@@ -53,7 +53,7 @@ export function headIconSvg(colour: Colour | typeof BRAND_RED): string {
 export function admittedColour(
   you: PlayerId | null,
   players: ReadonlyMap<PlayerId, { readonly colour: Colour }>,
-  refusal: Refusal | null,
+  refusal: ClientRefusal | null,
 ): Colour | null {
   if (refusal || !you) return null;
   return players.get(you)?.colour ?? null;

@@ -1,7 +1,8 @@
 import { DEFAULT_MINUTES, DEFAULT_RULES } from '../../retro/plan';
 import { describe, expect, test } from 'vitest';
 import type { PlayerView, PublicCard } from '../../retro/project';
-import type { CardId, Column, PlayerId, ThemeId } from '../../retro/types';
+import { formatOf, type ColumnId } from '../../retro/formats';
+import type { CardId, PlayerId, ThemeId } from '../../retro/types';
 import { islandGround } from '../ground/island';
 import { EYE_HEIGHT } from '../camera/firstPerson';
 import {
@@ -23,7 +24,7 @@ import { CRYSTAL } from './station';
 
 const flat = () => 2;
 const t1 = 'theme-1' as ThemeId;
-const card = (id: string, column: Column, theme: ThemeId | null = null): PublicCard => ({ id: id as CardId, column, text: id, theme });
+const card = (id: string, column: ColumnId, theme: ThemeId | null = null): PublicCard => ({ id: id as CardId, column, text: id, theme });
 const X = 'x' as CardId;
 const Y = 'y' as CardId;
 
@@ -41,8 +42,12 @@ function view(crystal: CardId | null): PlayerView {
     plan: { minutes: DEFAULT_MINUTES },
     rules: DEFAULT_RULES,
     rulesOpen: true,
+    format: formatOf('classic'),
+    formatOpen: false,
     mood: { kind: 'open', logged: 0, mine: null },
+    health: { kind: 'off' },
     previous: [],
+    pendingAt: null,
     pending: { well: 0, improve: 0, ask: 0 },
     myCards: [],
     cards: [card('a', 'well', t1), card('x', 'improve', t1), card('y', 'ask')],
@@ -52,7 +57,12 @@ function view(crystal: CardId | null): PlayerView {
     votes: { kind: 'open', mine: [], spent: 0 },
     topic: null,
     discussed: [],
+    topicNotes: {},
+    confidence: { kind: 'open', answered: 0, mine: {} },
+    rating: { kind: 'open', answered: 0, mine: null },
+    hands: [],
     actions: [],
+    nudgeDismissed: false,
     nextFacilitator: null,
     finish: null,
     crystal,

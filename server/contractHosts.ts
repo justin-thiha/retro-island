@@ -35,7 +35,7 @@ const freePort = () =>
 export const workerHost: StartHost = async ({ ttlMs }) => {
   const port = await freePort();
   const state = mkdtempSync(join(tmpdir(), 'room-contract-'));
-  const args = ['wrangler', 'dev', '--ip', '127.0.0.1', '--port', String(port), '--persist-to', state, '--var', `ROOM_TTL_MS:${ttlMs}`];
+  const args = ['wrangler', 'dev', '--ip', '127.0.0.1', '--port', String(port), '--inspector-port', '0', '--persist-to', state, '--var', `ROOM_TTL_MS:${ttlMs}`];
   const child = spawn('npx', args, { detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
   let log = '';
   for (const stream of [child.stdout, child.stderr]) stream.on('data', (d) => (log += String(d)));

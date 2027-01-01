@@ -3,9 +3,10 @@ import { connectRetroStore, createRetroStore } from '../app/store';
 import { initialState } from '../retro/initial';
 import { project, type PlayerView } from '../retro/project';
 import { reduce } from '../retro/reduce';
-import type { CardId, PlayerEvent, PlayerId, RetroEvent, RetroState } from '../retro/types';
+import type { CardId, PlayerEvent, PlayerId, RetroEvent, RetroState, ThemeId } from '../retro/types';
+import { DEFAULT_EXTRAS } from '../toys/extras';
 import type { EventId } from './protocol';
-import { RemoteRoom, type SendResult } from './retroRoom';
+import { RemoteRoom, type Request, type SendResult } from './retroRoom';
 
 const ME = 'me0000000000' as PlayerId;
 
@@ -184,6 +185,19 @@ describe('createRetroStore', () => {
     expect(store.getState().view).toBe(followed);
   });
 
+  test('a phase change clears every nudge, named or not', () => {
+    const { room } = setup();
+    const store = liveStore(room);
+    const cards = [{ id: 'cardxxxxxxxx' as CardId, column: 'well' as const, text: 'one', theme: null }];
+    room.receive({ type: 'view', version: 2, view: { ...room.view(), phase: 'cluster', cards } });
+    room.receive({ type: 'nudge', cardId: null });
+    room.receive({ type: 'nudge', cardId: cards[0]!.id });
+    room.receive({ type: 'view', version: 3, view: { ...room.view(), purpose: 'same phase' } });
+    expect(store.getState().nudges).toHaveLength(2);
+    room.receive({ type: 'view', version: 4, view: { ...room.view(), phase: 'vote' } });
+    expect(store.getState().nudges).toEqual([]);
+  });
+
   test('nudges without a card show once and stay until dismissed', () => {
     const { room } = setup();
     const store = liveStore(room);
@@ -193,5 +207,40 @@ describe('createRetroStore', () => {
     expect(store.getState().nudges).toEqual([null]);
     store.getState().dismissNudge(null);
     expect(store.getState().nudges).toEqual([]);
+  });
+
+  test('react sends the reaction and its place, resolves with the outcome and records a rejection', async () => {
+    const sent: Request[] = [];
+    const room = new RemoteRoom((req) => (sent.push(req), 'sent'), joined());
+    const store = liveStore(room);
+    const p = store.getState().react('clap', 'board');
+    expect(sent).toEqual([{ type: 'react', id: sent[0]!.id, reaction: 'clap', on: 'board' }]);
+    room.receive({ type: 'reject', id: sent[0]!.id, reason: { code: 'too-soon' } });
+    await expect(p).resolves.toEqual({ code: 'too-soon' });
+    expect(store.getState().rejection).toEqual({ code: 'too-soon' });
+    const next = store.getState().react('clap', 'head');
+    room.receive({ type: 'ack', id: sent[1]!.id });
+    await expect(next).resolves.toBeNull();
+    expect(store.getState().rejection).toBeNull();
+  });
+
+  test('reactions follow the toys frames, and keep their reference while the totals stand', () => {
+    const { room } = setup();
+    const store = liveStore(room);
+    const toys = (clap?: number) =>
+      room.toys.receive(
+        { type: 'toys', extras: DEFAULT_EXTRAS, carried: [], ...(clap ? { reactionCounts: { target: { kind: 'topic', theme: 'theme0000001' as ThemeId }, counts: { clap } } } : {}) },
+        0,
+      );
+    expect(store.getState().reactions).toBeNull();
+    toys(1);
+    const first = store.getState().reactions;
+    expect(first?.counts).toEqual({ clap: 1 });
+    toys(1);
+    expect(store.getState().reactions).toBe(first);
+    toys(2);
+    expect(store.getState().reactions?.counts).toEqual({ clap: 2 });
+    toys();
+    expect(store.getState().reactions).toBeNull();
   });
 });

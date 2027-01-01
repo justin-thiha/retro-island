@@ -1,9 +1,12 @@
 import { createHash } from 'node:crypto';
 import {
+  FORMATS_PROTOCOL,
+  MIN_PROTOCOL,
   newEntityId,
   parseClientMessage,
   parseCreateRequest,
   roomIdFromDigest,
+  type ClientMessage,
   type EventId,
   type FacToken,
   type Player,
@@ -12,11 +15,13 @@ import {
   type Point,
   type Pose,
   type Refusal,
+  type RoomCheck,
   type RoomId,
   type ServerMessage,
   type WireReason,
 } from '../src/net/protocol';
-import type { CardId, Initials, PlayerId } from '../src/retro/types';
+import { snapshotPending } from '../src/retro/rules';
+import type { CardId, PlayerId } from '../src/retro/types';
 import { PHASE_STOP, STOPS } from '../src/world/ground/stops';
 import { decodeRecord, encodeRecord } from './record';
 import { RetroAuthority } from './retro';
@@ -72,6 +77,10 @@ const nothing: Step = { persist: NONE, out: [] };
 
 interface Session {
   readonly player: Player;
+  /** The id this connection's own token derives. It differs from player.id once the facilitator link resumed that player. */
+  readonly own: PlayerId;
+  /** The join's protocol number: what this page can read. */
+  readonly protocol: number;
   pose: Pose | null;
   lastPosAt: number | null;
   /** Grabbable only once its client says so (T41): an older client cannot follow a carrier. */
@@ -85,7 +94,12 @@ interface OpenRoom {
   readonly createdAt: number;
   readonly retro: RetroAuthority;
   readonly toys: ToyAuthority;
+  /** RoomRecord.claimants and RoomRecord.resumed. Neither ever goes in a server message. */
+  readonly claimants: Set<PlayerId>;
+  readonly resumed: Map<PlayerId, PlayerId>;
 }
+
+type Join = Extract<ClientMessage, { type: 'join' }>;
 
 export interface RoomCoreOptions {
   readonly roomId: RoomId;
@@ -148,9 +162,19 @@ export class RoomCore {
     if (stored === null) return { persist: { kind: 'wipe' }, out: [] };
     const record = decodeRecord(stored);
     if (now >= record.createdAt + this.options.ttlMs) return { persist: { kind: 'wipe' }, out: [] };
-    const retro = new RetroAuthority(this.authorityOptions(), record.retro);
+    const { format, drafts } = record.retro;
+    // Refreshes are not saved, so the saved counts and their time would say whether and about when a hidden card was
+    // last written (D5). Count again; the first tick stamps the time.
+    const pendingSnapshot = { ...snapshotPending(format, drafts, now), at: null };
+    const retro = new RetroAuthority(this.authorityOptions(), { ...record.retro, pendingSnapshot });
     retro.markAllAway(now);
-    this.room = { createdAt: record.createdAt, retro, toys: new ToyAuthority(record.grabbing !== 'off') };
+    this.room = {
+      createdAt: record.createdAt,
+      retro,
+      toys: new ToyAuthority(record.extras),
+      claimants: new Set(record.claimants),
+      resumed: new Map(Object.entries(record.resumed) as [PlayerId, PlayerId][]),
+    };
     return { persist: this.save(this.room), out: [] };
   }
 
@@ -164,19 +188,32 @@ export class RoomCore {
     if (facToken === null) return { status: 400, step: nothing };
     if (roomIdOfSync(facToken) !== this.options.roomId) return { status: 403, step: nothing };
     if (this.room) return { status: 200, step: nothing };
-    this.room = { createdAt: now, retro: new RetroAuthority(this.authorityOptions()), toys: new ToyAuthority() };
+    this.room = { createdAt: now, retro: new RetroAuthority(this.authorityOptions()), toys: new ToyAuthority(), claimants: new Set(), resumed: new Map() };
     return { status: 201, step: { persist: this.save(this.room), out: [] } };
   }
 
+  /** HTTP GET, for the join screen. Anyone with the room id may ask, so it answers no names and no counts. */
+  check(): RoomCheck {
+    return { open: this.room !== null, taken: this.room?.retro.taken() ?? [] };
+  }
+
   /**
+   * join below MIN_PROTOCOL: refused `outdated` before any other check, so an old page always
+   * learns to reload; a join above PROTOCOL is a newer page and is admitted. A join below
+   * FORMATS_PROTOCOL is refused `outdated` too by a room on any format but classic, before it
+   * takes a player or a socket, and format/set ends the sessions it leaves behind the same way.
    * join: refused (closing the socket) or admitted with welcome, joined to the
-   * rest and views. The same token on a new socket replaces the old one, which
-   * is told `replaced` and closed first, so its later disconnect is a no-op.
+   * rest and views. A new socket for the same player displaces the old one, which
+   * is closed first, so its later disconnect is a no-op. It is told `replaced`
+   * when the same browser joined again, `reclaimed` when another one did. A tab
+   * that reconnects by itself never takes its player back from another connected browser:
+   * it is the one told `reclaimed`.
    * malformed event: reject malformed. accepted event: views, then ack to the
    * sender; an accepted clarify/ping also nudges the card author's conns
    * between the two, and changes no view. accepted room/close: wipe, ack to the closer, then room-closed to
    * everyone. duplicate event: ack, nothing applied. rejected: reject.
-   * claim: accepted iff the token derives this room's ID.
+   * claim: accepted iff the token derives this room's ID, and then the facilitator
+   * link brings a new browser back as this player.
    * gather from the facilitator: teleport to every conn, ack.
    */
   receive(conn: ConnId, raw: unknown, now: number): Step {
@@ -185,9 +222,11 @@ export class RoomCore {
     const session = this.sessions.get(conn);
 
     if (msg.type === 'join') {
+      if (msg.protocol < MIN_PROTOCOL) return refuse(conn, { reason: 'outdated' });
       if (session) return nothing;
       if (!this.room) return refuse(conn, { reason: 'room-closed' });
-      return this.join(this.room, conn, playerIdOf(this.options.roomId, msg.token), msg.name, msg.initials, msg.colour, now);
+      if (!this.readable(this.room, msg.protocol)) return refuse(conn, { reason: 'outdated' });
+      return this.join(this.room, conn, msg, now);
     }
 
     const room = this.room;
@@ -198,6 +237,7 @@ export class RoomCore {
       if (roomIdOfSync(msg.facToken) !== this.options.roomId) return reject(conn, msg.id, { code: 'not-facilitator' });
       const refused = retro.claim(session.player.id, now);
       if (refused) return reject(conn, msg.id, refused);
+      room.claimants.add(session.player.id);
       return { persist: this.save(room), out: [...this.views(), { to: [conn], msg: { type: 'ack', id: msg.id } }] };
     }
     if (msg.type === 'gather') {
@@ -221,14 +261,18 @@ export class RoomCore {
       if (state.closed) return reject(conn, msg.id, { code: 'room-closed' });
       const r = room.toys.receive(msg, { player: session.player.id, pose: session.pose, retro: state, now, body: (p) => this.bodyOf(p) });
       if (r.kind === 'rejected') return reject(conn, msg.id, r.reason);
+      // Raise hand switched off: the queue empties in this step, so every view drops it with the toys frame.
+      const lowered = msg.type === 'extras' && !room.toys.has('raiseHand') && retro.clearHands(now);
       const all = [...this.sessions.keys()];
       const toys = r.flush ? room.toys.takeChange(now) : null;
       return {
-        persist: r.persistBeforeAck ? this.save(room) : NONE,
+        persist: r.persistBeforeAck || lowered ? this.save(room) : NONE,
         out: [
           // The frame that unmounts a player goes before its launch, so its client never re-mounts after flying.
           ...(toys ? [{ to: all, msg: toys }] : []),
           ...(r.launches ?? []).map((l): Delivery => ({ to: all, msg: { type: 'launch', player: l.player, v: l.v } })),
+          ...(r.reaction ? [{ to: all, msg: { type: 'reaction' as const, ...r.reaction } }] : []),
+          ...(lowered ? this.views() : []),
           { to: [conn], msg: { type: 'ack', id: msg.id } },
         ],
       };
@@ -238,13 +282,18 @@ export class RoomCore {
       return nothing;
     }
     if (msg.type === 'event') {
+      // T67's extras gate, checked here because the reducer knows nothing of the toys layer.
+      if (msg.event.type === 'hand/raise' && !room.toys.has('raiseHand')) return reject(conn, msg.id, { code: 'toys-off' });
       const result = retro.submit(session.player.id, msg.id, msg.event, now);
       switch (result.kind) {
         case 'accepted': {
           const ack: Delivery = { to: [conn], msg: { type: 'ack', id: msg.id } };
           if (msg.event.type === 'room/close') return this.wipe([ack]);
-          const ended = msg.event.type === 'player/remove' ? this.endSession(msg.event.player) : [];
-          room.toys.reconcile(retro.snapshot());
+          const ended =
+            msg.event.type === 'player/remove' ? this.endSession(msg.event.player, 'removed')
+            : msg.event.type === 'format/set' ? this.endUnreadable(room, now)
+            : [];
+          room.toys.reconcile(retro.snapshot(), now);
           const nudge = msg.event.type === 'clarify/ping' ? this.nudge(retro, msg.event.card) : [];
           return { persist: this.save(room), out: [...ended, ...this.views(), ...nudge, ack] };
         }
@@ -299,10 +348,9 @@ export class RoomCore {
   /**
    * One complete snapshot to every joined connection when anything moved since
    * the last tick, any toy change, then the views whose stepped pending counts
-   * changed, if the
-   * retro's refresh came due. A refresh is not saved: the snapshot is derived
-   * from drafts, which every write saves, and after a restart the next refresh
-   * comes due from whatever `at` was last saved.
+   * changed, if the retro's refresh came due. A refresh is not saved: the snapshot is derived
+   * from drafts, which every write saves, and after a restart the first tick
+   * refreshes.
    */
   tick(now: number): Delivery[] {
     if (this.sessions.size === 0 || !this.room) return [];
@@ -326,18 +374,38 @@ export class RoomCore {
     return this.sessions.size > 0;
   }
 
-  private join(room: OpenRoom, conn: ConnId, id: PlayerId, name: string, initials: Initials, colour: Player['colour'], now: number): Step {
-    const admission = room.retro.admit(id, name, initials, colour, now);
-    if (!admission.ok) return refuse(conn, admission.refusal);
-    const out: Delivery[] = [];
+  /**
+   * Who a browser is. One that already resumed a player stays that player, link or no link. One the
+   * room knows, removed included, stays itself: a teammate opening the backup link takes the role by
+   * claiming, never another person's cards (D5). Only a browser new to the room resumes through the link,
+   * and only while one player has claimed with it: once two have, the link no longer says which of them this is.
+   */
+  private playerFor(room: OpenRoom, own: PlayerId, facToken: FacToken | undefined): PlayerId {
+    const resumed = room.resumed.get(own);
+    if (resumed !== undefined) return resumed;
+    const { players } = room.retro.snapshot();
+    if (facToken === undefined || roomIdOfSync(facToken) !== this.options.roomId || players.some((p) => p.id === own)) return own;
+    const holders = players.filter((p) => room.claimants.has(p.id) && p.status !== 'removed');
+    return holders.length === 1 ? holders[0]!.id : own;
+  }
+
+  private join(room: OpenRoom, conn: ConnId, msg: Join, now: number): Step {
+    const own = playerIdOf(this.options.roomId, msg.token);
+    const id = this.playerFor(room, own, msg.facToken);
     const old = this.connOf(id);
+    const elsewhere = old !== undefined && this.sessions.get(old)?.own !== own;
+    if (elsewhere && msg.reconnect) return refuse(conn, { reason: 'reclaimed' });
+    const admission = room.retro.admit(id, msg.name, msg.initials, msg.colour, now);
+    if (!admission.ok) return refuse(conn, admission.refusal);
+    if (id !== own) room.resumed.set(own, id);
+    const out: Delivery[] = [];
     if (old !== undefined) {
       this.sessions.delete(old);
       room.toys.release(id);
-      out.push({ to: [old], msg: { type: 'refused', reason: 'replaced' }, close: true });
+      out.push({ to: [old], msg: { type: 'refused', reason: elsewhere ? 'reclaimed' : 'replaced' }, close: true });
     }
     const others = [...this.sessions.keys()];
-    this.sessions.set(conn, { player: admission.player, pose: null, lastPosAt: null, busy: true, lastView: null, viewVersion: 0 });
+    this.sessions.set(conn, { player: admission.player, own, protocol: msg.protocol, pose: null, lastPosAt: null, busy: true, lastView: null, viewVersion: 0 });
     // A newcomer to a still room would otherwise never receive anyone's position.
     this.dirty = true;
     const players = [...this.sessions.values()].map((s) => s.player);
@@ -362,14 +430,28 @@ export class RoomCore {
     return { x, z };
   }
 
-  /** A removed player's connection is told why, then closed by the shell. */
-  private endSession(player: PlayerId): Delivery[] {
+  /** Whether a page of this protocol can draw the room. */
+  private readable(room: OpenRoom, protocol: number): boolean {
+    return protocol >= FORMATS_PROTOCOL || room.retro.snapshot().format.id === 'classic';
+  }
+
+  /** Pages the room's new format would crash are told to reload. Their players step away and come back as themselves. */
+  private endUnreadable(room: OpenRoom, now: number): Delivery[] {
+    const old = [...this.sessions.values()].filter((s) => !this.readable(room, s.protocol));
+    return old.flatMap(({ player }) => {
+      room.retro.leave(player.id, now);
+      return this.endSession(player.id, 'outdated');
+    });
+  }
+
+  /** Their connection is told why, then closed by the shell. */
+  private endSession(player: PlayerId, reason: 'removed' | 'outdated'): Delivery[] {
     const conn = this.connOf(player);
     if (conn === undefined) return [];
     this.sessions.delete(conn);
     this.room?.toys.release(player);
     const rest = [...this.sessions.keys()];
-    const out: Delivery[] = [{ to: [conn], msg: { type: 'refused', reason: 'removed' }, close: true }];
+    const out: Delivery[] = [{ to: [conn], msg: { type: 'refused', reason }, close: true }];
     if (rest.length) out.push({ to: rest, msg: { type: 'left', id: player } });
     return out;
   }
@@ -391,7 +473,9 @@ export class RoomCore {
         v: 1,
         createdAt: room.createdAt,
         retro,
-        ...(room.toys.grabbing ? {} : { grabbing: 'off' as const }),
+        extras: room.toys.extras,
+        claimants: [...room.claimants],
+        resumed: Object.fromEntries(room.resumed),
       }),
       alarmAt: room.createdAt + this.options.ttlMs,
     };

@@ -1,0 +1,793 @@
+{
+ "version": 1,
+ "name": "Effects",
+ "chosen": "2026-12-28",
+ "source": "art/motion/fx-lab.html is the page these values were tuned in. Its defaults match this file; where they disagree, this file wins. Masks and renders come from node art/motion/fx-render.mjs write.",
+ "units": "Milliseconds for keys ending in Ms, metres, metres per second, degrees for cones. sizes are small, medium and large, picked in the repeating order 0102100120 (0 small, 1 medium, 2 large), so a halved count keeps the mix. Colours are palette roles in art/island/look.json. tallyCover.pebbles: on every tower at once, pebble k (from 0, bottom first) starts falling startMs + k * gap after the break and takes fallMs from height metres up, easing in; gap is gapMs, shrunk evenly on every tower so the tallest stack's last pebble starts within maxSpreadMs. tallyCover.profile is a lathe, bottom to top: radius, height, colour role.",
+ "tiers": {
+  "high": "everything",
+  "medium": "each layer's count times tiers.medium; soft layers (blend normal or additive) are 0",
+  "low": "no particles; covers become the fade",
+  "fadeMs": 150
+ },
+ "effects": {
+  "spawnPoof": {
+   "freezeMs": 0,
+   "layers": {
+    "puffs": {
+     "shape": "puff",
+     "count": 22,
+     "lifeMs": 800,
+     "lifeVar": 0.25,
+     "delayMs": 0,
+     "sizes": [0.15, 0.24, 0.36],
+     "speed": [2.38, 4.62],
+     "drag": 3.85,
+     "gravity": -0.39,
+     "colours": ["card", "candyBlush"],
+     "blend": "opaque",
+     "dissolve": "shrink",
+     "emit": {
+      "dir": "dome",
+      "cone": 88,
+      "radius": 0.2,
+      "y": 0.45
+     },
+     "tiers": {
+      "medium": 0.5,
+      "low": 0
+     }
+    },
+    "ring": {
+     "shape": "ring",
+     "count": 1,
+     "lifeMs": 400,
+     "lifeVar": 0,
+     "delayMs": 0,
+     "sizes": [1.5, 1.5, 1.5],
+     "speed": [0, 0],
+     "drag": 0,
+     "gravity": 0,
+     "colours": ["card"],
+     "blend": "normal",
+     "dissolve": "steps",
+     "emit": {
+      "dir": "none",
+      "cone": 0,
+      "radius": 0,
+      "y": 0.05
+     },
+     "tiers": {
+      "medium": 0,
+      "low": 0
+     }
+    },
+    "stars": {
+     "shape": "star",
+     "count": 8,
+     "lifeMs": 910,
+     "lifeVar": 0.35,
+     "delayMs": 60,
+     "sizes": [0.12, 0.17, 0.24],
+     "speed": [3.15, 4.55],
+     "drag": 2.52,
+     "gravity": 1.47,
+     "colours": ["columnSun", "candyPink", "candyTeal"],
+     "blend": "opaque",
+     "dissolve": "shrink",
+     "emit": {
+      "dir": "dome",
+      "cone": 75,
+      "radius": 0.2,
+      "y": 0.6
+     },
+     "tiers": {
+      "medium": 0.5,
+      "low": 0
+     }
+    }
+   },
+   "notes": "Played where a player appears. The body squash-pops 0, 1.15, 0.95, 1 over 430 ms from the first frame, inside the puffs."
+  },
+  "impactPebble": {
+   "freezeMs": 0,
+   "layers": {
+    "dust": {
+     "shape": "puff",
+     "count": 7,
+     "lifeMs": 460,
+     "lifeVar": 0.25,
+     "delayMs": 0,
+     "sizes": [0.06, 0.09, 0.13],
+     "speed": [1.54, 2.24],
+     "drag": 3.5,
+     "gravity": -0.2,
+     "colours": ["path"],
+     "blend": "opaque",
+     "dissolve": "shrink",
+     "emit": {
+      "dir": "ground",
+      "cone": 22,
+      "radius": 0.15,
+      "y": 0.1
+     },
+     "tiers": {
+      "medium": 0.5,
+      "low": 0
+     }
+    },
+    "chips": {
+     "shape": "chip",
+     "count": 4,
+     "lifeMs": 490,
+     "lifeVar": 0.25,
+     "delayMs": 0,
+     "sizes": [0.03, 0.04, 0.06],
+     "speed": [0.84, 1.54],
+     "drag": 0.7,
+     "gravity": 4.41,
+     "colours": ["card"],
+     "blend": "opaque",
+     "dissolve": "shrink",
+     "emit": {
+      "dir": "dome",
+      "cone": 55,
+      "radius": 0.1,
+      "y": 0.1
+     },
+     "tiers": {
+      "medium": 0.5,
+      "low": 0
+     }
+    }
+   },
+   "notes": "The smallest landing: a vote settling on a tower. Fires as each pebble of a drop lands, so it stays tiny. When a big tally shrinks the gap, play it at most once every tallyCover.pebbles.gapMs on each tower, so the pool stays small."
+  },
+  "impactFlag": {
+   "freezeMs": 0,
+   "layers": {
+    "ring": {
+     "shape": "ring",
+     "count": 1,
+     "lifeMs": 340,
+     "lifeVar": 0,
+     "delayMs": 0,
+     "sizes": [0.75, 0.75, 0.75],
+     "speed": [0, 0],
+     "drag": 0,
+     "gravity": 0,
+     "colours": ["card"],
+     "blend": "normal",
+     "dissolve": "steps",
+     "emit": {
+      "dir": "none",
+      "cone": 0,
+      "radius": 0,
+      "y": 0.05
+     },
+     "tiers": {
+      "medium": 0,
+      "low": 0
+     }
+    },
+    "dust": {
+     "shape": "puff",
+     "count": 7,
+     "lifeMs": 540,
+     "lifeVar": 0.25,
+     "delayMs": 0,
+     "sizes": [0.08, 0.12, 0.18],
+     "speed": [0.91, 1.82],
+     "drag": 3.5,
+     "gravity": -0.2,
+     "colours": ["path"],
+     "blend": "opaque",
+     "dissolve": "shrink",
+     "emit": {
+      "dir": "ground",
+      "cone": 22,
+      "radius": 0.15,
+      "y": 0.1
+     },
+     "tiers": {
+      "medium": 0.5,
+      "low": 0
+     }
+    },
+    "clods": {
+     "shape": "chip",
+     "count": 5,
+     "lifeMs": 600,
+     "lifeVar": 0.25,
+     "delayMs": 0,
+     "sizes": [0.04, 0.06, 0.09],
+     "speed": [1.26, 2.1],
+     "drag": 0.56,
+     "gravity": 4.9,
+     "colours": ["grassHigh", "trunk"],
+     "blend": "opaque",
+     "dissolve": "shrink",
+     "emit": {
+      "dir": "dome",
+      "cone": 40,
+      "radius": 0.08,
+      "y": 0.05
+     },
+     "tiers": {
+      "medium": 0.5,
+      "low": 0
+     }
+    }
+   },
+   "notes": "The pole's foot striking the ground when an outcome is planted."
+  },
+  "impactSignpost": {
+   "freezeMs": 0,
+   "layers": {
+    "dust": {
+     "shape": "puff",
+     "count": 14,
+     "lifeMs": 660,
+     "lifeVar": 0.25,
+     "delayMs": 0,
+     "sizes": [0.1, 0.17, 0.26],
+     "speed": [0.84, 1.82],
+     "drag": 3.5,
+     "gravity": -0.2,
+     "colours": ["path"],
+     "blend": "opaque",
+     "dissolve": "shrink",
+     "emit": {
+      "dir": "ground",
+      "cone": 25,
+      "radius": 0.2,
+      "y": 0.08,
+      "line": 2
+     },
+     "tiers": {
+      "medium": 0.5,
+      "low": 0
+     }
+    },
+    "splinters": {
+     "shape": "chip",
+     "count": 5,
+     "lifeMs": 660,
+     "lifeVar": 0.25,
+     "delayMs": 0,
+     "sizes": [0.04, 0.07, 0.1],
+     "speed": [1.26, 2.24],
+     "drag": 0.56,
+     "gravity": 4.9,
+     "colours": ["wood", "card"],
+     "blend": "opaque",
+     "dissolve": "shrink",
+     "emit": {
+      "dir": "dome",
+      "cone": 45,
+      "radius": 0.1,
+      "y": 0.1,
+      "line": 2
+     },
+     "tiers": {
+      "medium": 0.5,
+      "low": 0
+     }
+    }
+   },
+   "notes": "A done action's post toppling. emit.line spreads the dust along the fallen post, in metres from its foot."
+  },
+  "impactBall": {
+   "freezeMs": 0,
+   "layers": {
+    "ring": {
+     "shape": "ring",
+     "count": 1,
+     "lifeMs": 370,
+     "lifeVar": 0,
+     "delayMs": 0,
+     "sizes": [0.9, 0.9, 0.9],
+     "speed": [0, 0],
+     "drag": 0,
+     "gravity": 0,
+     "colours": ["card"],
+     "blend": "normal",
+     "dissolve": "steps",
+     "emit": {
+      "dir": "none",
+      "cone": 0,
+      "radius": 0,
+      "y": 0.05
+     },
+     "tiers": {
+      "medium": 0,
+      "low": 0
+     }
+    },
+    "dust": {
+     "shape": "puff",
+     "count": 8,
+     "lifeMs": 510,
+     "lifeVar": 0.25,
+     "delayMs": 0,
+     "sizes": [0.07, 0.11, 0.17],
+     "speed": [0.98, 1.96],
+     "drag": 3.5,
+     "gravity": -0.2,
+     "colours": ["sand"],
+     "blend": "opaque",
+     "dissolve": "shrink",
+     "emit": {
+      "dir": "ground",
+      "cone": 22,
+      "radius": 0.15,
+      "y": 0.1
+     },
+     "tiers": {
+      "medium": 0.5,
+      "low": 0
+     }
+    },
+    "sparks": {
+     "shape": "spark",
+     "count": 4,
+     "lifeMs": 310,
+     "lifeVar": 0.25,
+     "delayMs": 0,
+     "sizes": [0.05, 0.06, 0.08],
+     "speed": [2.1, 3.22],
+     "drag": 3.5,
+     "gravity": 0,
+     "colours": ["card"],
+     "blend": "opaque",
+     "dissolve": "shrink",
+     "emit": {
+      "dir": "dome",
+      "cone": 70,
+      "radius": 0.15,
+      "y": 0.1
+     },
+     "tiers": {
+      "medium": 0.5,
+      "low": 0
+     }
+    }
+   },
+   "notes": "First bounce only; later bounces under 2 m/s are silent."
+  },
+  "impactPlayer": {
+   "freezeMs": 100,
+   "layers": {
+    "ring": {
+     "shape": "ring",
+     "count": 1,
+     "lifeMs": 460,
+     "lifeVar": 0,
+     "delayMs": 0,
+     "sizes": [1.7, 1.7, 1.7],
+     "speed": [0, 0],
+     "drag": 0,
+     "gravity": 0,
+     "colours": ["card"],
+     "blend": "normal",
+     "dissolve": "steps",
+     "emit": {
+      "dir": "none",
+      "cone": 0,
+      "radius": 0,
+      "y": 0.05
+     },
+     "tiers": {
+      "medium": 0,
+      "low": 0
+     }
+    },
+    "dust": {
+     "shape": "puff",
+     "count": 12,
+     "lifeMs": 740,
+     "lifeVar": 0.25,
+     "delayMs": 0,
+     "sizes": [0.13, 0.21, 0.32],
+     "speed": [1.4, 2.8],
+     "drag": 3.5,
+     "gravity": -0.2,
+     "colours": ["path"],
+     "blend": "opaque",
+     "dissolve": "shrink",
+     "emit": {
+      "dir": "ground",
+      "cone": 22,
+      "radius": 0.15,
+      "y": 0.1
+     },
+     "tiers": {
+      "medium": 0.5,
+      "low": 0
+     }
+    },
+    "sparks": {
+     "shape": "spark",
+     "count": 6,
+     "lifeMs": 370,
+     "lifeVar": 0.25,
+     "delayMs": 0,
+     "sizes": [0.06, 0.08, 0.1],
+     "speed": [2.8, 4.55],
+     "drag": 3.5,
+     "gravity": 0,
+     "colours": ["columnSun"],
+     "blend": "opaque",
+     "dissolve": "shrink",
+     "emit": {
+      "dir": "dome",
+      "cone": 75,
+      "radius": 0.25,
+      "y": 0.15
+     },
+     "tiers": {
+      "medium": 0.5,
+      "low": 0
+     }
+    },
+    "stars": {
+     "shape": "star",
+     "count": 5,
+     "lifeMs": 800,
+     "lifeVar": 0.2,
+     "delayMs": 30,
+     "sizes": [0.13, 0.18, 0.24],
+     "speed": [3.08, 4.2],
+     "drag": 2.1,
+     "gravity": 1.47,
+     "colours": ["columnSun"],
+     "blend": "opaque",
+     "dissolve": "shrink",
+     "emit": {
+      "dir": "dome",
+      "cone": 50,
+      "radius": 0.2,
+      "y": 0.7
+     },
+     "tiers": {
+      "medium": 0.5,
+      "low": 0
+     }
+    }
+   },
+   "notes": "The body holds its squash for freezeMs, tinted 60% towards card, then the particles leave. The camera never moves."
+  },
+  "tallyBreak": {
+   "freezeMs": 100,
+   "layers": {
+    "dust": {
+     "shape": "puff",
+     "count": 20,
+     "lifeMs": 890,
+     "lifeVar": 0.25,
+     "delayMs": 0,
+     "sizes": [0.24, 0.38, 0.58],
+     "speed": [2.8, 5.6],
+     "drag": 3.5,
+     "gravity": -0.2,
+     "colours": ["path"],
+     "blend": "opaque",
+     "dissolve": "shrink",
+     "emit": {
+      "dir": "ground",
+      "cone": 30,
+      "radius": 1.1,
+      "y": 0.2
+     },
+     "tiers": {
+      "medium": 0.5,
+      "low": 0
+     }
+    }
+   },
+   "notes": "Voting closes: the whole cover swaps for its cracked chunks, holds for freezeMs, then the chunks fly and shrink. The pebbles then fall one at a time on every tower: see tallyCover.pebbles. They fall by the same times when nothing breaks (Low, or celebrations off), and are simply there under reduced motion."
+  },
+  "confetti": {
+   "freezeMs": 0,
+   "layers": {
+    "flakes": {
+     "shape": "flake",
+     "count": 90,
+     "lifeMs": 2140,
+     "lifeVar": 0.15,
+     "delayMs": 0,
+     "sizes": [0.19, 0.26, 0.34],
+     "speed": [4.9, 8.4],
+     "drag": 1.68,
+     "gravity": 3.18,
+     "colours": ["candyPink", "columnSun", "candyTeal", "candyPurple", "card"],
+     "blend": "opaque",
+     "dissolve": "shrink",
+     "emit": {
+      "dir": "dome",
+      "cone": 34,
+      "radius": 0.5,
+      "y": 6,
+      "spots": [
+       [-4.6, 0],
+       [0, -1],
+       [4.6, 0]
+      ]
+     },
+     "tiers": {
+      "medium": 0.5,
+      "low": 0
+     }
+    }
+   },
+   "notes": "One burst from the top of each monolith when a batch is revealed. Counts are for the whole effect, however many columns there are."
+  },
+  "confettiBoard": {
+   "engine": "canvas-confetti",
+   "confetti": {
+    "particleCount": 45,
+    "angle": 62,
+    "spread": 52,
+    "startVelocity": 23.8,
+    "decay": 0.929,
+    "gravity": 0.665,
+    "ticks": 150,
+    "scalar": 1.15,
+    "drift": 0,
+    "originY": 0.95
+   },
+   "colours": ["candyPink", "columnSun", "candyTeal", "candyPurple"],
+   "freezeMs": 0,
+   "tiers": {
+    "medium": 0.5,
+    "low": 0
+   },
+   "notes": "canvas-confetti's options for a board 640 CSS pixels wide, two bursts from the lower corners, the right one mirrored (180 - angle). On another width, multiply startVelocity, gravity and scalar by max(width / 640, 0.6), and by the canvas's pixel ratio if it is not drawn at 1. originY is origin.y. The flakes' flutter runs at canvas-confetti's own fixed rate. ticks caps the life at 60 a second, so 150 is 2.5 seconds."
+  },
+  "campfireSparks": {
+   "freezeMs": 0,
+   "layers": {
+    "sparks": {
+     "shape": "spark",
+     "count": 44,
+     "lifeMs": 1500,
+     "lifeVar": 0.3,
+     "delayMs": 0,
+     "sizes": [0.05, 0.07, 0.1],
+     "speed": [1.82, 3.64],
+     "drag": 0.98,
+     "gravity": -0.59,
+     "colours": ["flame", "ember", "columnSun"],
+     "blend": "opaque",
+     "dissolve": "shrink",
+     "emit": {
+      "dir": "dome",
+      "cone": 24,
+      "radius": 0.35,
+      "y": 0.9
+     },
+     "tiers": {
+      "medium": 0.5,
+      "low": 0
+     },
+     "staggerMs": 460,
+     "swirl": 0.3
+    },
+    "cores": {
+     "shape": "glow",
+     "count": 14,
+     "lifeMs": 1000,
+     "lifeVar": 0.3,
+     "delayMs": 0,
+     "sizes": [0.04, 0.06, 0.09],
+     "speed": [1.4, 2.52],
+     "drag": 1.12,
+     "gravity": -0.49,
+     "colours": ["flame"],
+     "blend": "additive",
+     "dissolve": "shrink",
+     "emit": {
+      "dir": "dome",
+      "cone": 20,
+      "radius": 0.3,
+      "y": 0.8
+     },
+     "tiers": {
+      "medium": 0,
+      "low": 0
+     },
+     "staggerMs": 290,
+     "swirl": 0.2
+    }
+   },
+   "notes": "The mood check closes and the fire answers. The flame swells by a third and settles over the first 710 ms."
+  },
+  "fireworks": {
+   "freezeMs": 0,
+   "shells": {
+    "count": 3,
+    "gapMs": 510,
+    "riseMs": 460,
+    "spots": [
+     [-4.4, 7, -2],
+     [4.6, 8.2, -3],
+     [-0.6, 9.6, -5]
+    ]
+   },
+   "layers": {
+    "bursts": {
+     "shape": "spark",
+     "count": 120,
+     "lifeMs": 1290,
+     "lifeVar": 0.12,
+     "delayMs": 0,
+     "sizes": [0.14, 0.18, 0.23],
+     "speed": [6.3, 7.35],
+     "drag": 2.1,
+     "gravity": 1.57,
+     "colours": ["candyPink", "columnSun", "candyTeal"],
+     "blend": "opaque",
+     "dissolve": "shrink",
+     "emit": {
+      "dir": "sphere",
+      "cone": 180,
+      "radius": 0.1,
+      "y": 0
+     },
+     "tiers": {
+      "medium": 0.5,
+      "low": 0
+     }
+    },
+    "flash": {
+     "shape": "glow",
+     "count": 3,
+     "lifeMs": 260,
+     "lifeVar": 0,
+     "delayMs": 0,
+     "sizes": [0.45, 0.45, 0.45],
+     "speed": [0, 0],
+     "drag": 0,
+     "gravity": 0,
+     "colours": ["card"],
+     "blend": "normal",
+     "dissolve": "steps",
+     "emit": {
+      "dir": "none",
+      "cone": 0,
+      "radius": 0,
+      "y": 0
+     },
+     "tiers": {
+      "medium": 0,
+      "low": 0
+     }
+    }
+   },
+   "notes": "Three shells, 510 ms apart, each a rising spark and then a round burst in one colour. Bursts sit 6 to 9 m up, off to the sides of the printed sheet."
+  }
+ },
+ "tallyCover": {
+  "shape": "cloche",
+  "placement": "station",
+  "chunks": 11,
+  "thickness": 0.12,
+  "seed": 7,
+  "launch": [2.38, 4.34],
+  "lift": 2.24,
+  "drag": 0.28,
+  "gravity": 6.86,
+  "spin": 4.9,
+  "shrinkMs": 570,
+  "chunkLifeMs": 1360,
+  "crackOpen": 0.05,
+  "pebbles": {
+   "startMs": 260,
+   "fallMs": 1000,
+   "gapMs": 130,
+   "maxSpreadMs": 900,
+   "height": 6
+  },
+  "smooth": true,
+  "sides": 20,
+  "inner": "columnPlum",
+  "profile": [
+   [1.62, 0, "columnSun"],
+   [1.62, 0.2, "candyPurple"],
+   [1.5, 0.22, "candyPurple"],
+   [1.5, 0.7, "candyPurple"],
+   [1.42, 1.15, "candyPurple"],
+   [1.22, 1.6, "candyPurple"],
+   [0.9, 1.95, "candyPurple"],
+   [0.45, 2.17, "candyPurple"],
+   [0.16, 2.22, "columnSun"],
+   [0.14, 2.34, "columnSun"],
+   [0.3, 2.46, "columnSun"],
+   [0.3, 2.62, "columnSun"],
+   [0.15, 2.74, "columnSun"],
+   [0, 2.77, "columnSun"]
+  ],
+  "pad": {
+   "radius": 2,
+   "height": 0.2,
+   "colour": "path"
+  },
+  "notes": "The cover stands on its pad beside the towers. The cracks (buildCover in the lab) give each face to its nearest of `chunks` seeds: a low ring of 5, a middle ring of 3 and a crown of 3. A chunk is its outer faces, the same faces moved thickness inwards in the inner colour, and walls along its cracks. While held, chunks sit crackOpen further out. Each then leaves outwards from the middle at a speed between launch's two, plus 0.7 to 1.3 of lift upwards."
+ },
+ "particleRules": {
+  "stretch": 0.643,
+  "path": "Closed form from age, with drag and gravity, and one bounce on the ground that keeps 0.35 of the vertical speed and 0.5 of the rest. Life varies by lifeVar either way.",
+  "directions": "dome: up to cone degrees from straight up. ground: up to cone degrees above the ground, all the way round. sphere: evenly in every direction. Even turns round the circle, so a small count never leans to one side.",
+  "size": "With u the share of life passed. shrink: grows over the first 0.18 by 1 - (1 - u / 0.18)^3, holds, then from 0.5 multiplies by 1 - ((u - 0.5) / 0.5)^2. steps: half size growing to full over the same 0.18, at opacity 0.9, then 0.55 from 0.35 and 0.25 from 0.7. ring: 1 - (1 - u)^2.4 of its size, at opacity 0.95, then 0.6 from 0.4 and 0.3 from 0.7.",
+  "sparks": "A spark is one quad along its velocity on the screen, 1 + speed * stretch times as long, between 1 and 4.5.",
+  "shells": "A shell climbs as one spark in card, size 0.16, for riseMs: x from 0.7 of its spot to all of it at a steady rate, y as 1 - (1 - u)^2 of its height. The burst starts where it ends.",
+  "more": "Spin, twinkle and swirl are in place() in the lab."
+ },
+ "coverRules": {
+  "easePower": 1.7,
+  "inkPx": 3,
+  "notes": "Covered share: (t / inMs) ^ easePower on the way in, 1 through holdMs, (1 - t / outMs) ^ easePower on the way out. A pixel is covered once share * (1 + bandWidth + 0.04) - 0.02 passes its mask value, black first, so the band has left the screen at full cover. out through: the way out reads the mask inverted, so the shape carries on across the screen; reverse: it opens back the way it closed. The band is a strip in the band colour behind the edge, bandWidth of the mask's range wide, with an ink line inkPx pixels wide on the edge and a thinner one behind it. The world changes at full cover. Masks are dithered: average each sample with its neighbours two texels away, load them with no colour space, and crop rather than stretch to the screen. The iris has no mask file: outline is its shape, centred on the player, x right and y up, closing from the outside in."
+ },
+ "covers": {
+  "context": {
+   "mask": "masks/context.png",
+   "design": "tongues",
+   "inMs": 400,
+   "holdMs": 200,
+   "outMs": 540,
+   "out": "through",
+   "colour": "flame",
+   "band": "card",
+   "bandWidth": 0.09
+  },
+  "vote": {
+   "mask": "masks/vote.png",
+   "design": "pebbles",
+   "inMs": 400,
+   "holdMs": 200,
+   "outMs": 540,
+   "out": "through",
+   "colour": "columnPlum",
+   "band": "candyLilac",
+   "bandWidth": 0.09
+  },
+  "finish": {
+   "mask": "masks/finish.png",
+   "design": "starburst",
+   "inMs": 400,
+   "holdMs": 200,
+   "outMs": 540,
+   "out": "through",
+   "colour": "candyTeal",
+   "band": "columnSun",
+   "bandWidth": 0.09
+  },
+  "teleport": {
+   "shape": "house",
+   "outline": [
+    [-0.72, -0.85],
+    [0.72, -0.85],
+    [0.72, 0.02],
+    [1, 0.16],
+    [0.42, 0.62],
+    [0.42, 0.95],
+    [0.2, 0.95],
+    [0.2, 0.82],
+    [0, 1],
+    [-1, 0.16],
+    [-0.72, 0.02]
+   ],
+   "inMs": 290,
+   "holdMs": 110,
+   "outMs": 460,
+   "out": "reverse",
+   "colour": "cave",
+   "band": "candyPurple",
+   "bandWidth": 0.05
+  }
+ },
+ "quarks": {
+  "adopted": false,
+  "reason": "No effect needs ribbon trails, frame-blended flipbooks or sub-emitters. Sparks and rocket trails are one quad stretched along its velocity, and a firework's burst is a delayed start in the same pooled draw, because every shell's time and place are known at the start."
+ }
+}

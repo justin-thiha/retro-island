@@ -9,6 +9,7 @@ import type {
   PlayerEventType,
   PlayerId,
   PrevId,
+  StatementId,
   ThemeId,
 } from '../retro/types';
 
@@ -32,6 +33,9 @@ const SAMPLES: { [K in PlayerEventType]: EventOf<K> } = {
   'clarify/ping': { type: 'clarify/ping', card },
   'mood/log': { type: 'mood/log', mood: 3 },
   'moods/close': { type: 'moods/close' },
+  'health/set': { type: 'health/set', statements: ['We have fun'] },
+  'health/score': { type: 'health/score', statement: 'statement-aa' as StatementId, score: 5 },
+  'health/close': { type: 'health/close' },
   'phase/advance': { type: 'phase/advance' },
   'phase/back': { type: 'phase/back' },
   'timer/set': { type: 'timer/set', durationMs: 300_000 },
@@ -43,9 +47,10 @@ const SAMPLES: { [K in PlayerEventType]: EventOf<K> } = {
   'room/close': { type: 'room/close' },
   'agenda/set': { type: 'agenda/set', minutes: { context: 4, review: 6, gather: 10, cluster: 10, vote: 20, actions: 10 } },
   'rules/set': { type: 'rules/set', rules: { pebbles: 5, maxOnOneTheme: 2, topics: 4, topicMinutes: 8 } },
+  'format/set': { type: 'format/set', format: 'sailboat' },
   'previous/set': {
     type: 'previous/set',
-    items: [{ text: 'Write the runbook', ownerHint: 'AB', due: '2026-10-20' }],
+    items: [{ text: 'Write the runbook', ownerHint: 'AB', due: '2026-10-20', kind: 'experiment', waited: 2 }],
   },
   'previous/mark': { type: 'previous/mark', id: prev, status: { kind: 'rescoped', outcome: 'Half a runbook', ownerHint: 'Sam', due: '2026-10-20' } },
   'vote/cast': { type: 'vote/cast', theme },
@@ -54,14 +59,22 @@ const SAMPLES: { [K in PlayerEventType]: EventOf<K> } = {
   'topic/start': { type: 'topic/start', theme },
   'topic/extend': { type: 'topic/extend', ms: 120_000 },
   'topic/end': { type: 'topic/end' },
-  'action/draft': { type: 'action/draft', outcome: 'Cut deploy time in half' },
+  'topic/note': { type: 'topic/note', theme, text: 'Agreed to split the deploy job' },
+  'hand/raise': { type: 'hand/raise' },
+  'hand/lower': { type: 'hand/lower', player },
+  'action/draft': { type: 'action/draft', outcome: 'Cut deploy time in half', owner: { kind: 'outside', name: 'Sam' }, due: { kind: 'date', date: '2026-10-20' }, plant: true },
   'action/edit': {
     type: 'action/edit',
     id: action,
-    patch: { outcome: 'Deploy in 10 minutes', owner: player, due: null, link: '', progress: 'in progress' },
+    patch: { outcome: 'Deploy in 10 minutes', owner: { kind: 'player', id: player }, due: { kind: 'none' }, link: '', progress: 'in progress' },
   },
   'action/plant': { type: 'action/plant', id: action, progress: 'in progress' },
   'action/remove': { type: 'action/remove', id: action },
+  'confidence/vote': { type: 'confidence/vote', action, score: 4 },
+  'confidence/close': { type: 'confidence/close' },
+  'rating/give': { type: 'rating/give', score: 5 },
+  'rating/close': { type: 'rating/close' },
+  'nudge/dismiss': { type: 'nudge/dismiss' },
   'next/set': { type: 'next/set', player: null },
   'next/spin': { type: 'next/spin' },
   'crystal/place': { type: 'crystal/place', card },
@@ -97,18 +110,23 @@ describe('playerEvent decode', () => {
     expect(playerEvent.decode({ ...(wire(sample) as object), author: player })).toEqual(sample);
   });
 
+  test('hand/raise never carries a player: a player field is dropped, so the sender is always the one raised', () => {
+    expect(playerEvent.decode({ type: 'hand/raise', player })).toEqual({ type: 'hand/raise' });
+  });
+
   test('an all-optional patch decodes empty and keeps only the fields sent', () => {
     expect(playerEvent.decode({ type: 'action/edit', id: action, patch: {} })).toEqual({
       type: 'action/edit',
       id: action,
       patch: {},
     });
-    expect(playerEvent.decode({ type: 'action/edit', id: action, patch: { owner: null } })).toEqual({
+    expect(playerEvent.decode({ type: 'action/edit', id: action, patch: { owner: { kind: 'none' } } })).toEqual({
       type: 'action/edit',
       id: action,
-      patch: { owner: null },
+      patch: { owner: { kind: 'none' } },
     });
     expect(playerEvent.decode({ type: 'action/edit', id: action, patch: { progress: 'done' } })).toBe(FAIL);
+    expect(playerEvent.decode({ type: 'action/edit', id: action, patch: { kind: 'decision' } })).toBe(FAIL);
   });
 
   test.each([
@@ -135,10 +153,11 @@ describe('playerEvent decode', () => {
     expect(playerEvent.decode({ type: 'mood/log', mood: '3' })).toBe(FAIL);
   });
 
-  test('an action owner is a player id or the suggested owner, nothing else', () => {
-    const edit = (owner: unknown) => ({ type: 'action/edit', id: 'abcdefghijkl', patch: { owner } });
-    expect(playerEvent.decode(edit('suggested'))).toEqual(edit('suggested'));
-    expect(playerEvent.decode(edit('Ben'))).toBe(FAIL);
+  test('an action owner and due are one of their kinds, nothing else', () => {
+    const edit = (patch: unknown) => ({ type: 'action/edit', id: action, patch });
+    for (const patch of [{ owner: { kind: 'team' } }, { due: { kind: 'next-retro' } }]) expect(playerEvent.decode(edit(patch))).toEqual(edit(patch));
+    for (const owner of ['Ben', null, { kind: 'player' }, { kind: 'player', id: 'Ben' }, { kind: 'outside' }, { kind: 'boss' }]) expect(playerEvent.decode(edit({ owner }))).toBe(FAIL);
+    for (const due of ['2026-10-20', null, { kind: 'date' }, { kind: 'soon' }]) expect(playerEvent.decode(edit({ due }))).toBe(FAIL);
   });
 
   test('a theme starts from one or two cards', () => {

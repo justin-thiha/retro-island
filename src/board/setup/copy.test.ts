@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { SETUP_COPY, SHOWN_STEPS } from './copy';
+import { SETUP_COPY } from './copy';
 
 const SPEC = join(import.meta.dirname, '../../../art/facilitator/spec.json');
 
@@ -13,9 +13,8 @@ describe('setup copy matches art/facilitator/spec.json', () => {
     expect(SETUP_COPY[key]).toBe(spec.setup[key]);
   });
 
-  test('steps, with Extras held back for T67', () => {
+  test('steps', () => {
     expect(SETUP_COPY.steps).toEqual(spec.setup.steps);
-    expect(SHOWN_STEPS).toEqual(spec.setup.steps.filter((s: string) => s !== 'Extras'));
   });
 
   test('the replace confirm', () => {

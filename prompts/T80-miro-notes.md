@@ -5,7 +5,7 @@ Architect: no. Three pure formatters and one clipboard helper; the shape is belo
 Branch: `t80-miro-notes` off `main`, after T64.
 Read first: `CLAUDE.md` (D1), `tickets.md` sections T80, T64 and T78, `docs/open-decisions.md` D1 and D9 (with its Release 2 amendment), then `src/retro/export.ts`, `src/retro/notes.ts`, `src/dock/sections.tsx` (`useCopy`, lines 443 to 458; `WrapUpControls`, 462; `NotesControls`, 548) or T64's replacement in `src/facilitator/`, and `src/board/phases/done/FinishedPanel.tsx`.
 
-Context. The facilitator moves the finished retro into the team's Miro board in pastes, and it lands tidy: themes as columns of stickies, actions as a grid, and a summary list. The Markdown download stays as the archive. Copy and paste only, as D9's amendment already records.
+Context. The facilitator moves the finished retro into the team's Miro board in pastes, and it lands tidy: themes as rows of stickies, actions as a grid, and a summary list. The Markdown download stays as the archive. Copy and paste only, as D9's amendment already records.
 
 Data shape.
 
@@ -22,10 +22,10 @@ export function copyClip(clip: Clip, fallback: HTMLElement | null): Promise<'cop
 //   refused or missing: select the fallback element's text, as useCopy does today
 ```
 
-- Themes: one column per theme sorted by votes (the tallies `formatNotes` reads, `notes.ts` lines 83 to 87; the notes list themes in creation order), row one is the theme name and votes, the cards below, each prefixed with its column label (`COLUMN_LABEL`, line 20). Loose cards (`theme === null`, line 94) form the last column. The HTML is a `<table>`; the text is tab-separated with one row per line.
+- Themes: one row per theme sorted by votes (the tallies `formatNotes` reads, `notes.ts` lines 83 to 87; the notes list themes in creation order), the first cell is the theme name and votes, then each card in a cell of its own, prefixed with its column label (`COLUMN_LABEL`, line 20). Loose cards (`theme === null`, line 94) form the last row. Rows are not padded to one length: Miro lays each row out as a line of stickies and makes a blank one of every empty cell. The HTML is a `<table>`; the text is tab-separated with one row per line.
 - Actions: one row per action with outcome, owner, due, link and status, as `formatExport` builds them (`export.ts` lines 29 to 47), then the next facilitator last. This replaces the pipe-joined copy in the wrap-up controls. `formatExport` stays only if a test or another caller still needs it; otherwise delete it.
 - Summary: an HTML `<ul>` with purpose, mood, previous actions, discussed topics and one recap line (people, cards, themes, previous actions done), plus a plain-text twin.
-- Splitting: a payload whose HTML or text exceeds `MIRO_PASTE_LIMIT` splits at row boundaries into numbered parts; the UI shows one button per part ("Copy themes, part 2 of 3"). A theme column never splits across parts if it fits in one.
+- Splitting: a payload whose HTML or text exceeds `MIRO_PASTE_LIMIT` splits at row boundaries into numbered parts; the UI shows one button per part ("Copy themes, part 2 of 3"). A theme row never splits across parts if it fits in one; one that does not continues on a row whose title ends "(continued)".
 - Authors: no copy carries one, even after reveal-authors, because the notes print none (`cardLine`, `src/retro/notes.ts` lines 48 to 50). Never read `PublicCard.author` here.
 
 Where the buttons go. T64's command bar (the wrap-up and notes sections), T78's console if it has merged, and the finished board panel (`FinishedPanel.tsx`), which the summit sheet mirrors. The finished panel shows the printed notes to everyone, so its buttons copy nothing that view does not already show.

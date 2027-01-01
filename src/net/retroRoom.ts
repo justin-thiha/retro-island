@@ -6,7 +6,9 @@ import type { PlayerView } from '../retro/project';
 import type { CardId, PlayerEvent, PlayerId } from '../retro/types';
 import type { Vec3 } from '../world/vec3';
 import type { Throw } from '../toys/arc';
+import type { Extras } from '../toys/extras';
 import type { ToyRef } from '../toys/model';
+import type { Reaction } from '../toys/reactions';
 import { ToyStore } from './toys';
 import { newEventId, type ClientMessage, type EventId, type ServerMessage, type WireReason } from './protocol';
 
@@ -28,8 +30,8 @@ export interface Room {
   grab(toy: ToyRef): Promise<RoomError | null>;
   dropToy(): Promise<RoomError | null>;
   throwToy(t: Throw): Promise<RoomError | null>;
-  /** Facilitator only: the grabbing kill flag, switched from the command bar's Extras. */
-  setGrabbing(on: boolean): Promise<RoomError | null>;
+  /** Facilitator only: switch some of the room's extras, from setup or the command bar's Extras. */
+  setExtras(patch: Partial<Extras>): Promise<RoomError | null>;
   /** T41: lift a player (and their stack) onto your head. */
   grabPlayer(target: PlayerId): Promise<RoomError | null>;
   /** Throw or set down the top of your stack, named so a stale request cannot hit someone else. */
@@ -37,6 +39,8 @@ export interface Room {
   setDownPlayer(target: PlayerId): Promise<RoomError | null>;
   struggle(): Promise<RoomError | null>;
   climb(onto: PlayerId): Promise<RoomError | null>;
+  /** T68: a quick reaction, over your own head or into the board's count. */
+  react(reaction: Reaction, on: 'head' | 'board'): Promise<RoomError | null>;
 }
 
 export type SendResult = 'sent' | 'offline' | 'too-large';
@@ -44,7 +48,7 @@ export type SendResult = 'sent' | 'offline' | 'too-large';
 export type Request = Extract<
   ClientMessage,
   {
-    type: 'event' | 'gather' | 'grab' | 'drop' | 'throw' | 'grabbing' | 'grabPlayer' | 'throwPlayer' | 'release' | 'struggle' | 'climb';
+    type: 'event' | 'gather' | 'grab' | 'drop' | 'throw' | 'extras' | 'grabPlayer' | 'throwPlayer' | 'release' | 'struggle' | 'climb' | 'react';
   }
 >;
 export type RetroInbound = Extract<ServerMessage, { type: 'view' | 'ack' | 'reject' | 'nudge' }>;
@@ -87,8 +91,8 @@ export class RemoteRoom implements Room {
     return this.request((id) => ({ type: 'throw', id, from: t.from, v: t.v }));
   }
 
-  setGrabbing(on: boolean): Promise<RoomError | null> {
-    return this.request((id) => ({ type: 'grabbing', id, on }));
+  setExtras(patch: Partial<Extras>): Promise<RoomError | null> {
+    return this.request((id) => ({ type: 'extras', id, extras: patch }));
   }
 
   grabPlayer(target: PlayerId): Promise<RoomError | null> {
@@ -109,6 +113,10 @@ export class RemoteRoom implements Room {
 
   climb(onto: PlayerId): Promise<RoomError | null> {
     return this.request((id) => ({ type: 'climb', id, onto }));
+  }
+
+  react(reaction: Reaction, on: 'head' | 'board'): Promise<RoomError | null> {
+    return this.request((id) => ({ type: 'react', id, reaction, on }));
   }
 
   subscribe(listener: () => void): () => void {

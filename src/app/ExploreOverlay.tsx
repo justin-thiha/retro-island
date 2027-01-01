@@ -1,5 +1,6 @@
 import type { CSSProperties } from 'react';
-import { useClientStore } from './clientStore';
+import { trailing, useClientStore } from './clientStore';
+import { movementEnabled } from './inputMode';
 
 const centre: CSSProperties = {
   position: 'fixed',
@@ -28,8 +29,8 @@ const prompt: CSSProperties = {
 };
 
 export function ExploreOverlay() {
-  const firstPerson = useClientStore((s) => s.cameraMode === 'first');
-  const unlocked = useClientStore((s) => s.input.mode === 'explore' && !s.input.locked);
+  const firstPerson = useClientStore((s) => s.cameraMode === 'first' && !s.cameraAway);
+  const unlocked = useClientStore((s) => s.input.mode === 'explore' && !movementEnabled(s.input) && !trailing(s));
   return (
     <>
       {firstPerson && <div data-crosshair style={crosshair} />}

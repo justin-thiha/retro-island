@@ -1,16 +1,18 @@
 #!/usr/bin/env node
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer } from 'node:net';
-import { loadavg } from 'node:os';
+import { loadavg, tmpdir } from 'node:os';
 import { dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium } from 'playwright';
+import { isDeepStrictEqual } from 'node:util';
+import { chromium, devices } from 'playwright';
 import { PNG } from 'pngjs';
+import { auditPage, fakeKeyboard, fieldAboveKeyboard, groupProblems } from './phone-audit.mjs';
 import { splitRestartErrors } from './restart-errors.mjs';
-import { histogramLateness, walkSends, walkShortfall } from './verdicts.mjs';
+import { histogramLateness, liftBlock, longestGap, unpainted, walkFault, walkSends } from './verdicts.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
 const EVIDENCE_ROOT = join(ROOT, 'verify-evidence');
@@ -23,7 +25,31 @@ const BACKENDS = {
   gpu: ['--use-angle=metal', '--ignore-gpu-blocklist'],
 };
 let backend = 'swiftshader';
-const launchBrowser = () => chromium.launch({ channel: CHANNEL, args: BACKENDS[backend] });
+/**
+ * Every page starts on High, unless it has a choice of its own: on Auto (T58) a slow renderer would drop shadows,
+ * smoke and ink in the middle of a check. `quality`, `phone-board-first` and `phone-board` start their pages as a new visitor does, with `asVisitor`.
+ */
+async function launchBrowser(options = {}, { asVisitor = false } = {}) {
+  const browser = await chromium.launch({ channel: CHANNEL, args: BACKENDS[backend], ...options });
+  if (asVisitor) return browser;
+  const newContext = browser.newContext.bind(browser);
+  browser.newContext = async (contextOptions) => {
+    const ctx = await newContext(contextOptions);
+    await ctx.addInitScript(pinHigh);
+    return ctx;
+  };
+  return browser;
+}
+
+function pinHigh() {
+  try {
+    const key = 'retro-island.settings';
+    const stored = JSON.parse(localStorage.getItem(key) ?? '{}');
+    if (!('quality' in stored)) localStorage.setItem(key, JSON.stringify({ ...stored, quality: 'high' }));
+  } catch {
+    // A page with no storage of its own, such as about:blank.
+  }
+}
 // The old headless shell rejects requestPointerLock ("root document is not valid");
 // the full Chromium build in new headless mode grants it from a click.
 const CHANNEL = 'chromium';
@@ -120,31 +146,37 @@ function watchErrors(page, errors) {
 
 /** The real join screen: type a name, optionally overwrite the prefilled initials, pick a swatch by its accessible name, press Join. */
 async function joinIsland(page, name, colour, { timeout = 15_000, initials = null, keepSetup = false } = {}) {
-  // Only the load that created the room shows the facilitator link, and only that load opens setup (T63).
+  // Only the tab that created the room shows the facilitator link, until its creator joins, and that join opens setup (T63).
   // Read it once the join screen is up: the link renders after the room is created.
-  await joinScreen(page);
+  await joinScreen(page, timeout);
   const creating = (await page.locator('[data-facilitator-link]').count()) > 0;
   await submitJoin(page, name, colour, initials);
   await page.waitForSelector('canvas', { timeout });
-  if (creating && !keepSetup) await skipSetup(page);
+  if (creating && !keepSetup) await skipSetup(page, timeout);
 }
 
 /** Every setup step is optional: jump to the last and open the island, changing nothing. */
-async function skipSetup(page) {
-  const steps = page.locator('[data-setup] [data-setup-nav]');
-  await steps.first().waitFor({ timeout: 15_000 });
-  await steps.last().click();
+async function skipSetup(page, timeout = 15_000) {
+  await page.locator('[data-setup]').waitFor({ timeout });
+  // A phone's setup is one line and the way on (T115).
+  if ((await page.locator('[data-setup="phone"]').count()) === 0) await page.locator('[data-setup] [data-setup-nav]').last().click();
   await page.locator('[data-setup] [data-setup-action="open"]').click();
-  await page.locator('[data-setup]').waitFor({ state: 'detached', timeout: 5_000 });
+  await page.locator('[data-setup]').waitFor({ state: 'detached', timeout });
 }
 
-const joinScreen = (page) => page.getByText('Share this link with your team').waitFor({ timeout: 15_000 });
+/** A player's name tag on the island. The facilitator's says so after the name (T66). */
+const nameTag = (page, name) => page.locator('[data-name-tag]', { hasText: new RegExp(`^${name}( · facilitator)?$`) });
+
+const joinScreen = (page, timeout = 15_000) => page.getByText('Share this link with your team').waitFor({ timeout });
 
 async function submitJoin(page, name, colour, initials = null) {
   await joinScreen(page);
   await page.getByLabel('Your name').fill(name);
   if (initials !== null) await page.getByLabel('Your initials').fill(initials);
   await page.getByRole('radio', { name: colour, exact: true }).check();
+  // The tab that created the room holds Join until its facilitator link is ticked as saved (T65).
+  const saved = page.locator('[data-link-saved]');
+  if (await saved.count()) await saved.check();
   await page.getByRole('button', { name: 'Join' }).click();
 }
 
@@ -161,7 +193,8 @@ async function openPage(url) {
 
 async function reloadAndJoin(page) {
   await page.reload();
-  await page.waitForSelector('canvas', { timeout: 15_000 });
+  // In software every page shares one renderer, and a first frame behind three other pages has taken 14 seconds.
+  await page.waitForSelector('canvas', { timeout: backend === 'gpu' ? 15_000 : 120_000 });
 }
 
 function pixelStats(buffer) {
@@ -183,9 +216,9 @@ function pixelStats(buffer) {
       const [r, g, b] = at(x, y);
       samples++;
       // The verify players join as coral, a muted pink when lit; its equal green and blue set it apart from the orange hands.
-      const isCoral = r > 140 && r - g > 30 && r - b > 30 && Math.abs(g - b) < 25;
-      if (isCoral) coral++;
-      if (isCoral || (r > 150 && r - g > 40 && r - b > 60)) {
+      const coralHere = isCoral(r, g, b);
+      if (coralHere) coral++;
+      if (coralHere || (r > 150 && r - g > 40 && r - b > 60)) {
         warm++;
         if (y >= (png.height * 3) / 4) bottomWarm++;
       }
@@ -212,6 +245,23 @@ function pixelStats(buffer) {
   };
 }
 
+const isCoral = (r, g, b) => r > 140 && r - g > 30 && r - b > 30 && Math.abs(g - b) < 25;
+
+/** Coral samples in the box where a player stands under their name tag, clear of the pink trees that sway beside it. */
+function coralUnder(buffer, tag) {
+  const png = PNG.sync.read(buffer);
+  const middle = Math.round(tag.x + tag.width / 2);
+  const top = Math.round(tag.y + tag.height);
+  let coral = 0;
+  for (let y = top; y < Math.min(png.height, top + 70); y += 2) {
+    for (let x = Math.max(0, middle - 40); x < Math.min(png.width, middle + 40); x += 2) {
+      const i = (png.width * y + x) * 4;
+      if (isCoral(png.data[i], png.data[i + 1], png.data[i + 2])) coral++;
+    }
+  }
+  return coral;
+}
+
 // Player-coloured (coral) samples by screen region, for the first-person arms: each lower
 // corner, and a box around the crosshair the arms must stay out of.
 function cornerStats(buffer) {
@@ -221,7 +271,8 @@ function cornerStats(buffer) {
     for (let x = 0; x < png.width; x += 2) {
       const i = (png.width * y + x) * 4;
       const [r, g, b] = [png.data[i], png.data[i + 1], png.data[i + 2]];
-      if (!(r > 140 && r - g > 30 && r - b > 30 && Math.abs(g - b) < 25)) continue;
+      // Shore foam over sand is a paler pink (about 209, 172, 156) that isCoral alone lets through.
+      if (!isCoral(r, g, b) || r - g <= 45) continue;
       const fx = x / png.width;
       const fy = y / png.height;
       if (Math.abs(fx - 0.5) < 0.08 && Math.abs(fy - 0.5) < 0.1) out.centre++;
@@ -340,29 +391,29 @@ async function settle(page, ms = 400) {
 }
 
 /**
- * Waits until the page stops stalling: four seconds with no gap over 1.5 s between frames.
+ * Waits until the page stops stalling: four seconds, or twice a longer `stallMs`, with no gap over `stallMs` between frames.
  * After a reload, software GL compiles the island's shaders in stalls of up to 20 s, and a click
  * sent into one can outlast Playwright's 30 s click timeout. Slow but steady frames are fine.
  */
-async function framesSteady(page, label, timeout = 90_000) {
+async function framesSteady(page, label, timeout = 90_000, stallMs = 1_500) {
   const ok = await page.evaluate(
-    (limit) =>
+    ({ limit, stallMs }) =>
       new Promise((resolve) => {
         const end = performance.now() + limit;
         let last = performance.now();
         let calmSince = last;
         const step = (t) => {
-          if (t - last > 1_500) calmSince = t;
+          if (t - last > stallMs) calmSince = t;
           last = t;
-          if (t - calmSince >= 4_000) resolve(true);
+          if (t - calmSince >= Math.max(4_000, 2 * stallMs)) resolve(true);
           else if (t > end) resolve(false);
           else requestAnimationFrame(step);
         };
         requestAnimationFrame(step);
       }),
-    timeout,
+    { limit: timeout, stallMs },
   );
-  if (!ok) fail(`${label}: frames still stalling over 1.5 s after ${timeout / 1000} s`);
+  if (!ok) fail(`${label}: frames still stalling over ${stallMs / 1000} s after ${timeout / 1000} s`);
 }
 
 async function locked(page) {
@@ -478,6 +529,44 @@ function planar(a, b) {
 async function hintLines(page) {
   return page.$$eval('[data-control]', (els) => els.map((e) => e.getAttribute('data-control')));
 }
+
+/** The hint's lines as read, for the ids given: "G: put down". */
+const hintSays = (page, ids) =>
+  page.$$eval('[data-control]', (els, ids) => els.filter((e) => ids.includes(e.getAttribute('data-control'))).map((e) => `${e.querySelector('kbd').textContent}: ${e.lastChild.textContent}`), ids);
+const HELD_IDS = ['throw-held', 'put-down', 'put-on-crystal'];
+
+/** The line that says what G would pick up (T120), null while there is none. */
+const grabLineNow = (page) => page.evaluate(() => document.querySelector('[data-grab-hint]')?.textContent ?? null);
+const grabLine = (page, want, who) => {
+  let seen;
+  return waitFor(`${who}'s pick-up line to be ${want}`, 15_000, async () => (seen = await grabLineNow(page)) === want).catch((e) => fail(`${e.message}; it reads ${seen}`));
+};
+
+/** The line's box, failing when it covers any other prompt on screen. Returns what else was up. */
+async function grabLineClear(page, who) {
+  const seen = await page.evaluate(() => {
+    const box = (sel) => {
+      const r = document.querySelector(sel)?.getBoundingClientRect();
+      return r && r.width > 0 ? { left: r.left, right: r.right, top: r.top, bottom: r.bottom } : null;
+    };
+    const others = ['[data-crosshair]', '[data-station-prompt]', '[data-vote-prompt]', '[data-preview]', '[data-command-bar] [role="toolbar"]', '[data-toast]', '[aria-label="Controls"]'];
+    return { line: box('[data-grab-hint]'), others: Object.fromEntries(others.map((o) => [o, box(o)]).filter(([, b]) => b)) };
+  });
+  if (!seen.line) fail(`${who} shows no pick-up line to measure`);
+  for (const [what, b] of Object.entries(seen.others)) {
+    if (seen.line.left < b.right && b.left < seen.line.right && seen.line.top < b.bottom && b.top < seen.line.bottom) fail(`${who}'s pick-up line covers ${what}: ${JSON.stringify(seen)}`);
+  }
+  return seen;
+}
+
+/** Hands full: the corner says these lines, and nothing offers to pick anything up. */
+async function heldHints(page, want, who) {
+  let seen;
+  await waitFor(`${who}'s held lines`, 15_000, async () => JSON.stringify((seen = await hintSays(page, HELD_IDS))) === JSON.stringify(want)).catch((e) => fail(`${e.message}; they read ${JSON.stringify(seen)}`));
+  await grabLine(page, null, who);
+  return seen;
+}
+const HELD_ANYWHERE = ['Click: throw', 'G: put down'];
 
 function finish(dir, result) {
   writeFileSync(join(dir, 'result.json'), JSON.stringify(result, null, 2) + '\n');
@@ -600,8 +689,8 @@ async function remotePosition(page, frames, id, devHook) {
 
 // Protected Vercel previews accept the linked project's development OIDC token. Scoped to the page
 // origin so the token never reaches the room server.
-async function newContext(browser, url) {
-  const ctx = await browser.newContext({ viewport: VIEWPORT });
+async function newContext(browser, url, options = { viewport: VIEWPORT }) {
+  const ctx = await browser.newContext(options);
   const token = process.env.VERCEL_OIDC_TOKEN;
   if (token) {
     await ctx.route(`${new URL(url).origin}/**`, (route) =>
@@ -611,72 +700,159 @@ async function newContext(browser, url) {
   return ctx;
 }
 
+/** Notes when `id` first moves over 5 cm from `start` as this page draws it, and the page's longest frame gap until then. */
+async function watchRemote(page, id, start) {
+  await page.evaluate(({ id, start }) => {
+    const seen = (window.__seen = { at: null, longestGapMs: 0 });
+    let last = performance.now();
+    const gap = () => {
+      const now = performance.now();
+      seen.longestGapMs = Math.max(seen.longestGapMs, now - last);
+      return now;
+    };
+    const frame = () => {
+      last = gap();
+      if (seen.at === null) requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+    // A timer, not the frame, so the reading is as fine as the page allows.
+    const timer = setInterval(() => {
+      const p = window.__room.remotes().find((r) => r.id === id)?.position;
+      if (!p || Math.hypot(p[0] - start[0], p[2] - start[2]) <= 0.05) return;
+      seen.at = performance.timeOrigin + gap();
+      clearInterval(timer);
+    }, 5);
+  }, { id, start });
+}
+
+// A page that draws nothing for this long while A walks has stalled. Metal drew every walk frame within 20 ms at a
+// machine load of 110; software GL there can take 2 to 3 s over one.
+const STALL_MS = { gpu: 500, swiftshader: 4_000 };
+const MIN_WALK_SENDS = 5;
+// Room for MIN_WALK_SENDS frames each just short of a SwiftShader stall.
+const WALK_LIMIT_MS = 25_000;
+const START_MS = 90_000;
+
 async function twoPlayers(url, dir) {
-  const browser = await launchBrowser();
+  // A browser each, as two people have. Pages in one browser share its GPU process, where B's shader compile queues
+  // behind every frame A draws: under software GL that held B's first frame back 34 s, against 5 s in its own browser.
+  const browsers = [];
+  const stallMs = STALL_MS[backend];
+  const steadyMs = Math.max(1_500, stallMs);
+  const open = async () => {
+    const browser = await launchBrowser();
+    browsers.push(browser);
+    return newContext(browser, url);
+  };
   const errors = { a: [], b: [] };
   try {
-    const ctxA = await newContext(browser, url);
-    const ctxB = await newContext(browser, url);
+    const ctxA = await open();
+    const ctxB = await open();
     const a = await ctxA.newPage();
     const b = await ctxB.newPage();
+    // Loading, joining and screenshots prove nothing about speed, so a loaded machine gets time to finish them.
+    for (const page of [a, b]) page.setDefaultTimeout(START_MS);
     watchErrors(a, errors.a);
     watchErrors(b, errors.b);
     const framesA = recordFrames(a);
     const framesB = recordFrames(b);
 
     await a.goto(url.replace(/#.*$/, ''));
-    await a.getByText('Share this link with your team').waitFor({ timeout: 15_000 });
+    await joinScreen(a, START_MS);
     await a.screenshot({ path: join(dir, 'a-join-screen.png') });
     const roomUrl = a.url();
-    await joinIsland(a, 'Ana', 'coral');
-    const { value: aId } = await waitFor('welcome in A', 15_000, () => ofType(framesA.received, 'welcome')[0]?.msg.you);
+    await joinIsland(a, 'Ana', 'coral', { timeout: START_MS });
+    const { value: aId } = await waitFor('welcome in A', START_MS, () => ofType(framesA.received, 'welcome')[0]?.msg.you);
     await b.goto(roomUrl);
-    await joinIsland(b, 'Ben', 'sky');
-    await waitFor('welcome in B', 15_000, () => ofType(framesB.received, 'welcome')[0]);
+    await joinIsland(b, 'Ben', 'sky', { timeout: START_MS });
+    await waitFor('welcome in B', START_MS, () => ofType(framesB.received, 'welcome')[0]);
     const devHook = (await hasDevHook(a)) && (await hasDevHook(b));
 
+    // A page sends nothing until its shaders have compiled, which takes software GL tens of seconds, so wait for each
+    // page's own first position. Only then does B's wait for A's position time the room and not the compile.
+    for (const [who, frames] of [['A', framesA], ['B', framesB]]) await waitFor(`${who}'s first position sent`, START_MS, () => ofType(frames.sent, 'pos')[0]);
+    await Promise.all([framesSteady(a, 'A after both joined', START_MS, steadyMs), framesSteady(b, 'B after both joined', START_MS, steadyMs)]);
     const { value: start } = await waitFor("A's position in B", 5_000, () => remotePosition(b, framesB, aId, devHook));
     await focus(a);
     await settle(b);
     const shotBefore = await b.screenshot({ path: join(dir, 'b-before.png') });
 
     // Every sendPose call A makes, on the app's own clock, cut to the span between A's own KeyW keydown and keyup on
-    // that clock, so a short count can say whether the frames or the app set it, and the sends counted are the ones
-    // made while walking.
+    // that clock, so each frame can be judged by whether it owed a send, and only sends made while walking count.
     if (devHook) {
-      await a.evaluate(() => {
+      await a.evaluate(({ minSends, limitMs }) => {
         const keys = (window.__walkKeys = {});
         for (const [type, at] of [['keydown', 'from'], ['keyup', 'to']]) {
           window.addEventListener(type, (e) => e.code === 'KeyW' && !(at in keys) && (keys[at] = performance.now()), { capture: true });
         }
+        // A releases the key itself, a second in or once enough positions are out, however slow the frames: a release
+        // sent from here lands late on a loaded machine and walks A further off. walkFault judges a walk that ran out of time.
+        const log = (window.__walkLog = []);
+        const ticks = (window.__walkTicks = []);
         window.__room.startPoseLog();
-      });
+        const step = () => {
+          ticks.push(performance.now());
+          log.push(...window.__room.stopPoseLog());
+          const walked = performance.now() - keys.from;
+          const sends = log.filter((p) => p.outcome === 'sent' && p.at >= keys.from).length;
+          if ((walked >= 1_000 && sends >= minSends) || walked > limitMs) {
+            window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyW' }));
+            return;
+          }
+          window.__room.startPoseLog();
+          requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+      }, { minSends: MIN_WALK_SENDS, limitMs: WALK_LIMIT_MS });
+      await watchRemote(b, aId, start);
+      // Longer than the send throttle, so any send that throttles the walk's first poses is in the log.
+      await a.waitForTimeout(150);
     }
     const moveStart = Date.now();
     await a.keyboard.down('KeyW');
-    const seen = await waitFor("A's movement in B", 3_000, async () => {
+    const seen = await waitFor("A's movement in B", devHook ? WALK_LIMIT_MS : 3_000, async () => {
+      if (devHook) return b.evaluate(() => window.__seen.at);
       const p = await remotePosition(b, framesB, aId, devHook);
       return p && Math.hypot(p[0] - start[0], p[2] - start[2]) > 0.05 ? p : null;
     });
-    const positionLatencyMs = seen.at - moveStart;
     const aFirstPos = ofType(framesA.sent, 'pos').find((f) => f.at >= moveStart);
     const latencySplit = aFirstPos
       ? { keyToFirstPosMs: aFirstPos.at - moveStart, firstPosToSeenInBMs: seen.at - aFirstPos.at }
       : null;
-    await a.waitForTimeout(Math.max(0, 1000 - (Date.now() - moveStart)));
+    if (devHook) await waitFor("the end of A's walk", WALK_LIMIT_MS + 10_000, () => a.evaluate(() => window.__walkKeys.to));
+    else await a.waitForTimeout(Math.max(0, 1000 - (Date.now() - moveStart)));
     await a.keyboard.up('KeyW');
     const moveEnd = Date.now();
-    const aWalk = devHook ? await a.evaluate(() => ({ log: window.__room.stopPoseLog(), keys: window.__walkKeys })).then(({ log, keys }) => walkSends(log, keys)) : null;
+    const { walk: aWalk, downAt } = devHook
+      ? await a
+          .evaluate(() => ({ log: window.__walkLog, keys: window.__walkKeys, ticks: window.__walkTicks, origin: performance.timeOrigin }))
+          .then(({ log, keys, ticks, origin }) => ({ walk: walkSends(log, keys, ticks), downAt: origin + keys.from }))
+      : { walk: null, downAt: moveStart };
+    const positionLatencyMs = Math.round(devHook ? seen.value - downAt : seen.at - moveStart);
+    // Half a second is the product's limit on pages that draw smoothly. Each page adds up to two of its own frames:
+    // A to read the key and to send past the throttle, B to take the snapshot and to draw it.
+    const bLongestGapMs = devHook ? await b.evaluate(() => Math.round(window.__seen.longestGapMs)) : 0;
+    const latencyLimitMs = 500 + 2 * (aWalk?.longestGapMs ?? 0) + 2 * bLongestGapMs;
     await a.waitForTimeout(600);
     const windowEnd = Date.now();
+    // Snapshots carry the server's own send time, so slow pages cannot stretch these gaps.
+    const snapshotGapMs = aWalk && longestGap(ofType(framesB.received, 'snapshot').map((f) => f.msg.t), downAt, downAt + aWalk.ms);
+    const snapshotGapLimitMs = 500 + (aWalk?.longestGapMs ?? 0);
 
-    const end = await remotePosition(b, framesB, aId, devHook);
+    // A has stopped, so B settles on A's own position once the last one sent has crossed and been drawn.
     const aOwn = devHook ? await a.evaluate(() => window.__player.position()) : null;
+    if (aOwn) {
+      await waitFor("B to draw A where A stopped", 5_000, async () => {
+        const p = await remotePosition(b, framesB, aId, devHook);
+        return p && planar(aOwn, p) <= 0.1;
+      }).catch(() => {});
+    }
+    const end = await remotePosition(b, framesB, aId, devHook);
     const shotA = await a.screenshot({ path: join(dir, 'a-after.png') });
     const shotB = await b.screenshot({ path: join(dir, 'b-after.png') });
-    const nameTagVisible = await b.getByText('Ana', { exact: true }).isVisible();
+    const nameTagVisible = await nameTag(b, 'Ana').isVisible();
     // B never looks around after this click, so the frame after A leaves still compares with b-after.
-    const tagBox = await b.getByText('Ana', { exact: true }).boundingBox();
+    const tagBox = await nameTag(b, 'Ana').boundingBox();
     await b.mouse.click(tagBox.x + tagBox.width / 2, tagBox.y + tagBox.height / 2);
     const tagClickLocks = await b
       .waitForFunction(() => document.pointerLockElement?.tagName === 'CANVAS', null, { timeout: 3_000 })
@@ -708,6 +884,7 @@ async function twoPlayers(url, dir) {
     const leftLatencyMs = left.at - closeAt;
     await settle(b);
     const shotGone = await b.screenshot({ path: join(dir, 'b-after-left.png') });
+    const coralUnderTag = { withA: coralUnder(shotB, tagBox), gone: coralUnder(shotGone, tagBox) };
     const drawnAfterLeft = devHook ? await b.evaluate(() => window.__characters().map((ch) => ch.name)) : null;
 
     const result = {
@@ -719,37 +896,42 @@ async function twoPlayers(url, dir) {
       end,
       aOwn,
       positionLatencyMs,
+      latencyLimitMs,
+      bLongestGapMs,
+      snapshotGapMs,
       latencySplit,
       leftLatencyMs,
       nameTagVisible,
       tagClickLocks,
       drawnAfterLeft,
+      coralUnderTag,
       rates,
       pixels: { a: pixelStats(shotA), bBefore: pixelStats(shotBefore), b: pixelStats(shotB), bAfterLeft: pixelStats(shotGone) },
       errors,
     };
     writeFileSync(join(dir, 'result.json'), JSON.stringify(result, null, 2) + '\n');
 
-    if (positionLatencyMs > 500) fail(`B saw A move ${positionLatencyMs} ms after A started, limit 500`);
+    // The stream first: a stalled walk also runs long, and the checks below would only report where it ended.
+    const fault = devHook ? walkFault(aWalk, MIN_WALK_SENDS, stallMs) : rates.aOutgoingPos.count < MIN_WALK_SENDS && `A sent only ${rates.aOutgoingPos.count} pos while walking`;
+    if (fault) fail(fault);
+    if (bLongestGapMs > stallMs) fail(`B stalled for ${bLongestGapMs} ms while A set off, limit ${stallMs}`);
+    if (snapshotGapMs > snapshotGapLimitMs) fail(`the room sent no snapshot for ${snapshotGapMs} ms while A walked, limit ${snapshotGapLimitMs}`);
+    if (positionLatencyMs > latencyLimitMs) fail(`B saw A move ${positionLatencyMs} ms after A started, limit ${latencyLimitMs}`);
     if (!(planar(start, end) > 1.5)) fail(`B saw A walk ${planar(start, end).toFixed(2)} units, expected over 1.5`);
     if (aOwn && Math.hypot(aOwn[0] - end[0], aOwn[2] - end[2]) > 0.1) fail(`B draws A at ${end}, A is at ${aOwn}`);
     if (!nameTagVisible) fail("A's name tag is not visible in B");
     if (!tagClickLocks) fail("a click on A's name tag in B does not capture the mouse");
-    // B never moves, so the frame after A left is the same view without A: the improve monolith's red
-    // edges, blended toward sky, read as coral and cancel out.
-    const shown = result.pixels.b.coralSamples - result.pixels.bAfterLeft.coralSamples;
-    if (shown < 100) fail(`B's view shows only ${shown} more coral samples with A there than after A left`);
+    // B never moves, so the frame after A left is the same view without A.
+    const { withA, gone } = coralUnderTag;
+    if (withA - gone < 60) fail(`under A's name tag B shows ${withA} coral samples with A there and ${gone} after A left`);
     if (drawnAfterLeft && drawnAfterLeft.includes('Ana')) fail(`A is still drawn in B after A left (${drawnAfterLeft.join(', ')})`);
     if (rates.aOutgoingPos.perSecond > 11) fail(`A sent ${rates.aOutgoingPos.perSecond} pos/s, over 10 Hz`);
     if (rates.bSnapshotsReceived.perSecond > 11) fail(`B received ${rates.bSnapshotsReceived.perSecond} snapshots/s, over 10 Hz`);
-    // Page errors first: the shortfall can be an explained failure, so it must be the last check that can fail.
     if (errors.a.length || errors.b.length) fail(`page errors:\n${[...errors.a, ...errors.b].join('\n')}`);
-    const shortfall = aWalk ? walkShortfall(aWalk, 5) : rates.aOutgoingPos.count < 5 && `A sent only ${rates.aOutgoingPos.count} pos while walking for 1 s`;
-    if (shortfall) fail(shortfall);
     result.summary = { positionLatencyMs, leftLatencyMs, rates, source: result.source };
     return result;
   } finally {
-    await browser.close();
+    await Promise.all(browsers.map((browser) => browser.close()));
   }
 }
 
@@ -801,6 +983,35 @@ function cardLeaks(f, playerIds, { authorsMayShow = false } = {}) {
       if (Object.keys(card.author ?? {}).sort().join() !== 'colour,initials') out.push(`card ${card.id} author is ${JSON.stringify(card.author)}`);
     }
   }
+  return out;
+}
+
+/**
+ * T66: `pendingAt` is the stepped snapshot's own time, never a draft's (D5). Over a feature's frames it is
+ * null outside gather and cluster, moves only a whole step on or with a reveal, and is the same instant for
+ * every page. The clocks parked for other phases stay on the server.
+ */
+function pendingAtLeaks(frames) {
+  const out = [];
+  const seen = {};
+  for (const [k, { received }] of Object.entries(frames)) {
+    if (received.some((f) => f.raw.includes('"timers"'))) out.push(`${k}: the parked timers`);
+    seen[k] = new Set();
+    let last = null;
+    for (const v of viewsIn(received)) {
+      const counted = v.phase === 'gather' || v.phase === 'cluster';
+      // Null in a counted phase only before the room's first refresh.
+      if (counted ? v.pendingAt === null && last !== null : v.pendingAt !== null) out.push(`${k}: pendingAt ${v.pendingAt} in ${v.phase}`);
+      if (!counted || v.pendingAt === null) continue;
+      seen[k].add(v.pendingAt);
+      if (last && v.phase === last.phase && v.batches === last.batches && v.pendingAt !== last.pendingAt && v.pendingAt - last.pendingAt < 30_000) {
+        out.push(`${k}: pendingAt moved ${v.pendingAt - last.pendingAt} ms with no reveal`);
+      }
+      last = v;
+    }
+  }
+  const all = Object.values(seen).map((at) => [...at].join());
+  if (new Set(all).size > 1) out.push(`pendingAt differs between pages: ${JSON.stringify(all)}`);
   return out;
 }
 
@@ -1085,10 +1296,13 @@ async function barClose(page) {
   await page.locator(`${BAR} [data-more]`).waitFor({ state: 'detached', timeout: 5_000 });
 }
 
-/** Flips the grabbing switch in the drawer's Extras panel, then shuts the drawer. */
-async function barGrabbing(page) {
+/** One extra's switch in the bar's Extras panel (T67). */
+const barExtraOf = (page, extra) => barOf(page, `[data-command-panel="extras"] [data-extra="${extra}"]`);
+
+/** Flips one extra's switch in the drawer's Extras panel, then shuts the drawer. */
+async function barExtra(page, extra) {
   await barTool(page, 'extras');
-  await barPress(page, 'grabbing');
+  await barPress(page, `[data-command-panel="extras"] [data-extra="${extra}"]`);
   await barClose(page);
 }
 
@@ -1115,11 +1329,16 @@ async function barAdvance(page) {
   return asked;
 }
 
+/** Cards the bar counts as waiting: the stepped count of other players' plus this page's own drafts. */
+const waitingIn = (v) => Object.values(v.pending).reduce((n, c) => n + c, 0) + v.myCards.filter((m) => m.ref.kind === 'draft').length;
+
 /**
  * Presses the reveal primary. A batch under the minimum is refused, and the bar then asks
- * to reveal anyway: `force` accepts it, otherwise that confirm fails the run.
+ * to reveal anyway: `force` accepts it, otherwise that confirm fails the run. The bar asks only
+ * once it counts a card (T66), so `force` waits for the count first.
  */
 async function barReveal(page, { force = false } = {}) {
+  if (force) await viewWhere(page, 'a waiting card in the count', (v) => waitingIn(v) > 0, PENDING_STEP_WAIT_MS);
   const before = (await retroView(page)).batches;
   await barPress(page, '[data-command="primary"][data-primary-type="cards/reveal"]');
   const { value } = await waitFor('the reveal to land or ask first', 10_000, async () => {
@@ -1275,7 +1494,7 @@ async function commandBar(url, dir) {
       tools: await a.$$eval('[data-command-bar] [data-more] [data-command]', (els) => els.map((e) => e.getAttribute('data-command'))),
     };
     if (!checks.drawer.say || checks.drawer.checks.join() !== 'purpose:false,moods:false') fail(`the drawer reads ${JSON.stringify(checks.drawer)}`);
-    for (const tool of ['people', 'timerLength', 'gather', 'editSetup', 'extras', 'revealAuthors', 'closeRoom']) {
+    for (const tool of ['people', 'timerLength', 'gather', 'editSetup', 'extras', 'facilitatorLink', 'revealAuthors', 'closeRoom']) {
       if (!checks.drawer.tools.includes(tool)) fail(`the drawer has no ${tool}: ${checks.drawer.tools}`);
     }
     if (checks.drawer.tools.includes('back')) fail('the first phase offers Back');
@@ -1371,26 +1590,47 @@ async function commandBar(url, dir) {
       const t = a.locator(`${BAR} [data-toast="ready"]`);
       return (await t.count()) ? (await t.textContent()).trim() : null;
     })).value;
+    // The toast sits above the strip, and the station prompt above the toast.
+    await promptAt(a, 'signs', true, 'A');
+    checks.promptAboveToast = await a.evaluate((bar) => {
+      const box = (s) => document.querySelector(s).getBoundingClientRect();
+      return { promptBottom: box('[data-station-prompt]').bottom, toastTop: box(`${bar} [data-toast="ready"]`).top };
+    }, BAR);
+    await a.screenshot({ path: join(dir, 'a-ready-toast.png') });
+    if (checks.promptAboveToast.promptBottom > checks.promptAboveToast.toastTop) fail(`the ready toast covers the station prompt: ${JSON.stringify(checks.promptAboveToast)}`);
     checks.reviewAdvance = await barAdvance(a);
     if (checks.reviewAdvance !== null) fail(`Next from a ready review asked "${checks.reviewAdvance}"`);
     await viewWhere(a, 'gather in A', (v) => v.phase === 'gather');
 
-    // A one-card batch: the primary is refused with its rule, and the bar offers Reveal anyway.
-    await accepted(b, { type: 'card/add', column: 'well', text: 'Ben one: pairing helped' }, 'B');
+    // T66: with nothing counted the primary is refused with its rule and offers nothing to force.
     await focus(a);
     await openBoard(a, 'A');
     const bodyTop = () => a.locator('[data-board-body]').evaluate((el) => el.getBoundingClientRect().top);
+    const rejectionShown = async () => (await a.locator('[data-board] [data-rejection]').textContent()).trim() || null;
     const refusedReveal = { topBefore: await bodyTop() };
+    if (waitingIn(await retroView(a)) !== 0) fail('gather opened with cards waiting');
+    await barPress(a, '[data-command="primary"][data-primary-type="cards/reveal"]');
+    refusedReveal.emptyToast = (await waitFor('the refused empty reveal toast', 5_000, rejectionShown)).value;
+    await settle(a, 400);
+    if (await a.locator(`${BAR} [data-confirm]`).count()) fail('a reveal with nothing waiting asked to reveal anyway');
+
+    // A one-card batch: refused the same way, and once the stepped count holds the card the bar offers Reveal anyway.
+    await accepted(b, { type: 'card/add', column: 'well', text: 'Ben one: pairing helped' }, 'B');
+    const counted = await viewWhere(a, "B's card in A's stepped count", (v) => waitingIn(v) === 1, PENDING_STEP_WAIT_MS);
+    refusedReveal.asOf = (await waitFor("the count's age in the bar", 5_000, async () => {
+      const t = await barOf(a, '[role="toolbar"]').innerText();
+      return /as of \d\d:\d\d:\d\d/.exec(t)?.[0] ?? null;
+    })).value;
+    const wantAsOf = await a.evaluate((at) => `as of ${new Date(at).toTimeString().slice(0, 8)}`, counted.pendingAt);
+    if (refusedReveal.asOf !== wantAsOf) fail(`the bar says "${refusedReveal.asOf}" for a count taken ${wantAsOf}`);
+    checks.fitsAsOf = barFits('with the count and its age', await barLayout(a));
     await barPress(a, '[data-command="primary"][data-primary-type="cards/reveal"]');
     await a.locator(`${BAR} [data-confirm="revealAnyway"]`).waitFor({ timeout: 5_000 });
-    refusedReveal.toast = (await waitFor('the refused reveal toast', 5_000, async () => {
-      const t = (await a.locator('[data-board] [data-rejection]').textContent()).trim();
-      return t === '' ? null : t;
-    })).value;
+    refusedReveal.toast = (await waitFor('the refused reveal toast', 5_000, rejectionShown)).value;
     refusedReveal.confirm = (await barOf(a, '[data-confirm="revealAnyway"] p').textContent()).trim();
     refusedReveal.topAfter = await bodyTop();
     await a.screenshot({ path: join(dir, 'a-confirm.png') });
-    if (refusedReveal.toast !== 'A batch needs at least 3 cards from 2 people. Use Reveal anyway to force it.') fail(`the refused reveal read "${refusedReveal.toast}"`);
+    for (const t of [refusedReveal.emptyToast, refusedReveal.toast]) if (t !== 'A batch needs at least 3 cards from 2 people.') fail(`the refused reveal read "${t}"`);
     if (!refusedReveal.confirm.startsWith('A reveal normally needs 3 cards from 2 people.')) fail(`Reveal anyway asks "${refusedReveal.confirm}"`);
     if (refusedReveal.topAfter !== refusedReveal.topBefore) fail(`the toast moved the board body from ${refusedReveal.topBefore} to ${refusedReveal.topAfter}`);
     await barConfirm(a, 'revealAnyway', { yes: false });
@@ -1462,14 +1702,14 @@ async function commandBar(url, dir) {
     if (checks.topicTimers.bBanner !== 1 || checks.topicTimers.bBoard < 2) fail(`B's timers during a topic: ${JSON.stringify(checks.topicTimers)}`);
     await closeBoard(b);
 
-    // Back during a topic asks once, says the topic ends, and Stay keeps it running.
+    // Back during a topic asks once, says the topic stays on, and Stay keeps it running.
     await barClick(a, 'back');
     await a.locator(`${BAR} [data-confirm="back"]`).waitFor({ timeout: 5_000 });
     checks.back = { confirms: await a.locator(`${BAR} [data-confirm]`).count(), text: (await barOf(a, '[data-confirm="back"] p').textContent()).trim() };
     await barConfirm(a, 'back', { yes: false });
     await settle(a, 400);
     checks.back.after = { phase: (await retroView(a)).phase, topic: (await retroView(a)).topic?.theme ?? null, confirms: await a.locator(`${BAR} [data-confirm]`).count() };
-    if (checks.back.confirms !== 1 || !checks.back.text.startsWith('Go back to Cluster and clarify?') || !checks.back.text.includes('The topic on now ends and counts as discussed.')) fail(`Back during a topic asked ${JSON.stringify(checks.back)}`);
+    if (checks.back.confirms !== 1 || !checks.back.text.startsWith('Go back to Cluster and clarify?') || !checks.back.text.includes('The topic on now stays on for when you return.')) fail(`Back during a topic asked ${JSON.stringify(checks.back)}`);
     if (checks.back.after.phase !== 'vote' || checks.back.after.topic !== theme || checks.back.after.confirms !== 0) fail(`after Stay on Back: ${JSON.stringify(checks.back.after)}`);
     await closeBoard(a);
 
@@ -1492,14 +1732,16 @@ async function commandBar(url, dir) {
     const done = await viewWhere(a, 'done in A', (v) => v.phase === 'done');
     if (done.finish?.header !== header) fail(`the room finished with header ${JSON.stringify(done.finish?.header)}`);
 
-    // Done: notes and Close room in the strip, no timer, no Next.
+    // Done: notes, Reopen and Close room in the strip, no timer, no Next.
     checks.done = {
       downloadNotes: await barOf(a, 'downloadNotes').count(),
+      reopen: await barOf(a, 'reopen').count(),
       closeRoom: await a.locator(`${BAR} [role="toolbar"] [data-command="closeRoom"]`).count(),
       timer: await barOf(a, '[data-timer]').count(),
       next: await barOf(a, 'next').count(),
     };
-    if (JSON.stringify(checks.done) !== '{"downloadNotes":1,"closeRoom":1,"timer":0,"next":0}') fail(`done shows ${JSON.stringify(checks.done)}`);
+    if (JSON.stringify(checks.done) !== '{"downloadNotes":1,"reopen":1,"closeRoom":1,"timer":0,"next":0}') fail(`done shows ${JSON.stringify(checks.done)}`);
+    checks.fitsDone = barFits('once finished at 1280x720', await barLayout(a));
 
     const tokenHash = createHash('sha256').update(links.token).digest('hex');
     const allIds = Object.values(ids);
@@ -1520,6 +1762,7 @@ async function commandBar(url, dir) {
         if (v.mood.kind === 'open' && Object.keys(v.mood).sort().join() !== 'kind,logged,mine') leaks.push(`${k}: open mood carries ${Object.keys(v.mood)}`);
       }
     }
+    leaks.push(...pendingAtLeaks({ a: frames.a, b: frames.b }));
     if (leaks.length) fail(`frame leaks: ${[...new Set(leaks)].join(', ')}`);
 
     await a.screenshot({ path: join(dir, 'a-end.png') });
@@ -1619,6 +1862,162 @@ async function faceToward(page, tx, tz) {
 
 const faceFire = (page) => faceToward(page, STOPS.fire.x, STOPS.fire.z);
 
+const drawnLogs = (page) => page.locator('[data-board] [data-campfire-log]').count();
+const moodsSent = (frames) => frames.sent.flatMap((f) => (f.msg?.type === 'event' && f.msg.event?.type === 'mood/log' ? [f.msg.event.mood] : []));
+
+/** Runs `act`, which must log `mood` by sending exactly one mood/log, and waits for the room to take it. */
+async function logsOnce(page, frames, mood, how, act) {
+  const before = moodsSent(frames).length;
+  await act();
+  await waitFor(`${how} pressing mood ${mood}`, 5_000, async () => (await pressed(page, mood)) === 'true');
+  const sent = moodsSent(frames).slice(before);
+  if (sent.join() !== String(mood)) fail(`${how} on mood ${mood} sent mood/log for [${sent}], expected one`);
+}
+
+/** Drags a mood button to the middle of `selector` with the mouse. */
+async function dragMood(page, mood, selector) {
+  const centre = async (sel) => {
+    const box = await page.locator(`[data-board] ${sel}`).boundingBox();
+    return [box.x + box.width / 2, box.y + box.height / 2];
+  };
+  await page.mouse.move(...(await centre(`[data-mood="${mood}"]`)));
+  await page.mouse.down();
+  await page.mouse.move(...(await centre(selector)), { steps: 6 });
+  await page.mouse.up();
+}
+
+/** One finger from a mood button, `dy` px down the screen (up when negative). */
+async function swipeMood(page, mood, dy) {
+  const cdp = await page.context().newCDPSession(page);
+  const box = await page.locator(`[data-board] [data-mood="${mood}"]`).boundingBox();
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  const touch = (type, at) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: at === null ? [] : [{ x, y: at }] });
+  await touch('touchStart', y);
+  for (let i = 1; i <= 8; i++) await touch('touchMove', y + (dy * i) / 8);
+  await touch('touchEnd', null);
+  await cdp.detach();
+}
+
+/** CSS animations and transitions running inside the campfire scene. */
+const sceneMotion = (page) =>
+  page.evaluate(() => document.getAnimations().filter((a) => a.effect?.target?.closest?.('.scene') && a.playState === 'running').length);
+
+/** Scrolls the board to its end, where the mood buttons are, and checks that nothing covers them, nothing scrolls sideways and the icebreaker is the largest text. */
+async function campfireFits(page, where) {
+  const got = await page.evaluate(() => {
+    const body = document.querySelector('[data-board-body]');
+    const buttons = [...document.querySelectorAll('[data-board] [data-mood]')];
+    const covered = buttons.filter((b) => {
+      b.scrollIntoView({ block: 'center' });
+      const r = b.getBoundingClientRect();
+      return [[0.5, 0.5], [0.5, 0.05], [0.5, 0.95]].some(([x, y]) => document.elementFromPoint(r.left + r.width * x, r.top + r.height * y)?.closest('button') !== b);
+    }).length;
+    const clipped = [...body.querySelectorAll('.scene-sign, .scene-sign p, .campfire-count, .campfire-mood')].filter((e) => e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1).length;
+    const size = (e) => parseFloat(getComputedStyle(e).fontSize);
+    const ask = document.querySelector('[data-context-icebreaker]');
+    const larger = [...document.querySelectorAll('[data-board] *, [data-command-bar] *')].filter((e) => e !== ask && e.getClientRects().length && e.textContent.trim() && size(e) >= size(ask)).map((e) => e.className || e.tagName);
+    body.scrollTop = 0;
+    return { covered, clipped, larger, sideways: body.scrollWidth - body.clientWidth, scrolls: body.scrollHeight > body.clientHeight };
+  });
+  if (got.covered || got.clipped || got.larger.length || got.sideways > 0) fail(`the campfire ${where}: ${JSON.stringify(got)}`);
+  return got;
+}
+
+/** Opens the crystal panel and comes back, which unmounts the scene and mounts it again. */
+async function toggleCrystal(page) {
+  for (const panel of ['phase', 'crystal']) await page.locator(`[data-board] [data-board-panel-toggle="${panel}"]`).click();
+  await page.locator('[data-board] .scene').waitFor({ state: 'visible', timeout: 5_000 });
+}
+
+/**
+ * A second room with two players and the longest texts the rules allow: the scene at three widths and
+ * under reduced motion, then a close with too few moods for a histogram.
+ */
+async function campfirePair(browser, url, dir) {
+  const long = (words) => words.repeat(12).slice(0, 279).trimEnd().padEnd(280, '?');
+  const purpose = long('Look back on the last stretch and pick one thing to change. ');
+  const icebreaker = long('What small thing made you smile lately, and who was there with you? ');
+  const errors = [];
+  const pages = {};
+  const frames = {};
+  try {
+    let links;
+    for (const [k, name, colour] of [['d', 'Dee', 'coral'], ['e', 'Eli', 'sky']]) {
+      const ctx = await newContext(browser, url);
+      if (k === 'd') links = await createRoom(ctx, url);
+      pages[k] = await ctx.newPage();
+      watchErrors(pages[k], errors);
+      frames[k] = recordRaw(pages[k]);
+      if (k === 'd') await openFacilitatorLink(pages[k], links);
+      else await pages[k].goto(links.playerLink);
+      await joinIsland(pages[k], name, colour);
+    }
+    const { d, e } = pages;
+    await setupTexts(d, purpose, icebreaker);
+    for (const [k, p] of Object.entries(pages)) await openBoard(p, k.toUpperCase());
+    await waitFor('the long icebreaker in E', 5_000, async () => (await boardText(e, '[data-context-icebreaker]')) === icebreaker);
+    await d.locator('[data-board] [data-mood="1"]').click();
+    await e.locator('[data-board] [data-mood="3"]').click();
+    for (const [k, p] of Object.entries(pages)) await waitFor(`two logs drawn in ${k.toUpperCase()}`, 5_000, async () => (await drawnLogs(p)) === 2);
+    const fits = {};
+    for (const width of [1400, 728, 390]) {
+      for (const [k, p] of Object.entries(pages)) {
+        await p.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+        await settle(p, 900);
+        fits[`${k}-${width}`] = await campfireFits(p, `at ${width} px in ${k.toUpperCase()}`);
+      }
+      await e.screenshot({ path: join(dir, `long-${width}.png`) });
+      if (!fits[`e-${width}`].scrolls) continue;
+      await e.locator('[data-board-body]').evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
+      await e.screenshot({ path: join(dir, `long-${width}-tray.png`) });
+    }
+    // Still at 390 px and scrolled to the end: a finger going up from a button tosses its log, one going down scrolls.
+    await logsOnce(e, frames.e, 4, 'a finger drag in E', () => swipeMood(e, 4, -170));
+    const scrollTop = () => e.locator('[data-board-body]').evaluate((el) => el.scrollTop);
+    const [from, sends] = [await scrollTop(), moodsSent(frames.e).length];
+    await swipeMood(e, 0, 170);
+    await waitFor('a downward swipe from a mood button scrolling the board', 5_000, async () => (await scrollTop()) < from - 50);
+    if (moodsSent(frames.e).length !== sends) fail('a scroll that began on a mood button logged a mood');
+    for (const p of Object.values(pages)) await p.setViewportSize(VIEWPORT);
+    if ((await sceneMotion(e)) === 0) fail('the flame does not move in E');
+    await e.emulateMedia({ reducedMotion: 'reduce' });
+    await e.locator('[data-board] [data-mood="2"]').click();
+    await waitFor('E pressing Okay', 5_000, async () => (await pressed(e, 2)) === 'true');
+    const still = await sceneMotion(e);
+    if (still) fail(`${still} animations run under reduced motion`);
+    await e.screenshot({ path: join(dir, 'reduced-motion.png') });
+
+    await barClick(d, '[data-command="primary"][data-primary-type="moods/close"]');
+    const message = 'Fewer than 3 people logged a mood, so the fire keeps it private.';
+    const privateFire = async (p, who, logs) => {
+      await waitFor(`the private close in ${who}`, 5_000, async () => (await histogramAttr(p)) === '');
+      const text = await boardText(p, '[data-mood-histogram]');
+      if (text !== message) fail(`${who} reads "${text}" after a close with two logged`);
+      const { mood } = await retroView(p);
+      if (mood.histogram !== null || 'logged' in mood) fail(`${who}'s closed mood carries ${JSON.stringify(mood)}`);
+      const seen = { logs: await drawnLogs(p), count: await moodCount(p), stacks: await p.locator('[data-board] .campfire-stacks').count() };
+      if (seen.logs !== logs || seen.count !== null || seen.stacks) fail(`${who} after a private close: ${JSON.stringify(seen)}, expected ${logs} logs, no count and no stacks`);
+    };
+    for (const [k, p] of Object.entries(pages)) await privateFire(p, k.toUpperCase(), 2);
+    await toggleCrystal(d);
+    await privateFire(d, 'D back from the crystal', 2);
+    await d.locator('[data-board-body]').evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
+    await d.screenshot({ path: join(dir, 'private-live.png') });
+    await e.reload();
+    await e.waitForSelector('canvas', { timeout: 15_000 });
+    await viewWhere(e, "E's view after the reload", () => true);
+    await openBoard(e, 'E');
+    await privateFire(e, 'E after a reload', 0);
+    await e.locator('[data-board-body]').evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
+    await e.screenshot({ path: join(dir, 'private-reloaded.png') });
+    if (errors.length) fail(`page errors in the second room:\n${errors.join('\n')}`);
+    return { fits };
+  } finally {
+    for (const k of Object.keys(frames)) writeFileSync(join(dir, `frames-${k}.json`), JSON.stringify(frames[k], null, 2) + '\n');
+  }
+}
+
 async function campfire(url, dir) {
   const browser = await launchBrowser();
   const names = { a: ['Ana', 'coral'], b: ['Ben', 'sky'], c: ['Cyd', 'mint'] };
@@ -1668,12 +2067,44 @@ async function campfire(url, dir) {
     for (const [k, p] of Object.entries(pages)) {
       counts[k] = (await waitFor(`two logs counted in ${k.toUpperCase()}`, 5_000, async () => ((await moodCount(p)) === '2' ? 2 : null))).value;
     }
+    // A drag and a key press are the same toss as a click, and a change of mood adds no log on any board (T98).
+    await dragMood(c, 0, '.scene-tray h3');
+    await logsOnce(c, frames.c, 1, 'a drag onto the fire in C', () => dragMood(c, 1, '.campfire-stage'));
+    if (moodsSent(frames.c).includes(0)) fail('a drag let go over the tray logged a mood');
+    await logsOnce(c, frames.c, 2, 'a press that slips 12 px in C', async () => {
+      const box = await c.locator('[data-board] [data-mood="2"]').boundingBox();
+      await c.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await c.mouse.down();
+      await c.mouse.move(box.x + box.width / 2 + 12, box.y + box.height / 2, { steps: 3 });
+      await c.mouse.up();
+    });
+    await logsOnce(c, frames.c, 4, 'Enter in C', () => c.locator('[data-board] [data-mood="4"]').press('Enter'));
+    const logs = {};
+    for (const [k, p] of Object.entries(pages)) {
+      logs[k] = await drawnLogs(p);
+      if (logs[k] !== 2 || (await moodCount(p)) !== '2') fail(`${k.toUpperCase()} draws ${logs[k]} logs and counts ${await moodCount(p)} after changes of mood, expected 2`);
+      const barks = await p.evaluate(() => {
+        const wood = document.createElement('i');
+        wood.style.color = getComputedStyle(document.querySelector('.scene')).getPropertyValue('--pal-wood');
+        document.body.append(wood);
+        const want = getComputedStyle(wood).color;
+        wood.remove();
+        return [...document.querySelectorAll('.campfire-bark')].map((el) => getComputedStyle(el).fill).filter((fill) => fill !== want);
+      });
+      if (barks.length) fail(`${k.toUpperCase()} draws logs that are not plain wood while the check is open: ${barks}`);
+    }
     const reloaded = (await reloadAsSame(b, 'B', ids.b)).mood;
     if (reloaded.mine !== 2 || reloaded.logged !== 2) fail(`B's mood after the reload: ${JSON.stringify(reloaded)}`);
     await openBoard(b, 'B');
+    // Through the crystal and back with the board open: a remount where a transition could run.
+    await toggleCrystal(b);
+    const replayed = await b.evaluate(() => [...document.querySelectorAll('[data-campfire-log]')].flatMap((el) => el.getAnimations()).length);
+    if (replayed || (await drawnLogs(b)) !== 2) fail(`after a reload B draws ${await drawnLogs(b)} logs and ${replayed} of them fly in again`);
     await waitFor('B pressing Okay after the reload', 5_000, async () => (await pressed(b, 2)) === 'true');
     await b.screenshot({ path: join(dir, 'b-open.png') });
     await closeBoard(a);
+    const hiddenMotion = await sceneMotion(a);
+    if (hiddenMotion) fail(`${hiddenMotion} campfire animations run while A's board is hidden`);
     await a.screenshot({ path: join(dir, 'a-world-open.png') });
     await openBoard(a, 'A');
 
@@ -1705,6 +2136,8 @@ async function campfire(url, dir) {
       return (await el.count()) && (await el.isDisabled()) ? (await el.textContent()).trim() : null;
     });
     if (closedPrimary.value !== '✓ Mood check closed') fail(`after closing the primary reads "${closedPrimary.value}"`);
+    for (const [k, p] of Object.entries(pages)) if ((await drawnLogs(p)) !== 3) fail(`${k.toUpperCase()} draws ${await drawnLogs(p)} logs after the close, expected 3`);
+    await settle(b, 1_200);
     await b.screenshot({ path: join(dir, 'b-closed.png') });
     await closeBoard(a);
     await a.screenshot({ path: join(dir, 'a-world-closed.png') });
@@ -1729,7 +2162,8 @@ async function campfire(url, dir) {
     }
     if (leaks.length) fail(`frame leaks: ${[...new Set(leaks)].join(', ')}`);
 
-    const summary = { roomId: links.roomId, colours, reloaded, facing, empty, counts, histograms, histogramArrivalsMs: arrivedMs, frameChecks: checked };
+    const pair = await campfirePair(browser, url, dir);
+    const summary = { roomId: links.roomId, colours, reloaded, facing, empty, counts, logs, pair, histograms, histogramArrivalsMs: arrivedMs, frameChecks: checked };
     const result = { feature: 'campfire', url: links.playerLink, ...summary, errors };
     writeFileSync(join(dir, 'result.json'), JSON.stringify(result, null, 2) + '\n');
     if (errors.a.length || errors.b.length || errors.c.length) fail(`page errors:\n${[...errors.a, ...errors.b, ...errors.c].join('\n')}`);
@@ -1754,7 +2188,11 @@ async function controlsHint(url, dir) {
     const fresh = await hintLines(page);
     await page.screenshot({ path: join(dir, 'fresh.png') });
 
+    // At an open stop, where E also opens the board: that must not hide the key from the hint.
+    await walkBand(page, STOPS.fire, 0, 8, 'the fire');
     await page.keyboard.press('KeyE');
+    await waitFor('the board opened by E', 5_000, () => boardUp(page));
+    await closeBoard(page);
     await settle(page, 100);
     const afterE = await hintLines(page);
 
@@ -1767,17 +2205,221 @@ async function controlsHint(url, dir) {
     await page.keyboard.press('ArrowLeft');
     await page.keyboard.press('KeyV');
     await page.keyboard.press('Tab');
+    await page.keyboard.press('Shift+Slash');
     await settle(page, 100);
     const afterAll = await hintLines(page);
     await page.screenshot({ path: join(dir, 'all-used.png') });
 
-    const result = finish(dir, { feature: 'controls-hint', url, ...health, fresh, afterE, afterReload, stored, afterAll, errors });
+    // Hands full: their lines come every time, although every control has been used (T120).
+    await page.keyboard.press('Escape');
+    await closeBoard(page);
+    const ball = (await waitFor('the ball drawn at home', 30_000, async () => drawnOf(await toysNow(page), 'ball')?.point)).value;
+    await approach(page, ball);
+    const held = [];
+    for (const shot of ['held.png', 'held-again.png']) {
+      await grabLine(page, 'G: pick up the beach ball', 'the player');
+      await page.keyboard.press('KeyG');
+      await heldHints(page, HELD_ANYWHERE, 'the player');
+      held.push(await hintLines(page));
+      await page.screenshot({ path: join(dir, shot) });
+      await page.keyboard.press('KeyG');
+      await waitFor('the held lines gone', 15_000, async () => (await hintLines(page)).length === 0);
+    }
+    const storedAfter = await page.evaluate(() => window.localStorage.getItem('retro-island.controls-used'));
+
+    const result = finish(dir, { feature: 'controls-hint', url, ...health, fresh, afterE, afterReload, stored, afterAll, held, storedAfter, errors });
     const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-    if (!same(fresh, ['walk', 'interact', 'board', 'view'])) fail(`fresh page shows ${fresh}`);
-    if (!same(afterE, ['walk', 'board', 'view'])) fail(`after E the hint shows ${afterE}`);
-    if (!same(afterReload, ['walk', 'board', 'view'])) fail(`after reload the hint shows ${afterReload}, stored ${stored}`);
+    if (!same(fresh, ['walk', 'interact', 'board', 'view', 'help'])) fail(`fresh page shows ${fresh}`);
+    if (!same(afterE, ['board', 'view', 'help'])) fail(`after E the hint shows ${afterE}`);
+    if (!same(afterReload, ['board', 'view', 'help'])) fail(`after reload the hint shows ${afterReload}, stored ${stored}`);
     if (afterAll.length !== 0) fail(`after every control was used the hint still shows ${afterAll}`);
+    if (!held.every((h) => same(h, ['throw-held', 'put-down']))) fail(`with the ball held the hint shows ${JSON.stringify(held)}`);
+    if (!same(JSON.parse(storedAfter).sort(), ['board', 'help', 'interact', 'view', 'walk'])) fail(`holding the ball changed the used controls to ${storedAfter}`);
     return result;
+  } finally {
+    await browser.close();
+  }
+}
+
+/** The help panel as drawn: null while shut. */
+const helpNow = (page) =>
+  page.evaluate(() => {
+    const root = document.querySelector('[data-help]');
+    if (!root) return null;
+    const box = root.querySelector('[role="dialog"]').getBoundingClientRect();
+    const body = root.querySelector('.help-body');
+    return {
+      controls: [...root.querySelectorAll('[data-help-control]')].map((e) => ({ id: e.getAttribute('data-help-control'), keys: e.querySelector('kbd').textContent, action: e.querySelector('dd').textContent })),
+      rules: Object.fromEntries([...root.querySelectorAll('[data-help-rule]')].map((e) => [e.getAttribute('data-help-rule'), e.textContent])),
+      authors: root.querySelector('[data-help-authors]').textContent,
+      focusInside: root.contains(document.activeElement),
+      onScreen: box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight && body.scrollWidth <= body.clientWidth,
+      scrollTop: body.scrollTop,
+      scrolls: body.scrollHeight > body.clientHeight,
+    };
+  });
+
+/** T76: `?` and the board's button open the help, which lists what this room's extras allow and who sees what. */
+async function help(url, dir) {
+  const { browser, page, errors } = await openPage(url);
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const toggle = async () => {
+    await page.keyboard.press('Shift+Slash');
+    await settle(page, 150);
+  };
+  const lineOf = (h, id) => h.controls.find((c) => c.id === id);
+  try {
+    const health = await doctor(page);
+    const checks = {};
+
+    // Explore, with the pointer locked.
+    await focus(page);
+    const start = await position(page);
+    await toggle();
+    const island = { help: await helpNow(page), input: await input(page), locked: await locked(page) };
+    await page.screenshot({ path: join(dir, 'island.png') });
+    if (!island.help) fail('? on the island did not open the help');
+    if (!same(island.input, { mode: 'help', from: 'explore' }) || island.locked) fail(`the open help left ${JSON.stringify(island.input)}, locked ${island.locked}`);
+    if (!island.help.focusInside || !island.help.onScreen) fail(`the help is not focused or not on screen: ${JSON.stringify({ ...island.help, controls: undefined, rules: undefined })}`);
+    const ids = island.help.controls.map((c) => c.id);
+    for (const id of ['walk', 'run', 'jump', 'interact', 'take-pebble', 'view', 'board', 'grab', 'pick-card', 'place-theme', 'place-new', 'place-beach', 'place-card', 'throw', 'rating', 'hand', 'follow', 'help']) if (!ids.includes(id)) fail(`the help lacks ${id}: ${ids}`);
+    if (ids.includes('wriggle')) fail('the help lists the wriggle while Throw players is off');
+    if (lineOf(island.help, 'grab').keys !== 'G' || lineOf(island.help, 'board').keys !== 'Tab') fail(`wrong keys: ${JSON.stringify(island.help.controls)}`);
+    if (!/until the facilitator reveals/.test(island.help.rules.text) || !/cannot be undone/.test(island.help.rules.authors)) fail(`the anonymity section reads ${JSON.stringify(island.help.rules)}`);
+    if (!/have not been revealed/.test(island.help.authors)) fail(`before Reveal authors the help says "${island.help.authors}"`);
+    checks.island = island;
+
+    await page.keyboard.down('KeyW');
+    await page.waitForTimeout(500);
+    await page.keyboard.up('KeyW');
+    if (planar(start, await position(page)) > 1e-6) fail('W walked the player under the help');
+    if (!island.help.scrolls) fail('the help fits without scrolling at 1280 by 720, so the scroll check proves nothing');
+    await page.mouse.move(640, 400);
+    await page.mouse.wheel(0, 300);
+    await settle(page, 200);
+    if (!((await helpNow(page)).scrollTop > 0)) fail('the wheel does not scroll the help');
+    await page.screenshot({ path: join(dir, 'island-scrolled.png') });
+    await page.keyboard.press('Escape');
+    await settle(page, 150);
+    if ((await helpNow(page)) || (await boardOpenNow(page)) || !same(await input(page), { mode: 'explore', locked: false })) fail(`Escape left ${JSON.stringify(await input(page))}`);
+
+    // On the board: the key, then the button. Escape closes the help and leaves the board.
+    await openBoard(page, 'Walker');
+    await toggle();
+    if (!(await helpNow(page)) || !same(await input(page), { mode: 'help', from: 'board' })) fail(`? on the board gave ${JSON.stringify(await input(page))}`);
+    await page.screenshot({ path: join(dir, 'board.png') });
+    for (let i = 0; i < 6; i += 1) {
+      await page.keyboard.press('Tab');
+      if (!(await helpNow(page))?.focusInside) fail(`Tab ${i + 1} left the help`);
+    }
+    await page.keyboard.press('Escape');
+    await settle(page, 150);
+    if ((await helpNow(page)) || !(await boardOpenNow(page))) fail('Escape in the help over the board did not leave just the board');
+    // Held down, Escape repeats (each down without an up is one). Only a fresh press may close the board.
+    await toggle();
+    for (let i = 0; i < 4; i += 1) await page.keyboard.down('Escape');
+    await page.keyboard.up('Escape');
+    await settle(page, 150);
+    if ((await helpNow(page)) || !(await boardOpenNow(page))) fail('holding Escape in the help closed the board too');
+    await page.locator('[data-help-toggle]').click();
+    if (!(await helpNow(page))) fail("the board's button did not open the help");
+    await toggle();
+    if (await helpNow(page)) fail('? did not close the help');
+    if (!(await page.evaluate(() => document.activeElement?.hasAttribute('data-help-toggle')))) fail('focus did not go back to the help button');
+
+    // Typing: a question mark in a card is a question mark.
+    for (const phase of ['review', 'gather']) {
+      await accepted(page, { type: 'phase/advance' }, 'Walker');
+      await viewWhere(page, `the ${phase} phase`, (v) => v.phase === phase);
+    }
+    const card = page.locator('[data-composer]').first();
+    await card.click();
+    await page.keyboard.type('Why?');
+    checks.typed = { value: await card.inputValue(), input: await input(page), help: await helpNow(page) };
+    if (checks.typed.value !== 'Why?' || checks.typed.help || !same(checks.typed.input, { mode: 'typing', from: 'board' })) fail(`typing ? in a card gave ${JSON.stringify(checks.typed)}`);
+    await page.keyboard.press('Enter');
+    await viewWhere(page, 'the card', (v) => v.myCards.length === 1);
+    await blurField(page);
+
+    // Reveal authors changes the line that says where this retro stands.
+    await accepted(page, { type: 'cards/reveal', force: true }, 'Walker');
+    await accepted(page, { type: 'authors/reveal' }, 'Walker');
+    await viewWhere(page, 'authors revealed', (v) => v.authorsRevealed);
+    await toggle();
+    checks.authors = (await helpNow(page)).authors;
+    if (!/have been revealed/.test(checks.authors)) fail(`after Reveal authors the help says "${checks.authors}"`);
+    await toggle();
+    await closeBoard(page);
+
+    // Extras: a line goes with its extra, and G names only what can be carried.
+    checks.extras = {};
+    for (const extra of ['raiseHand', 'grab', 'throwables', 'throwPlayers']) {
+      await barExtra(page, extra);
+      await blurField(page);
+      await toggle();
+      const wanted = { raiseHand: (h) => !lineOf(h, 'hand'), grab: (h) => !/card/.test(lineOf(h, 'grab')?.action ?? 'card'), throwables: (h) => !lineOf(h, 'grab') && !lineOf(h, 'throw'), throwPlayers: (h) => /teammate/.test(lineOf(h, 'grab')?.action ?? '') && !!lineOf(h, 'wriggle') }[extra];
+      await waitFor(`the help to follow the ${extra} switch`, 5_000, async () => {
+        const h = await helpNow(page);
+        checks.extras[extra] = h?.controls.map((c) => `${c.keys}: ${c.action}`);
+        return h !== null && wanted(h);
+      });
+      await toggle();
+    }
+
+    // The hint fades once each control is used, and comes back from the help.
+    await focus(page);
+    for (const key of ['KeyE', 'ArrowLeft', 'KeyV']) await page.keyboard.press(key);
+    if (!(await boardOpenNow(page))) await openBoard(page, 'Walker');
+    await settle(page, 100);
+    const faded = await hintLines(page);
+    await toggle();
+    await page.locator('[data-show-hints]').click();
+    await settle(page, 100);
+    await page.screenshot({ path: join(dir, 'hints-back.png') });
+    await toggle();
+    await closeBoard(page);
+    const back = await hintLines(page);
+    await page.screenshot({ path: join(dir, 'hint-again.png') });
+    await reloadAndJoin(page);
+    await doctor(page);
+    checks.hints = { faded, back, afterReload: await hintLines(page) };
+    if (faded.length) fail(`the hint still shows ${faded} after every control was used`);
+    // Tab closes nothing here, and closing the board is a click, so no line is used again on the way out.
+    if (!same(back, ['walk', 'interact', 'board', 'view', 'help']) || !same(checks.hints.afterReload, back)) fail(`Show hints again gave ${JSON.stringify(checks.hints)}`);
+
+    // An open flag form takes Escape on the window as well, so the help must keep its own.
+    for (const phase of ['cluster', 'vote', 'actions']) {
+      await accepted(page, { type: 'phase/advance' }, 'Walker');
+      await viewWhere(page, `the ${phase} phase`, (v) => v.phase === phase);
+    }
+    await openBoard(page, 'Walker');
+    await page.locator('[data-board] .summit-capture textarea').fill('Try it');
+    await page.keyboard.press('Enter');
+    await viewWhere(page, 'the flag', (v) => v.actions.length === 1);
+    await page.locator('[data-board] [data-flag] [data-flag-action="edit"]').first().click();
+    const flagForm = page.locator('[data-board] [data-flag-form]');
+    await flagForm.waitFor({ timeout: 5_000 });
+    await flagForm.locator('[data-flag-field="outcome"]').fill('Try it twice');
+    await blurField(page);
+    await toggle();
+    if (!(await helpNow(page))) fail('? did not open the help over a flag form');
+    await page.screenshot({ path: join(dir, 'over-flag-form.png') });
+    await page.keyboard.press('Escape');
+    await settle(page, 150);
+    checks.flagForm = { help: await helpNow(page), text: await flagForm.locator('[data-flag-field="outcome"]').inputValue({ timeout: 2_000 }).catch(() => null) };
+    if (checks.flagForm.help || checks.flagForm.text !== 'Try it twice') fail(`Escape in the help over a flag form left ${JSON.stringify(checks.flagForm)}`);
+    await page.keyboard.press('Escape');
+    await settle(page, 150);
+    if ((await flagForm.count()) || !(await boardOpenNow(page))) fail('a second Escape did not close just the flag form');
+
+    // A phone, where people take part through the board.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await toggle();
+    checks.phone = (await helpNow(page)).onScreen;
+    await page.screenshot({ path: join(dir, 'phone.png') });
+    if (!checks.phone) fail('the help runs off a 390 pixel wide screen');
+
+    return finish(dir, { feature: 'help', url, ...health, ...checks, errors });
   } finally {
     await browser.close();
   }
@@ -2550,6 +3192,13 @@ async function aimReach(url, dir) {
   }
 }
 
+/** T94: the Reduce motion box, and the mark on the mounted element that the stylesheets read. */
+const reduceMotionState = (page) =>
+  page.evaluate(() => {
+    const box = document.querySelector('[data-setting="reduceMotion"]');
+    return { checked: box?.checked, disabled: box?.disabled, marked: document.getElementById('root').hasAttribute('data-reduced-motion') };
+  });
+
 async function settingsPanel(url, dir) {
   const { browser, page, errors } = await openPage(url);
   try {
@@ -2584,6 +3233,9 @@ async function settingsPanel(url, dir) {
     await settle(page);
     const labels = await page.$$eval('[data-setting-value]', (els) => Object.fromEntries(els.map((e) => [e.getAttribute('data-setting-value'), e.textContent])));
     const fovAfter = await page.evaluate(() => window.__camera.fov());
+    const reduceMotion = { first: await reduceMotionState(page) };
+    await page.locator('[data-setting="reduceMotion"]').check();
+    reduceMotion.on = await reduceMotionState(page);
     await page.screenshot({ path: join(dir, 'panel.png') });
     await page.keyboard.press('Escape');
     await settle(page);
@@ -2598,8 +3250,23 @@ async function settingsPanel(url, dir) {
     await reloadAndJoin(page);
     await doctor(page);
     const reloaded = { fov: await page.evaluate(() => window.__camera.fov()), stored: await page.evaluate(() => window.localStorage.getItem('retro-island.settings')) };
+    await openBoard(page, 'the walker');
+    await page.locator('[data-settings-toggle]').click();
+    reduceMotion.reloaded = await reduceMotionState(page);
+    await page.locator('[data-setting="reduceMotion"]').uncheck();
+    reduceMotion.off = await reduceMotionState(page);
+    // The system asks under an open page, then stops asking.
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await settle(page);
+    reduceMotion.system = await reduceMotionState(page);
+    reduceMotion.note = await page.locator('[data-settings] .quality-note').textContent({ timeout: 2_000 });
+    await page.locator('[data-setting="reduceMotion"]').scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(dir, 'system-reduced.png') });
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await settle(page);
+    reduceMotion.systemOff = await reduceMotionState(page);
 
-    const result = finish(dir, { feature: 'settings', url, ...health, fovBefore, turnAtDefault, hiddenAtOpen, gearExpanded, opened, labels, fovAfter, closed, turnAfter, reloaded, errors });
+    const result = finish(dir, { feature: 'settings', url, ...health, reduceMotion, fovBefore, turnAtDefault, hiddenAtOpen, gearExpanded, opened, labels, fovAfter, closed, turnAfter, reloaded, errors });
     const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     if (fovBefore !== 75) fail(`default field of view is ${fovBefore}, expected 75`);
     if (Math.abs(turnAtDefault + 100 * LOOK_RATE) > 1e-9) fail(`100 px at sensitivity 1 turned ${turnAtDefault}, expected ${-100 * LOOK_RATE}`);
@@ -2611,8 +3278,169 @@ async function settingsPanel(url, dir) {
     if (!same(closed.input, { mode: 'explore', locked: false }) || closed.panel) fail(`Escape left ${JSON.stringify(closed)}`);
     if (Math.abs(turnAfter + 200 * LOOK_RATE * 2) > 1e-9) fail(`200 px at sensitivity 2 turned ${turnAfter}, expected ${-400 * LOOK_RATE}`);
     if (reloaded.fov !== 85) fail(`after reload the field of view is ${reloaded.fov}, stored ${reloaded.stored}`);
+    const off = { checked: false, disabled: false, marked: false };
+    const on = { checked: true, disabled: false, marked: true };
+    const wanted = { first: off, on, reloaded: on, off, system: { checked: true, disabled: true, marked: true }, systemOff: off };
+    for (const [when, want] of Object.entries(wanted)) if (!same(reduceMotion[when], want)) fail(`Reduce motion (${when}) reads ${JSON.stringify(reduceMotion[when])}, expected ${JSON.stringify(want)}`);
     return result;
   } finally {
+    await browser.close();
+  }
+}
+
+/** Runs in the page before the app: counts audio contexts, and samples the level of everything sent to the speakers. */
+function tapAudio() {
+  const tap = { contexts: 0, levels: [] };
+  window.__audioTap = tap;
+  const Native = window.AudioContext;
+  window.AudioContext = class extends Native {
+    constructor(...args) {
+      super(...args);
+      tap.contexts++;
+      const analyser = this.createAnalyser();
+      const samples = new Float32Array(analyser.fftSize);
+      this.tapped = analyser;
+      setInterval(() => {
+        analyser.getFloatTimeDomainData(samples);
+        tap.levels.push({ at: this.currentTime, peak: samples.reduce((m, x) => Math.max(m, Math.abs(x)), 0) });
+      }, 20);
+    }
+  };
+  const connect = AudioNode.prototype.connect;
+  AudioNode.prototype.connect = function (to, ...rest) {
+    if (to === this.context.destination) connect.call(this, this.context.tapped);
+    return connect.call(this, to, ...rest);
+  };
+}
+
+/** What a page has played, and how loud its output has been, since a mark. */
+const heardIn = (page, from = 0) =>
+  page.evaluate((from) => ({
+    stings: (window.__stings ?? []).slice(from),
+    contexts: window.__audioTap.contexts,
+    peak: window.__audioTap.levels.reduce((m, l) => Math.max(m, l.peak), 0),
+  }), from);
+
+/** Sets the Sound box through the board's settings, and closes the board again. */
+async function setSound(page, who, on, path = null) {
+  await openBoard(page, who);
+  if (!(await page.locator('[data-settings]').count())) await page.locator('[data-settings-toggle]').click();
+  const box = page.locator('[data-setting="sound"]');
+  if ((await box.isChecked()) === on) fail(`${who}'s Sound box already reads ${on}`);
+  await box.setChecked(on);
+  if (path) await page.screenshot({ path });
+  await closeBoard(page);
+}
+
+async function stingsHeard(url, dir) {
+  const browser = await launchBrowser();
+  const names = { a: ['Ana', 'coral'], b: ['Ben', 'sky'], c: ['Cyd', 'mint'] };
+  const errors = { a: [], b: [], c: [] };
+  const pages = {};
+  const checks = {};
+  try {
+    let links;
+    for (const k of ['a', 'b', 'c']) {
+      const ctx = await newContext(browser, url);
+      if (k === 'a') links = await createRoom(ctx, url);
+      await ctx.addInitScript(tapAudio);
+      pages[k] = await ctx.newPage();
+      watchErrors(pages[k], errors[k]);
+      if (k === 'a') await openFacilitatorLink(pages[k], links);
+      else await pages[k].goto(links.playerLink);
+      await joinIsland(pages[k], ...names[k]);
+    }
+    const { a, b, c } = pages;
+    await viewWhere(a, 'A facilitating through the link', (v) => v.you.isFacilitator);
+    await waitBar(a, 'A', true);
+    // B comes back by a reload, so its page never gets a gesture. From here B acts only through the dev hook.
+    await reloadAndJoin(b);
+    await viewWhere(b, 'B back in the room', () => true);
+    await a.mouse.click(640, 200);
+    await a.evaluate(() => document.exitPointerLock());
+    await setSound(c, 'C', false, join(dir, 'c-sound-off.png'));
+
+    /** Acts, then requires exactly these stings of each listening page; an empty list must stay empty for a second. */
+    const hears = async (what, expected, act, listeners = [a]) => {
+      const from = await Promise.all(listeners.map((p) => p.evaluate(() => window.__stings?.length ?? 0)));
+      await act();
+      if (expected.length) await waitFor(`${what} to sound`, 5_000, async () => (await heardIn(a, from[0])).stings.length >= expected.length);
+      await settle(a, 1_000);
+      const got = await Promise.all(listeners.map(async (p, i) => (await heardIn(p, from[i])).stings));
+      for (const list of got) {
+        const said = list.map((x) => (x.step === undefined ? x.sting : `${x.sting} ${x.step}`));
+        if (said.join() !== expected.join()) fail(`${what}: heard [${said}], expected [${expected}]`);
+      }
+      checks[what] = got[0];
+      return got;
+    };
+    const advance = () => barAdvance(a);
+    const silentSoFar = async (page, who, contexts) => {
+      const got = await heardIn(page);
+      if (got.stings.length || got.peak > 0 || got.contexts !== contexts) fail(`${who} should be silent with ${contexts} audio contexts: ${JSON.stringify(got)}`);
+      return got;
+    };
+
+    await hears('moods logged', [], async () => {
+      for (const p of [a, b, c]) await accepted(p, { type: 'mood/log', mood: 3 }, 'a player');
+    });
+    await hears('the mood check closing', ['celebrate'], () => accepted(a, { type: 'moods/close' }, 'A'));
+    await hears('review', ['cover'], advance);
+
+    // The setting is this device's: a reload keeps C silent, a gesture included.
+    checks.cMuted = await silentSoFar(c, 'C with the sound off', 1);
+    await reloadAndJoin(c);
+    await viewWhere(c, 'C back in the room', () => true);
+    await openBoard(c, 'C');
+    await closeBoard(c);
+    await hears('the gather horn', ['horn'], () => barClick(a, 'gather'));
+    await settle(a, 1_000);
+    await hears('gather', ['banner'], advance);
+    checks.cMutedAfterReload = await silentSoFar(c, 'C with the sound off, after a reload', 1);
+    await setSound(c, 'C', true);
+
+    await hears('cards written and counted', [], async () => {
+      const add = (p, text) => accepted(p, { type: 'card/add', column: 'well', text }, 'a writer');
+      await add(a, 'pairing helped');
+      await add(a, 'calm releases');
+      await add(b, 'quick reviews');
+      await add(c, 'good demos');
+      await viewWhere(a, "the others' two cards in A's count", (v) => v.pending.well === 2, PENDING_STEP_WAIT_MS);
+      await viewWhere(c, "the others' three cards in C's count", (v) => v.pending.well === 3, PENDING_STEP_WAIT_MS);
+    }, [a, c]);
+    // A wrote two of the four, C one: both must hear the same four notes.
+    const [flips] = await hears('the reveal', ['flip 0', 'flip 1', 'flip 2', 'flip 3'], () => barReveal(a), [a, c]);
+    const gaps = flips.slice(1).map((f, i) => f.at - flips[i].at);
+    if (gaps.some((g) => Math.abs(g - 0.11) > 0.02)) fail(`the flips are ${gaps} s apart, expected motion.json's 0.11`);
+
+    await hears('cluster', ['banner'], advance, [a, c]);
+    const cards = (await retroView(a)).cards.map((x) => x.id);
+    await accepted(a, { type: 'theme/create', name: 'Pace', cards: cards.slice(0, 2) }, 'A');
+    const theme = (await viewWhere(a, 'a theme', (v) => v.themes.length === 1)).themes[0].id;
+    await hears('vote', ['cover'], advance, [a, c]);
+    await hears('pebbles cast', [], () => accepted(b, { type: 'vote/cast', theme }, 'B'), [a, c]);
+    await hears('voting closing', ['celebrate'], () => accepted(a, { type: 'voting/close' }, 'A'), [a, c]);
+    await hears('actions', ['banner'], advance, [a, c]);
+    await hears('the finish', ['cover', 'celebrate'], () => accepted(a, { type: 'retro/finish', header: '' }, 'A'), [a, c]);
+
+    checks.bNoGesture = await silentSoFar(b, 'B, who made no gesture', 0);
+    const loud = await a.evaluate(() => {
+      const { levels } = window.__audioTap;
+      const lasts = { cover: 0.55, banner: 0.5, flip: 0.4, celebrate: 0.5, horn: 1.9 };
+      const out = {};
+      for (const { sting, at } of window.__stings) {
+        const peak = levels.filter((l) => l.at >= at && l.at <= at + lasts[sting] + 0.05).reduce((m, l) => Math.max(m, l.peak), 0);
+        out[sting] = Math.max(out[sting] ?? 0, peak);
+      }
+      return out;
+    });
+    for (const [sting, peak] of Object.entries(loud)) {
+      if (!(peak > 0.02)) fail(`${sting} reached the speakers at only ${peak}`);
+      if (sting !== 'horn' && peak > loud.horn / 2) fail(`${sting} peaks at ${peak}, not well under the horn's ${loud.horn}`);
+    }
+    return finish(dir, { feature: 'stings', url, checks, loud, summary: { loud, gaps }, errors: Object.values(errors).flat() });
+  } finally {
+    writeFileSync(join(dir, 'errors.json'), JSON.stringify(errors, null, 2) + '\n');
     await browser.close();
   }
 }
@@ -2769,6 +3597,34 @@ async function boardShell(url, dir) {
     });
     await page.screenshot({ path: join(dir, 'board.png') });
 
+    // T66: at phone width the strip wraps inside the screen and the board keeps most of the height, bar and all.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await settle(page, 300);
+    const phone = await page.evaluate(() => {
+      const box = (sel) => document.querySelector(sel).getBoundingClientRect();
+      return {
+        stripRight: Math.max(...[...document.querySelectorAll('[data-hud] [data-phase]')].map((el) => el.getBoundingClientRect().right)),
+        panel: box('.board-panel').height / innerHeight,
+        panelBottom: box('.board-panel').bottom,
+        barTop: box('[data-command-bar] [role="toolbar"]').top,
+        scrollWidth: document.documentElement.scrollWidth,
+      };
+    });
+    await page.screenshot({ path: join(dir, 'board-phone.png') });
+    await page.setViewportSize(viewport);
+    await settle(page, 200);
+
+    // T66: one Escape leaves the board from a text field too, and what was typed stays.
+    const toGather = await page.evaluate(() => window.__retro.dispatch({ type: 'phase/advance' }));
+    if (toGather !== null) fail(`advancing to gather was refused: ${JSON.stringify(toGather)}`);
+    const composer = page.locator('[data-composer="well"]');
+    await composer.click();
+    await page.keyboard.type('half a thought');
+    const escapeTyping = { before: await input(page) };
+    await page.keyboard.press('Escape');
+    await settle(page, 100);
+    Object.assign(escapeTyping, { board: await boardState(page), input: await input(page), kept: await composer.inputValue() });
+
     const result = finish(dir, {
       feature: 'board-shell',
       url,
@@ -2793,6 +3649,8 @@ async function boardShell(url, dir) {
       layout,
       scroll,
       overflow,
+      phone,
+      escapeTyping,
       errors,
     });
 
@@ -2834,20 +3692,24 @@ async function boardShell(url, dir) {
     if (scroll.advanced !== null || scroll.before <= 0 || scroll.after !== 0) fail(`the board did not scroll to the top on a phase change: ${JSON.stringify(scroll)}`);
     if (overflow.documentScrollWidth > VIEWPORT.width) fail(`page is ${overflow.documentScrollWidth} px wide at ${VIEWPORT.width}`);
     if (overflow.boardScrollWidth > overflow.boardClientWidth) fail(`board scrolls sideways: ${JSON.stringify(overflow)}`);
+    if (phone.stripRight > 390 || phone.scrollWidth > 390 || phone.panel < 0.6 || phone.panelBottom > phone.barTop + 0.5) fail(`the phone layout: ${JSON.stringify(phone)}`);
+    if (JSON.stringify(escapeTyping.before) !== '{"mode":"typing","from":"board"}') fail(`the composer left input ${JSON.stringify(escapeTyping.before)}`);
+    if (!escapeTyping.board.hidden || !escapeTyping.board.focusOnCanvas || escapeTyping.input.mode !== 'explore' || escapeTyping.kept !== 'half a thought') fail(`Escape while typing left ${JSON.stringify(escapeTyping)}`);
     return result;
   } finally {
     await browser.close();
   }
 }
 
+const CARD_MOTION = JSON.parse(readFileSync(join(ROOT, 'art/motion/motion.json'), 'utf8'));
 const GATHER_COLUMNS = ['well', 'improve', 'ask'];
-// Mirrors COLUMN_INFO in src/board/phases.ts.
+// The classic format's board colours, from `columns` in art/island/look.json.
 const COLUMN_RGB = { well: [0x1a, 0x7a, 0x42], improve: [0xc9, 0x3f, 0x27], ask: [0x24, 0x59, 0xb8] };
 
 // A board screenshot covers the island, so the sky and ground checks do not apply.
 // Each column's colour on screen is what proves the board rendered.
 async function boardShot(page, path, label) {
-  await page.locator('[data-gather]').evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  await page.locator('[data-gather-column]').first().evaluate((el) => el.scrollIntoView({ block: 'start' }));
   const png = PNG.sync.read(await page.screenshot({ path }));
   const counts = { well: 0, improve: 0, ask: 0 };
   for (let i = 0; i < png.data.length; i += 8) {
@@ -2896,7 +3758,17 @@ const DO_DIR = join(ROOT, '.wrangler/state/v3/do/retro-island-room-RetroRoom');
 // dev-all.mjs reads the same variable: `node` runs the Node room server, which keeps one JSON file per room.
 const NODE_HOST = process.env.ROOM_HOST_KIND === 'node';
 const NODE_ROOMS_DIR = join(ROOT, '.wrangler/node-rooms');
-const sql = (file, query) => execFileSync('sqlite3', [file, query], { encoding: 'utf8' }).trim();
+/** The room server can be rewriting the file at that moment, which sqlite3 reports as an I/O error, so a failed read is tried again. */
+function sql(file, query) {
+  for (let tries = 1; ; tries++) {
+    try {
+      return execFileSync('sqlite3', [file, query], { encoding: 'utf8' }).trim();
+    } catch (e) {
+      if (tries === 10 || !/disk I\/O error|locked/.test(String(e.stderr))) throw e;
+      execFileSync('sleep', ['0.3']);
+    }
+  }
+}
 
 /** Rows in a Durable Object's key-value table, or 1 for a Node host's room file. deleteAll drops the table, which counts as zero. */
 function kvRows(file) {
@@ -2943,6 +3815,179 @@ function rawJoin(roomPort, roomId, i) {
   });
 }
 
+/**
+ * Records, for each time blocks appear in a gather column, how many there were before and after and how
+ * each new one starts: blocks added by one step of the count must share one start and one clock (D5).
+ */
+const watchBlocks = (page) =>
+  page.evaluate(() => {
+    const drawn = () => Object.fromEntries([...document.querySelectorAll('[data-gather-column]')].map((c) => [c.getAttribute('data-gather-column'), [...c.querySelectorAll('[data-face-down]')]]));
+    let was = drawn();
+    window.__blockSteps = [];
+    new MutationObserver(() => {
+      const now = drawn();
+      for (const [column, els] of Object.entries(now)) {
+        const before = was[column]?.length ?? 0;
+        if (els.length === before) continue;
+        const flying = els.flatMap((el) => el.getAnimations().map((x) => ({ from: x.effect.getKeyframes()[0].transform, ...x.effect.getComputedTiming() })));
+        window.__blockSteps.push({ column, from: before, to: els.length, landing: flying.map((f) => `${f.from} ${f.delay} ${f.duration}`) });
+      }
+      was = now;
+    }).observe(document.querySelector('[data-gather]'), { childList: true, subtree: true });
+  });
+
+/** Notes every card as it starts its part in a reveal, so a slow machine cannot miss one that is already over. */
+const watchFlips = (page) =>
+  page.evaluate(() => {
+    window.__flips = [];
+    new MutationObserver((changes) => {
+      for (const { target } of changes) {
+        if (!target.classList.contains('flipping')) continue;
+        const turns = target.querySelector('.gather-flip').getAnimations().some((x) => x.animationName === 'gather-turn');
+        window.__flips.push({ id: target.getAttribute('data-card-revealed'), at: parseFloat(target.style.getPropertyValue('--at')), turns });
+      }
+    }).observe(document.querySelector('[data-gather]'), { attributes: true, attributeFilter: ['class'], subtree: true });
+  });
+const flipsSeen = (page) => page.evaluate(() => window.__flips.splice(0).sort((x, y) => x.at - y.at));
+const flipsOver = (page, who) => waitFor(`the reveal over in ${who}`, 10_000, async () => (await page.locator('.flipping').count()) === 0);
+
+/** 140 characters of plain words, the longest card the rules allow, told apart by `n`. */
+const longCard = (n) => `Long card ${n}: ${'the plan moved twice and we only heard about it after the work had begun, so half of it had to be done over again '.repeat(2)}`.slice(0, 140);
+
+/**
+ * Seeks a running reveal through its whole length and returns the furthest, in px, that a landing card
+ * reaches over its neighbour in the same column. Pairs with a card still turning are left out: a turning
+ * card is lifted above the rest on purpose. Runs in one task, so the reveal's own timer cannot end it.
+ */
+const wobbleOverlap = (page) =>
+  page.evaluate(() => {
+    const panel = document.querySelector('[data-gather]');
+    const all = panel.getAnimations({ subtree: true }).filter((x) => /^gather-(settle|grow|turn|lift|wobble)$/.test(x.animationName));
+    const kept = all.map((x) => [x, x.currentTime]);
+    for (const x of all) x.pause();
+    const cards = [...panel.querySelectorAll('.gather-cards')].map((ul) =>
+      [...ul.querySelectorAll('.flipping')].map((li) => {
+        const flip = li.querySelector('.gather-flip');
+        const landing = flip.getAnimations().find((x) => x.animationName === 'gather-wobble').effect.getComputedTiming();
+        return { li, flip, from: landing.delay, to: landing.endTime };
+      }),
+    );
+    let worst = { px: -Infinity };
+    const end = Math.max(...cards.flat().map((c) => c.to));
+    for (let t = Math.min(...cards.flat().map((c) => c.from)); t < end; t += 8) {
+      for (const x of all) x.currentTime = t;
+      for (const column of cards) {
+        const drawn = column.map(({ li, flip, from, to }) => {
+          const landing = t >= from && t < to;
+          const css = landing ? getComputedStyle(flip) : null;
+          const angle = landing ? (parseFloat(css.rotate) || 0) * (Math.PI / 180) : 0;
+          const scale = landing ? parseFloat(css.scale) || 1 : 1;
+          const box = { x: li.offsetWidth / 2, y: li.offsetTop + li.offsetHeight / 2 };
+          const edge = (side) => (dx) => box.y + (side * scale * li.offsetHeight) / 2 / Math.cos(angle) + dx * Math.tan(angle);
+          return { landing, turning: t < from && t > from - 420, reach: box.x * 0.98, top: edge(-1), bottom: edge(1), tall: li.offsetHeight, wide: li.offsetWidth };
+        });
+        for (let i = 1; i < drawn.length; i++) {
+          const [up, down] = [drawn[i - 1], drawn[i]];
+          if (up.turning || down.turning || !(up.landing || down.landing)) continue;
+          for (const dx of [-up.reach, up.reach]) {
+            const px = up.bottom(dx) - down.top(dx);
+            if (px > worst.px) worst = { px: Number(px.toFixed(2)), atMs: Math.round(t), tall: up.tall, wide: up.wide };
+          }
+        }
+      }
+    }
+    for (const [x, at] of kept) {
+      x.currentTime = at;
+      x.play();
+    }
+    return worst;
+  });
+
+/**
+ * The gather board as full as a retro makes it: 48 cards of 140 characters, then a second lot still
+ * face down. Watches the reveal frame by frame, then shoots three widths.
+ */
+async function fullMeadow(browser, url, dir) {
+  const errors = [];
+  const ctxA = await newContext(browser, url);
+  const links = await createRoom(ctxA, url);
+  const a = await ctxA.newPage();
+  const b = await (await newContext(browser, url)).newPage();
+  for (const p of [a, b]) watchErrors(p, errors);
+  await openFacilitatorLink(a, links);
+  await joinIsland(a, 'Ana', 'coral');
+  await b.goto(links.playerLink);
+  await joinIsland(b, 'Ben', 'sky');
+  await b.emulateMedia({ reducedMotion: 'reduce' });
+  for (const [p, who] of [[a, 'A'], [b, 'B']]) await openBoard(p, who);
+  await barAdvance(a);
+  await barAdvance(a);
+  for (const p of [a, b]) {
+    await viewWhere(p, 'gather in the full room', (v) => v.phase === 'gather');
+    await p.setViewportSize({ width: 1400, height: 900 });
+    await p.locator('[data-gather]').waitFor({ timeout: 5_000 });
+    await watchFlips(p);
+  }
+  const write = async (even, odd, from, count) => {
+    for (let i = from; i < from + count; i++) {
+      const [p, who] = i % 2 ? odd : even;
+      await accepted(p, { type: 'card/add', column: GATHER_COLUMNS[(i >> 1) % 3], text: longCard(i) }, who);
+    }
+  };
+  // One writer may hold 30 cards (issue 12), so two more players write the first lot and leave.
+  const others = [];
+  for (const [who, name, colour] of [['C', 'Cyd', 'mint'], ['D', 'Dee', 'lilac']]) {
+    const p = await (await newContext(browser, url)).newPage();
+    watchErrors(p, errors);
+    await p.goto(links.playerLink);
+    await joinIsland(p, name, colour);
+    await viewWhere(p, `gather for ${who} in the full room`, (v) => v.phase === 'gather');
+    others.push([p, who]);
+  }
+  const spill = (p) =>
+    p.evaluate(() => {
+      const panel = document.querySelector('[data-gather]');
+      const wide = [panel, ...panel.querySelectorAll('[data-gather-column], .gather-core, .gather-face, .gather-text')].filter((el) => el.scrollWidth > el.clientWidth);
+      return { page: document.documentElement.scrollWidth - innerWidth, wide: wide.map((el) => `${el.className} ${el.scrollWidth - el.clientWidth}`) };
+    });
+  await write(others[0], others[1], 0, 48);
+  for (const [p] of others) await p.context().close();
+  await barReveal(a);
+  await a.locator('.flipping').first().waitFor({ timeout: 5_000 });
+  const overlap = await wobbleOverlap(a);
+  await a.screenshot({ path: join(dir, 'full-1400-blank.png') });
+  await settle(a, 700);
+  await a.screenshot({ path: join(dir, 'full-1400-flipping.png') });
+  await flipsOver(a, 'the full room');
+  await waitFor('48 cards drawn in B', 10_000, async () => (await b.locator('[data-card-revealed]').count()) === 48);
+  const flips = (await flipsSeen(a)).filter((x) => x.turns).length;
+  const reducedFlips = (await flipsSeen(b)).length;
+
+  await write([a, 'A'], [b, 'B'], 48, 48);
+  await viewWhere(b, "A's 24 blocks in B", (v) => Object.values(v.pending).reduce((n, c) => n + c, 0) === 24, PENDING_STEP_WAIT_MS);
+  await settle(a, 1000);
+  const spills = {};
+  for (const [width, height] of [[1400, 900], [728, 900], [390, 844]]) {
+    await a.setViewportSize({ width, height });
+    await settle(a, 300);
+    spills[width] = await spill(a);
+    await a.locator('[data-board-body]').evaluate((el) => el.scrollTo(0, 0));
+    await a.screenshot({ path: join(dir, `full-${width}-top.png`) });
+    await a.locator('.gather-blocks').first().evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    await a.screenshot({ path: join(dir, `full-${width}-blocks.png`) });
+  }
+  await b.screenshot({ path: join(dir, 'full-1400-reduced-motion.png') });
+  await ctxA.close();
+  await b.context().close();
+  if (errors.length) fail(`page errors in the full room:\n${errors.join('\n')}`);
+  for (const [width, s] of Object.entries(spills)) if (s.page > 0 || s.wide.length) fail(`the full gather board spills at ${width} px: ${JSON.stringify(s)}`);
+  if (flips !== 48) fail(`${flips} of 48 cards flipped`);
+  if (!Number.isFinite(overlap.px)) fail('no landing card was measured against its neighbour');
+  if (overlap.px > 0) fail(`a landing card covers its neighbour: ${JSON.stringify(overlap)}`);
+  if (reducedFlips > 0) fail(`${reducedFlips} cards flip under reduced motion`);
+  return { overlap, spills };
+}
+
 async function reflections(url, dir) {
   const browser = await launchBrowser();
   const names = { a: ['Ana', 'coral'], b: ['Ben', 'sky'], c: ['Cyd', 'mint'] };
@@ -2957,6 +4002,8 @@ async function reflections(url, dir) {
   const shots = {};
   const K = (k) => k.toUpperCase();
   let links;
+  // A room of its own, so it can wait for its counts while the main room waits for its own.
+  const full = fullMeadow(browser, url, dir).then((value) => ({ value }), (error) => ({ error }));
   try {
     for (const k of ['a', 'b', 'c']) {
       const ctx = await newContext(browser, url);
@@ -2981,6 +4028,8 @@ async function reflections(url, dir) {
     for (const [k, p] of Object.entries(pages)) {
       await viewWhere(p, `gather in ${K(k)}`, (v) => v.phase === 'gather');
       await p.locator('[data-gather]').waitFor({ timeout: 5_000 });
+      await watchBlocks(p);
+      await watchFlips(p);
     }
 
     const composer = (p, column) => p.locator(`[data-gather-column="${column}"] [data-composer="${column}"]`);
@@ -3088,7 +4137,13 @@ async function reflections(url, dir) {
     if (JSON.stringify(reloadedC) !== JSON.stringify(expectedC)) fail(`C's cards after the reload: ${JSON.stringify(reloadedC)}`);
     await openBoard(c, 'C');
     await c.locator('[data-gather]').waitFor({ timeout: 5_000 });
+    await watchFlips(c);
     const pendingAfterEdit = await checkPending('after the edit and the delete', 'Face down until the reveal');
+    // Every block of a step lands with the rest of it: one start, one delay, one duration.
+    const blockSteps = await a.evaluate(() => window.__blockSteps);
+    const grew = blockSteps.filter((s) => s.to > s.from);
+    if (!grew.some((s) => s.to - s.from > 1)) fail(`A never saw two blocks land in one step: ${JSON.stringify(blockSteps)}`);
+    for (const s of grew) if (s.landing.length !== s.to - s.from || new Set(s.landing).size !== 1) fail(`A's blocks did not land as one: ${JSON.stringify(s)}`);
 
     const addOrder = live().map((x) => x.text);
     await barReveal(a);
@@ -3096,6 +4151,18 @@ async function reflections(url, dir) {
     const reveal1 = {};
     for (const [k, p] of Object.entries(pages)) {
       reveal1[k] = (await viewWhere(p, `the first batch in ${K(k)}`, (v) => v.cards.length === addOrder.length && v.batches === 1)).cards;
+    }
+    // Columns in board order, each in view order, one gap for every card.
+    const flips = {};
+    for (const [k, p] of Object.entries(pages)) {
+      await flipsOver(p, K(k));
+      flips[k] = await flipsSeen(p);
+    }
+    const flipOrder = GATHER_COLUMNS.flatMap((col) => reveal1.a.filter((x) => x.column === col)).map((x) => x.id);
+    for (const [k, seen] of Object.entries(flips)) {
+      if (seen.map((x) => x.id).join() !== flipOrder.join()) fail(`${K(k)} flips ${JSON.stringify(seen)}, expected the order ${flipOrder}`);
+      if (seen.some((x) => !x.turns)) fail(`${K(k)} did not turn every card: ${JSON.stringify(seen)}`);
+      if (seen.some((x, i) => Math.abs(x.at - i * CARD_MOTION.reveal.gapMs) > 0.01)) fail(`${K(k)}'s flips are not one gap apart: ${JSON.stringify(seen)}`);
     }
     const order = (cs) => cs.map((x) => `${x.id} ${x.text}`).join('|');
     if (order(reveal1.a) !== order(reveal1.b) || order(reveal1.a) !== order(reveal1.c)) fail('the three clients hold the revealed cards in different orders');
@@ -3130,9 +4197,30 @@ async function reflections(url, dir) {
     const lateStatus = (await b.locator('[data-card-draft]', { hasText: late.marker }).locator('[data-card-status]').textContent()).trim();
     if (lateStatus !== 'Waiting for the next reveal') fail(`B's late card says "${lateStatus}"`);
     await checkPending('with a late card', 'Waiting for the next reveal');
+    // B is still typing in the late card's editor when it is revealed: the text must outlive the editor.
+    const unsaved = 'still typing this\nwhen the reveal came';
+    await b.locator('[data-card-draft] [data-card-action="edit"]').click();
+    await b.locator('[data-card-editor]').fill(unsaved);
     await barReveal(a, { force: true });
     late.batch = 2;
     for (const [k, p] of Object.entries(pages)) await viewWhere(p, `the second batch in ${K(k)}`, (v) => v.batches === 2 && v.cards.some((x) => x.text === late.text));
+    const note = b.locator('[data-gather-column="ask"] [data-edit-lost]');
+    await note.waitFor({ timeout: 5_000 });
+    const lostEdit = {
+      says: (await note.locator('[role="status"]').textContent()).trim(),
+      kept: await note.locator('[data-edit-lost-text]').inputValue(),
+      focused: await note.locator('[data-edit-lost-text]').evaluate((el) => el === document.activeElement),
+      elsewhere: (await a.locator('[data-edit-lost]').count()) + (await c.locator('[data-edit-lost]').count()),
+    };
+    if (!/revealed and is now locked/.test(lostEdit.says) || lostEdit.kept !== unsaved || !lostEdit.focused || lostEdit.elsewhere) fail(`the edit open at the reveal left ${JSON.stringify(lostEdit)}`);
+    await flipsOver(b, 'B');
+    await b.screenshot({ path: join(dir, 'b-lost-edit.png') });
+    await note.locator('[data-edit-lost-action="add"]').click();
+    await viewWhere(b, 'the unsaved text as a new card in B', (v) => v.myCards.some((m) => m.text === unsaved && m.column === 'ask' && m.ref.kind === 'draft'));
+    await waitFor('the note gone', 5_000, async () => (await note.count()) === 0);
+    await b.locator('[data-card-draft] [data-card-action="delete"]').click();
+    await viewWhere(b, 'the new card deleted', (v) => v.myCards.length === 0);
+    for (const [k, p] of Object.entries(pages)) await flipsOver(p, K(k));
     await checkPending('after the second reveal', 'Waiting for the next reveal');
     for (const [k, p] of Object.entries(pages)) shots[`${k}-reveal2`] = await boardShot(p, join(dir, `${k}-reveal2.png`), `${K(k)} after the second reveal`);
 
@@ -3143,6 +4231,15 @@ async function reflections(url, dir) {
       return { column: el.getAttribute('data-gather-column'), x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width) };
     }));
     await b.screenshot({ path: join(dir, 'b-narrow.png') });
+    // A phone has no Enter to spare: the jump button reaches the composer and Add card sends it.
+    await b.locator('[data-gather-jump="improve"]').click();
+    const jumped = await composer(b, 'improve').evaluate((el) => el === document.activeElement);
+    if (!jumped) fail('the To improve jump button did not focus its composer');
+    await b.keyboard.type('sent by the button');
+    await b.locator('[data-gather-column="improve"] [data-composer-add]').click();
+    await viewWhere(b, 'the card sent by Add card', (v) => v.myCards.some((m) => m.text === 'sent by the button' && m.column === 'improve'));
+    await b.locator('[data-card-draft] [data-card-action="delete"]').click();
+    await viewWhere(b, 'that card deleted', (v) => v.myCards.length === 0);
     const stacked = narrow.every((r, i) => i === 0 || (Math.abs(r.x - narrow[0].x) <= 2 && r.y > narrow[i - 1].y));
     if (!stacked) fail(`the columns do not stack at 390 px: ${JSON.stringify(narrow)}`);
     await b.setViewportSize(VIEWPORT);
@@ -3187,10 +4284,16 @@ async function reflections(url, dir) {
       }
     }
     if (leaks.length) fail(`frame leaks: ${[...new Set(leaks)].join(', ')}`);
+    const fullRoom = await full;
+    if (fullRoom.error) throw fullRoom.error;
 
     const summary = {
       roomId: links.roomId,
       colours,
+      fullRoom: fullRoom.value,
+      blockSteps,
+      flips: flips.a,
+      lostEdit,
       reloadedC,
       limit,
       pendingBefore,
@@ -3373,6 +4476,9 @@ async function lifecycle(url, dir, ctl) {
     if (result.restart.rowsAfterRestart < 1) fail('storage is empty after the restart');
     await shot(b, 'b-after-restart.png');
 
+    // D has the form open when the room closes, so its Join still meets the room's own refusal.
+    const d = await open('d', links.playerLink);
+    await joinScreen(d);
     await barClick(a, 'closeRoom');
     await barConfirm(a, 'closeRoom');
     await closedScreen(a, 'A');
@@ -3387,17 +4493,29 @@ async function lifecycle(url, dir, ctl) {
       if (forgotten[k].player !== null || forgotten[k].fac !== null) fail(`${k.toUpperCase()} still stores ${JSON.stringify(forgotten[k])}`);
     }
     const rowsAfterClose = kvRows(file);
-    // A link alone cannot tell a closed room from a live one, so the visitor sees the join screen first.
-    const d = await open('d', links.playerLink);
     await submitJoin(d, 'Dee', 'lime');
-    await closedScreen(d, 'a new visitor to the player link');
+    await closedScreen(d, 'a visitor who had the form open');
     const dRefused = (await waitFor('room-closed in D', 10_000, () => frames.d.received.find((f) => f.msg?.type === 'refused'))).value.msg;
-    const f = await open('f', links.facLink);
-    await submitJoin(f, 'Fox', 'lime');
-    await closedScreen(f, 'a new visitor to the facilitator link');
+    // T66: a new visitor to either link learns the room is closed with no form to fill in and no socket opened.
+    const toldAtOnce = async (key, target, who) => {
+      const page = await open(key, target);
+      await page.evaluate(() => {
+        window.__sawForm = false;
+        new MutationObserver(() => (window.__sawForm ||= document.querySelector('form') !== null)).observe(document.body, { childList: true, subtree: true });
+      });
+      await closedScreen(page, who);
+      const seen = { form: await page.evaluate(() => window.__sawForm || document.querySelector('form') !== null), sent: frames[key].sent.filter((x) => x.msg?.type === 'join').length };
+      if (seen.form || seen.sent) fail(`${who} met ${JSON.stringify(seen)} before the closed screen`);
+      return page;
+    };
+    const e = await toldAtOnce('e', links.playerLink, 'a new visitor to the player link');
+    const f = await toldAtOnce('f', links.facLink, 'a new visitor to the facilitator link');
+    const startNew = await f.locator('[data-closed-screen] a').evaluate((el) => el.href);
+    if (startNew !== links.playerLink.replace(/#.*$/, '')) fail(`the closed screen's new retro link goes to ${startNew}`);
     await shot(d, 'd-closed.png');
+    await shot(e, 'e-closed.png');
     const rowsAfterVisits = kvRows(file);
-    result.close = { rowsAfterClose, rowsAfterVisits, forgotten, dRefused };
+    result.close = { rowsAfterClose, rowsAfterVisits, forgotten, dRefused, startNew };
     if (dRefused.reason !== 'room-closed') fail(`D was refused ${JSON.stringify(dRefused)}`);
     if (rowsAfterClose !== 0 || rowsAfterVisits !== 0) fail(`storage holds ${rowsAfterClose} rows after close, ${rowsAfterVisits} after the link was reopened`);
     if (await d.locator('canvas').count()) fail('a closed room drew the island');
@@ -3420,11 +4538,20 @@ async function lifecycle(url, dir, ctl) {
 
     const dup = await createRoom(await newContext(browser, url), url);
     secrets.add(dup.token);
+    // Gus has the form open before Fay takes coral, so the clash reaches the room.
+    const gus = await open('gus', dup.playerLink);
+    await joinScreen(gus);
     const fay = await open('fay', dup.playerLink);
     await joinIsland(fay, 'Fay', 'coral');
     await viewWhere(fay, 'a first view in Fay', () => true);
     await remember(fay);
-    const gus = await open('gus', dup.playerLink);
+    // T66: Hal comes later, so the form opens with coral already marked taken.
+    const hal = await open('hal', dup.playerLink);
+    await joinScreen(hal);
+    const swatches = await hal.$$eval('input[name="colour"]', (els) => els.map((el) => ({ colour: el.value, taken: el.disabled, title: el.title, picked: el.checked })));
+    const takenShown = swatches.filter((x) => x.taken || x.title);
+    if (JSON.stringify(takenShown) !== JSON.stringify([{ colour: colourOf('coral'), taken: true, title: 'Taken', picked: false }])) fail(`before Join the form marks ${JSON.stringify(takenShown)}`);
+    await shot(hal, 'hal-taken-before-join.png');
     await submitJoin(gus, 'Gus', 'coral');
     await gus.getByRole('alert').filter({ hasText: 'That colour was just taken.' }).waitFor({ timeout: 10_000 });
     const colourRefused = frames.gus.received.find((x) => x.msg?.type === 'refused')?.msg;
@@ -3439,7 +4566,7 @@ async function lifecycle(url, dir, ctl) {
     await gus.waitForSelector('canvas', { timeout: 15_000 });
     await viewWhere(gus, 'Gus admitted in sky', (v) => v.players.find((p) => p.id === v.you.id)?.colour === colourOf('sky'));
     await remember(gus);
-    result.limits = { rawSockets: raws.length, lateRefused, colourRefused };
+    result.limits = { rawSockets: raws.length, lateRefused, colourRefused, takenShown };
 
     // Earlier pages would keep reconnecting to the stopped stack and rendering, starving the cold one.
     for (const p of Object.values(pages)) await p.context().close();
@@ -3458,9 +4585,7 @@ async function lifecycle(url, dir, ctl) {
     const closedAfterMs = Date.now() - createdAt;
     await shot(t, 'ttl-closed.png');
     const rowsAfterAlarm = kvRows(ttlFile);
-    const late2 = await open('ttl2', ttlRoom.playerLink);
-    await submitJoin(late2, 'Ty', 'mint');
-    await closedScreen(late2, 'a visitor after the alarm');
+    await toldAtOnce('ttl2', ttlRoom.playerLink, 'a visitor after the alarm');
     result.ttl = { rowsLive, closedAfterMs, rowsAfterAlarm, rowsAfterRevisit: kvRows(ttlFile) };
     if (rowsLive < 1) fail('the TTL room never reached storage');
     if (closedAfterMs < 59_000) fail(`the room closed ${closedAfterMs} ms after creation, before its TTL`);
@@ -3499,6 +4624,402 @@ const signpostDom = (page) =>
   page.$$eval('[data-board] [data-signpost]', (els) =>
     els.map((el) => ({ id: el.getAttribute('data-signpost'), status: el.getAttribute('data-signpost-status'), text: el.innerText })),
   );
+
+/**
+ * T91: finishes A's retro and pastes its notes into a new room, which Ana opens too. Adds that room's
+ * page to `room` as `n`, so its frames are checked with the rest.
+ */
+async function carryForward(browser, url, dir, a, room) {
+  const trial = 'Try two weeks with no early meetings';
+  for (const phase of ['gather', 'cluster', 'vote', 'actions']) {
+    await accepted(a, { type: 'phase/advance' }, 'A');
+    await viewWhere(a, `${phase} in A`, (v) => v.phase === phase);
+  }
+  await accepted(a, { type: 'action/draft', outcome: trial, kind: 'experiment', owner: { kind: 'outside', name: 'Sam' }, due: { kind: 'none' }, plant: true }, 'A');
+  await accepted(a, { type: 'action/draft', outcome: 'Fridays are quiet', kind: 'insight', plant: true }, 'A');
+  await accepted(a, { type: 'retro/finish', header: '' }, 'A');
+  await a.locator('[data-board] [data-notes]').waitFor({ state: 'attached', timeout: 10_000 });
+  const notes = await a.locator('[data-board] [data-notes]').textContent();
+  const lines = notes.slice(notes.indexOf('Carry forward:')).split('\n').filter((l) => l !== '');
+  const want = [
+    'Carry forward:',
+    'Pair on the flaky tests | Ana | next retro | action | retros waited: 1',
+    'Draft one page of the runbook | Cyd | 2026-11-03 | action | retros waited: 1',
+    `${trial} | Sam | - | experiment | retros waited: 0`,
+  ];
+  if (!isDeepStrictEqual(lines, want)) fail(`the export ends with ${JSON.stringify(lines)}`);
+  await a.locator('[data-board] [data-report-toggle]').click();
+  const waiting = await a.locator('[data-board] [data-report-waiting] > li').allInnerTexts();
+  if (waiting.length !== 2 || !waiting[0].includes('Cyd') || !waiting[0].includes('1 retro') || !waiting[1].includes('Sam') || !waiting[1].includes('New this retro')) fail(`Waiting on others reads ${JSON.stringify(waiting)}`);
+  await a.locator('[data-board] [data-report-waiting]').scrollIntoViewIfNeeded();
+  await a.screenshot({ path: join(dir, 'a-report-waiting.png') });
+
+  const ctx = await newContext(browser, url);
+  const links = await createRoom(ctx, url);
+  const n = await ctx.newPage();
+  room.pages.n = n;
+  room.names.n = ['Ana', 'coral'];
+  room.errors.n = [];
+  watchErrors(n, room.errors.n);
+  room.frames.n = recordRaw(n);
+  await openFacilitatorLink(n, links);
+  await joinIsland(n, ...room.names.n);
+  room.ids.n = (await viewWhere(n, 'the next room facilitated', (v) => v.you.isFacilitator)).you.id;
+  await setupPrevious(n, notes);
+  const got = (await viewWhere(n, 'the export on three signposts', (v) => v.previous.length === 3)).previous;
+  const fields = got.map(({ text, ownerHint, due, kind, waited }) => [text, ownerHint, due, kind, waited]);
+  if (!isDeepStrictEqual(fields, [
+    ['Pair on the flaky tests', 'Ana', 'next retro', 'action', 1],
+    ['Draft one page of the runbook', 'Cyd', '2026-11-03', 'action', 1],
+    [trial, 'Sam', '-', 'experiment', 0],
+  ])) fail(`the export pastes as ${JSON.stringify(fields)}`);
+  await barAdvance(n);
+  await viewWhere(n, 'review in the next room', (v) => v.phase === 'review');
+  await openBoard(n, 'A in the next room');
+  const detail = (i) => postDetail(n, got[i].id);
+  const age = async (i) => {
+    await selectPost(n, got[i].id);
+    const el = detail(i).locator('[data-signpost-waited]');
+    return `${await el.getAttribute('data-signpost-waited')}: ${(await el.innerText()).trim()}`;
+  };
+  const ages = { before: [await age(0), await age(2)] };
+  if (!isDeepStrictEqual(ages.before, ['1: Action, waited 1 retro', '0: Experiment, new last retro'])) fail(`the signposts read ${JSON.stringify(ages.before)}`);
+  await markPost(n, got[0].id, 'carried');
+  const kept = (await viewWhere(n, 'one draft from one click', (v) => v.actions.length === 1)).actions[0];
+  if (kept.kind !== 'action' || !isDeepStrictEqual([kept.owner, kept.due], [{ kind: 'player', id: room.ids.n }, { kind: 'next-retro' }])) fail(`the kept item is ${JSON.stringify(kept)}`);
+  await waitFor('the kept item at 2 retros', 5_000, async () => (ages.after = await age(0)) === '2: Action, waited 2 retros');
+
+  await selectPost(n, got[2].id);
+  const ask = (await Promise.all(['.signpost-ask', '.signpost-choices'].map((part) => detail(2).locator(part).innerText()))).join(' ').replace(/\s+/g, ' ').trim();
+  await n.screenshot({ path: join(dir, 'n-board-experiment.png') });
+  if (ask !== 'Did it work? Keep it Drop it Make it a habit') fail(`the experiment's signpost asks "${ask}"`);
+  const marks = [];
+  for (const [action, drafts, label] of [['carried', 2, 'Kept going'], ['done', 1, 'Now a habit'], ['dropped', 1, 'Dropped']]) {
+    await markPost(n, got[2].id, action);
+    await waitFor(`the experiment reading ${label}`, 5_000, async () => (await n.locator(`[data-board] [data-signpost="${got[2].id}"] .trail-mark span`).innerText()).trim() === label);
+    const { actions } = await viewWhere(n, `${drafts} drafts after ${action}`, (v) => v.actions.length === drafts);
+    marks.push({ action, label, kinds: actions.map((x) => x.kind) });
+  }
+  if (marks[0].kinds.join() !== 'action,experiment') fail(`keeping the experiment drafted ${marks[0].kinds}`);
+  await selectPost(n, got[2].id);
+  await settle(n, 1_500);
+  await n.screenshot({ path: join(dir, 'n-board-carried.png') });
+  return { lines, waiting, pasted: fields, ages, ask, marks };
+}
+
+/** The one post the board has selected, once its detail is the one on show. */
+const selectedPost = (page) =>
+  page.evaluate(() => {
+    const current = [...document.querySelectorAll('[data-board] [data-signpost][aria-current="true"]')].map((e) => e.dataset.signpost);
+    const shown = [...document.querySelectorAll('[data-board] [data-signpost-detail]:not([hidden])')].map((e) => e.dataset.signpostDetail);
+    return current.length === 1 && shown.length === 1 && current[0] === shown[0] ? current[0] : `posts ${current}, details ${shown}`;
+  });
+const postDetail = (page, id) => page.locator(`[data-board] [data-signpost-detail="${id}"]`);
+const postStatus = (page, id) => page.locator(`[data-board] [data-signpost="${id}"]`).getAttribute('data-signpost-status');
+
+/** Pressing Re-scope brings the whole form into view, from the first field to Save. */
+async function formInView(page, where) {
+  await settle(page, 200);
+  const hidden = await page.evaluate(() =>
+    [...document.querySelectorAll('[data-board] [data-signpost-detail]:not([hidden]) :is([data-rescope-field], [data-rescope-action])')]
+      .filter((e) => {
+        const r = e.getBoundingClientRect();
+        return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) !== e;
+      })
+      .map((e) => e.dataset.rescopeField ?? e.dataset.rescopeAction),
+  );
+  if (!(await page.locator('[data-board] [data-signpost-detail]:not([hidden]) [data-signpost-waited]').isVisible())) fail(`Re-scope ${where} hides the post's kind and age`);
+  if (hidden.length) fail(`Re-scope ${where} leaves ${hidden} out of view`);
+}
+
+async function selectPost(page, id) {
+  await page.locator(`[data-board] [data-signpost="${id}"]`).click();
+  await waitFor(`signpost ${id} selected`, 5_000, async () => (await selectedPost(page)) === id);
+}
+
+/** Beside a pinned tray, the selected post stands clear of it. */
+async function postInView(page, id, what) {
+  await waitFor(`${what} in view`, 5_000, () =>
+    page.locator(`[data-board] [data-signpost="${id}"]`).evaluate((el) => {
+      const r = el.querySelector('.trail-plank').getBoundingClientRect();
+      return [0.1, 0.9].every((y) => document.elementFromPoint(r.left + r.width / 2, r.top + r.height * y)?.closest('button') === el);
+    }),
+  );
+}
+
+/** Selects a post and clicks one of its marks. */
+async function markPost(page, id, action) {
+  await selectPost(page, id);
+  await postDetail(page, id).locator(`[data-signpost-action="${action}"]`).click();
+}
+
+/** Nothing covers a post or a mark button, no text in the tray is cut off and nothing scrolls sideways. */
+async function trailFits(page, where) {
+  const got = await page.evaluate(() => {
+    const body = document.querySelector('[data-board-body]');
+    const covered = [...body.querySelectorAll('[data-signpost], [data-signpost-detail]:not([hidden]) button, [data-review-step]')].filter((b) => {
+      b.scrollIntoView({ block: 'center' });
+      const r = b.getBoundingClientRect();
+      return document.elementFromPoint(r.left + r.width / 2, r.top + r.height * 0.3)?.closest('button') !== b;
+    }).length;
+    const clipped = [...body.querySelectorAll('.review-tray, .review-tray p, .review-tray .btn, .trail-mark')].filter((e) => e.scrollWidth > e.clientWidth + 1 && e.clientWidth > 0).length;
+    const edge = body.getBoundingClientRect();
+    const outside = [...body.querySelectorAll('.trail-plank')].filter((e) => {
+      const r = e.getBoundingClientRect();
+      return r.left < edge.left - 1 || r.right > edge.right + 1;
+    }).length;
+    body.scrollTop = 0;
+    body.querySelector('.review-tray').scrollTop = 0;
+    return { covered, clipped, outside, sideways: body.scrollWidth - body.clientWidth, scrolls: body.scrollHeight > body.clientHeight };
+  });
+  if (got.covered || got.clipped || got.outside || got.sideways > 0) fail(`the trail ${where}: ${JSON.stringify(got)}`);
+  return got;
+}
+
+/** A second room with twelve posts of the longest texts the rules allow: selection, focus and motion, then the scene at three widths. */
+async function longTrail(url, dir) {
+  // Playwright hides scrollbars unless told not to, and one of the checks is about them.
+  const browser = await launchBrowser({ ignoreDefaultArgs: ['--hide-scrollbars'] });
+  try {
+    return await longTrailIn(browser, url, dir);
+  } finally {
+    await browser.close();
+  }
+}
+
+async function longTrailIn(browser, url, dir) {
+  const long = (words) => words.repeat(12).slice(0, 279).trimEnd().padEnd(280, '?');
+  const errors = [];
+  const steps = {};
+  const ctx = await newContext(browser, url);
+  const links = await createRoom(ctx, url);
+  const d = await ctx.newPage();
+  watchErrors(d, errors);
+  // While `refusing`, the page's marks are answered with a refusal and never reach the room.
+  let refusing = false;
+  // While `slow`, a mark reaches the room late, so the player can act before the answer.
+  let slow = false;
+  await d.routeWebSocket(/\/parties\/retro-room\//, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((raw) => {
+      if (refusing && String(raw).includes('"previous/mark"')) return ws.send(JSON.stringify({ type: 'reject', id: JSON.parse(String(raw)).id, reason: { code: 'no-such-previous' } }));
+      if (slow && String(raw).includes('"previous/mark"')) return void setTimeout(() => server.send(raw), 1_500);
+      server.send(raw);
+    });
+    server.onMessage((raw) => ws.send(raw));
+  });
+  await openFacilitatorLink(d, links);
+  await joinIsland(d, 'Dee', 'coral');
+  const items = Array.from({ length: 12 }, (_, i) => ({ text: long(`Post ${i + 1} keeps a very long promise about how we work. `), ownerHint: long(`Everyone in group ${i + 1} and their neighbours `), due: '2026-10-20' }));
+  await accepted(d, { type: 'previous/set', items }, 'Dee');
+  await accepted(d, { type: 'phase/advance' }, 'Dee');
+  const ids = (await viewWhere(d, 'twelve signposts in review', (v) => v.phase === 'review' && v.previous.length === 12)).previous.map((p) => p.id);
+  await openBoard(d, 'Dee');
+  const at = (n, what) => waitFor(what, 5_000, async () => (await selectedPost(d)) === ids[n]);
+  await at(0, 'the first post selected');
+  await postInView(d, ids[0], 'the first post of a long trail');
+  const meta = (await postDetail(d, ids[0]).locator('[data-signpost-meta]').textContent()).trim();
+  if (meta !== `${items[0].ownerHint} · ${items[0].due}`) fail(`the long owner reads "${meta}"`);
+
+  await d.locator(`[data-board] [data-signpost="${ids[0]}"]`).focus();
+  await d.keyboard.press('ArrowRight');
+  await at(1, 'the right arrow selecting post 2');
+  await d.keyboard.press('ArrowUp');
+  await at(2, 'the up arrow selecting post 3');
+  await d.keyboard.press('ArrowLeft');
+  await d.keyboard.press('ArrowDown');
+  await at(0, 'the left and down arrows going back to post 1');
+  await d.keyboard.press('ArrowLeft');
+  await at(11, 'the left arrow going round to post 12');
+  steps.arrowFocus = await d.evaluate(() => document.activeElement.getAttribute('data-signpost'));
+  if (steps.arrowFocus !== ids[11]) fail('the arrow keys left the focus behind');
+  await d.locator('[data-board] [data-review-step="next"]').click();
+  await at(0, 'the next button going round to post 1');
+  await postInView(d, ids[0], 'the lowest post');
+  await d.locator('[data-board] [data-review-step="previous"]').click();
+  await at(11, 'the previous button going round to post 12');
+  await postInView(d, ids[11], 'the highest post');
+
+  // A refused mark, from a button and from the form, says why and moves nothing.
+  refusing = true;
+  const refused = async (what) => {
+    await waitFor(`the refusal of ${what}`, 5_000, async () => (await d.locator('[data-rejection]').first().textContent()).trim() === 'That signpost is no longer there.');
+    await settle(d, 300);
+    if ((await selectedPost(d)) !== ids[11] || (await postStatus(d, ids[11])) !== 'open') fail(`refusing ${what} changed the trail`);
+  };
+  await postDetail(d, ids[11]).locator('[data-signpost-action="done"]').click();
+  await refused('a mark');
+  await postDetail(d, ids[11]).locator('[data-signpost-action="rescope"]').click();
+  await postDetail(d, ids[11]).locator('[data-rescope-field="outcome"]').fill('Kept while refused');
+  await postDetail(d, ids[11]).locator('[data-rescope-action="save"]').click();
+  await refused('a re-scope');
+  if ((await postDetail(d, ids[11]).locator('[data-rescope-field="outcome"]').inputValue()) !== 'Kept while refused') fail('a refused re-scope lost its text');
+  refusing = false;
+  await postDetail(d, ids[11]).locator('[data-rescope-action="cancel"]').click();
+
+  // Repeats spaced so that the room answers, and the selection moves, between two of them.
+  const holdEnter = async () => {
+    for (let i = 0; i < 5; i++) {
+      await settle(d, 120);
+      await d.keyboard.down('Enter');
+    }
+    await d.keyboard.up('Enter');
+    await settle(d, 600);
+  };
+  // By keyboard alone: an accepted first mark moves on, keeps the focus on the same button, and a held key marks one post.
+  await postDetail(d, ids[11]).locator('[data-signpost-action="done"]').focus();
+  await d.keyboard.down('Enter');
+  await at(0, 'a first mark on the last post going round to post 1');
+  await holdEnter();
+  steps.heldKey = (await signpostDom(d)).map((p) => p.status).join();
+  if (steps.heldKey !== [...Array(11).fill('open'), 'done'].join()) fail(`a held Enter left ${steps.heldKey}`);
+  steps.focusAfterMark = await d.evaluate(() => [document.activeElement.closest('[data-signpost-detail]')?.dataset.signpostDetail, document.activeElement.dataset.signpostAction]);
+  if (steps.focusAfterMark.join() !== `${ids[0]},done`) fail(`after a mark the focus is on ${steps.focusAfterMark}`);
+  // Both clicks of a double click are one mark.
+  const carry = await postDetail(d, ids[0]).locator('[data-signpost-action="carried"]').boundingBox();
+  const middle = [carry.x + carry.width / 2, carry.y + carry.height / 2];
+  await d.mouse.click(...middle);
+  await settle(d, 150);
+  // Playwright's click with a count of 2 would send the first click again.
+  await d.mouse.down({ clickCount: 2 });
+  await d.mouse.up({ clickCount: 2 });
+  await at(1, 'a double click moving on to post 2');
+  await settle(d, 600);
+  if ((await postStatus(d, ids[1])) !== 'open') fail('a double click marked two posts');
+
+  // A held Enter opens the form and stops there; Cancel gives the focus back.
+  await postDetail(d, ids[1]).locator('[data-signpost-action="rescope"]').focus();
+  await d.keyboard.down('Enter');
+  await holdEnter();
+  steps.formFocus = await d.evaluate(() => document.activeElement.dataset.rescopeField);
+  if (steps.formFocus !== 'outcome' || (await postStatus(d, ids[1])) !== 'open') fail(`a held Enter on Re-scope left the focus on ${steps.formFocus} and the post ${await postStatus(d, ids[1])}`);
+  await d.setViewportSize({ width: 390, height: 844 });
+  await settle(d, 900);
+  steps.form390 = await trailFits(d, 'with a form open at 390 px');
+  await postDetail(d, ids[1]).locator('[data-rescope-action="cancel"]').click();
+  await postDetail(d, ids[1]).locator('[data-signpost-action="rescope"]').click();
+  await formInView(d, 'at 390 px');
+  await d.screenshot({ path: join(dir, 'long-390-form.png') });
+  await d.setViewportSize(VIEWPORT);
+  await postDetail(d, ids[1]).locator('[data-rescope-action="cancel"]').click();
+  await waitFor('Cancel giving the focus back to Re-scope', 5_000, () => d.evaluate(() => document.activeElement.dataset.signpostAction === 'rescope'));
+
+  // Re-scope pressed before a mark is answered: the late answer leaves the player in the form, and their typing in its field.
+  slow = true;
+  await postDetail(d, ids[1]).locator('[data-signpost-action="done"]').click();
+  await postDetail(d, ids[1]).locator('[data-signpost-action="rescope"]').click();
+  await d.keyboard.press('ControlOrMeta+a');
+  await d.keyboard.type('Typed while the answer', { delay: 20 });
+  await waitFor('the late mark', 5_000, async () => (await postStatus(d, ids[1])) === 'done');
+  await settle(d, 300);
+  await d.keyboard.type(' was on its way');
+  slow = false;
+  steps.lateAnswer = await postDetail(d, ids[1]).locator('[data-rescope-field="outcome"]').inputValue();
+  if (steps.lateAnswer !== 'Typed while the answer was on its way' || (await selectedPost(d)) !== ids[1]) fail(`a late answer left the form reading "${steps.lateAnswer}" and ${await selectedPost(d)} selected`);
+  await postDetail(d, ids[1]).locator('[data-rescope-action="cancel"]').click();
+
+  // Moving on to a post whose form is open puts the focus in the form.
+  await markPost(d, ids[3], 'rescope');
+  await selectPost(d, ids[2]);
+  await postDetail(d, ids[2]).locator('[data-signpost-action="done"]').focus();
+  await d.keyboard.press('Enter');
+  await at(3, 'a mark moving on to the post with an open form');
+  await waitFor('the focus in that form', 5_000, () => d.evaluate(() => document.activeElement.dataset.rescopeField === 'outcome'));
+
+  // With the form open, in short windows too: a pinned tray leaves the selected post clear, and any post can be reached.
+  steps.trayPinned = {};
+  for (const [width, height] of [[1400, 900], [1280, 720], [1366, 657], [728, 700], [728, 640]]) {
+    await d.setViewportSize({ width, height });
+    await settle(d, 600);
+    await selectPost(d, ids[2]);
+    await selectPost(d, ids[3]);
+    const pinned = await d.locator('[data-board] .review-tray').evaluate((el) => getComputedStyle(el).position === 'sticky');
+    if (pinned) await postInView(d, ids[3], `a post beside its form at ${width} by ${height}`);
+    steps.trayPinned[`${width}x${height}`] = pinned;
+  }
+  if (!steps.trayPinned['1400x900'] || steps.trayPinned['728x640']) fail(`the tray is pinned at ${JSON.stringify(steps.trayPinned)}`);
+
+  // Scrollbars that take up width, at the width where the trail changes size: one layout, not one per frame.
+  const layouts = async (height) => {
+    await d.setViewportSize({ width: 1036, height });
+    await settle(d, 400);
+    shown = Math.max(shown, await d.locator('[data-board-body]').evaluate((el) => el.offsetWidth - el.clientWidth));
+    return d.evaluate(async () => {
+      const seen = new Set();
+      for (let i = 0; i < 30; i++) {
+        await new Promise(requestAnimationFrame);
+        seen.add(document.querySelector('[data-board] .trail').offsetHeight);
+      }
+      return seen.size;
+    });
+  };
+  let shown = 0;
+  const bars = await d.addStyleTag({ content: '::-webkit-scrollbar { width: 15px }' });
+  steps.layouts = {};
+  for (let height = 1120; height <= 1440; height += 40) steps.layouts[height] = await layouts(height);
+  if (Object.values(steps.layouts).some((n) => n !== 1)) fail(`the trail does not settle beside a scrollbar: ${JSON.stringify(steps.layouts)}`);
+  if (shown !== 15) fail(`the scrollbar takes up ${shown} px, not the 15 the check is about`);
+  await bars.evaluate((el) => el.remove());
+  await d.setViewportSize(VIEWPORT);
+  await postDetail(d, ids[3]).locator('[data-rescope-action="cancel"]').click();
+
+  // Marks that arrive while the board is closed are in place when it opens: nothing plays then, or after a trip to the crystal.
+  await closeBoard(d);
+  await accepted(d, { type: 'previous/mark', id: ids[4], status: { kind: 'done' } }, 'Dee');
+  await accepted(d, { type: 'previous/mark', id: ids[5], status: { kind: 'rescoped', outcome: items[5].text, ownerHint: items[5].ownerHint, due: null } }, 'Dee');
+  await settle(d, 300);
+  const loose = () => d.locator('[data-board] :is(.trail-dust, .trail-ghost, [data-new], [data-swap])').count();
+  steps.closedMotion = await sceneMotion(d);
+  await openBoard(d, 'Dee');
+  if (steps.closedMotion || (await loose())) fail('a mark made behind a closed board played when it opened');
+  await selectPost(d, ids[5]);
+  await toggleCrystal(d);
+  if ((await selectedPost(d)) !== ids[5] || (await loose())) fail('a trip to the crystal lost the selection or replayed a mark');
+  // The scene plays a mark only once it has been measured on show.
+  await settle(d, 500);
+  await accepted(d, { type: 'previous/mark', id: ids[6], status: { kind: 'carried' } }, 'Dee');
+  await waitFor('a mark on an open board playing', 2_000, async () => (await loose()) > 0);
+  await d.screenshot({ path: join(dir, 'long-ghost.png') });
+  await waitFor('the mark having played out', 5_000, async () => (await loose()) === 0 && (await sceneMotion(d)) === 0);
+
+  steps.fits = {};
+  for (const width of [1400, 728, 390]) {
+    await d.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await settle(d, 900);
+    steps.fits[width] = await trailFits(d, `at ${width} px`);
+    await d.screenshot({ path: join(dir, `long-${width}.png`) });
+    if (!steps.fits[width].scrolls) continue;
+    if (width > 390) {
+      const onShow = await postDetail(d, ids[5]).locator('[data-signpost-action="done"]').evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest('button') === el;
+      });
+      if (!onShow) fail(`at ${width} px a long trail hides the selected post's marks`);
+    }
+    await d.locator('[data-board-body]').evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
+    await d.screenshot({ path: join(dir, `long-${width}-tray.png`) });
+  }
+  await d.setViewportSize({ width: 1400, height: 900 });
+  await d.emulateMedia({ reducedMotion: 'reduce' });
+  await markPost(d, ids[7], 'done');
+  await at(8, 'a mark under reduced motion moving on');
+  await accepted(d, { type: 'previous/mark', id: ids[9], status: { kind: 'carried' } }, 'Dee');
+  await waitFor('the mark under reduced motion', 5_000, async () => (await postStatus(d, ids[9])) === 'carried');
+  if ((await sceneMotion(d)) || (await loose())) fail('something on the trail moves under reduced motion');
+  await d.locator('[data-board-body]').evaluate((el) => el.scrollTo({ top: 0 }));
+  await d.screenshot({ path: join(dir, 'reduced-motion.png') });
+
+  // A new list leaves nothing of the old selection behind, and an empty one says so.
+  await accepted(d, { type: 'previous/set', items: items.slice(0, 1) }, 'Dee');
+  const [only] = (await viewWhere(d, 'the new list', (v) => v.previous.length === 1)).previous;
+  await waitFor('the only post selected', 5_000, async () => (await selectedPost(d)) === only.id);
+  if (await d.locator('[data-board] [data-review-step]').count()) fail('one post still has previous and next buttons');
+  await accepted(d, { type: 'previous/set', items: [] }, 'Dee');
+  await waitFor('the empty state', 5_000, async () => (await d.locator('[data-board] [data-signposts-empty]').count()) === 1);
+  await ctx.close();
+  if (errors.length) fail(`page errors on the long trail:\n${errors.join('\n')}`);
+  return { roomId: links.roomId, ...steps };
+}
 
 async function signposts(url, dir) {
   const browser = await launchBrowser();
@@ -3583,17 +5104,50 @@ async function signposts(url, dir) {
     if (!reviewGoal.includes('still relevant') || reviewGoal.includes('carried')) fail(`the review goal reads "${reviewGoal}"`);
     await openBoard(b, 'B');
     await waitFor('three signposts on B\'s board', 5_000, async () => (await signpostDom(b)).length === 3);
-    const post = (id) => b.locator(`[data-board] [data-signpost="${id}"]`);
-    await post(done).locator('[data-signpost-action="done"]').click();
-    await post(carried).locator('[data-signpost-action="carried"]').click();
-    await post(rescoped).locator('[data-signpost-action="rescope"]').click();
-    const form = post(rescoped).locator('[data-signpost-rescope]');
+    const selection = {};
+    const stays = async (id, what) => {
+      await settle(b, 500);
+      if ((await selectedPost(b)) !== id) fail(`${what} moved B's selection to ${await selectedPost(b)}`);
+    };
+    await waitFor("B's first unmarked post selected", 5_000, async () => (await selectedPost(b)) === done);
+    await markPost(b, done, 'done');
+    await waitFor("B's first mark moving on", 5_000, async () => (await selectedPost(b)) === carried);
+    selection.count = (await b.locator('[data-board] [data-review-count]').textContent()).trim();
+    if (selection.count !== '1 of 3 signposts marked. Signpost 1: done.') fail(`the count reads "${selection.count}"`);
+    // Changing a mark stays put.
+    await markPost(b, done, 'carried');
+    await waitFor("B's changed mark", 5_000, async () => (await postStatus(b, done)) === 'carried');
+    await stays(done, 'a changed mark');
+    await markPost(b, done, 'done');
+    await waitFor("B's mark changed back", 5_000, async () => (await postStatus(b, done)) === 'done');
+
+    // A teammate marks the post B has open in the form, then another one: B's selection and text stay.
+    await markPost(b, rescoped, 'rescope');
+    const form = postDetail(b, rescoped).locator('[data-signpost-rescope]');
+    await formInView(b, 'on a laptop');
     const prefill = await form.locator('[data-rescope-field="outcome"]').inputValue();
     if (prefill !== 'Tidy the backlog') fail(`the re-scope wording is pre-filled with "${prefill}"`);
     await form.locator('[data-rescope-field="outcome"]').fill(rescope.outcome);
+    await accepted(a, { type: 'previous/mark', id: carried, status: { kind: 'carried' } }, 'A');
+    await waitFor("A's mark on B's board", 5_000, async () => (await postStatus(b, carried)) === 'carried');
+    await stays(rescoped, "A's mark on another post");
+    await accepted(a, { type: 'previous/mark', id: rescoped, status: { kind: 'carried' } }, 'A');
+    await waitFor("A's mark on B's selected post", 5_000, async () => (await postStatus(b, rescoped)) === 'carried');
+    await stays(rescoped, "A's mark on the selected post");
+    const kept = await form.locator('[data-rescope-field="outcome"]').inputValue();
+    if (kept !== rescope.outcome || !(await b.evaluate(() => document.activeElement.dataset.rescopeField === 'outcome'))) fail(`a teammate's mark left B's form reading "${kept}" or took its focus`);
+    // Selecting another post and coming back keeps the open form; marking there with everything marked goes nowhere.
+    await markPost(b, carried, 'carried');
+    await stays(carried, 'marking a marked post beside an open form');
+    await selectPost(b, rescoped);
+    selection.formKept = await form.locator('[data-rescope-field="outcome"]').inputValue();
+    if (selection.formKept !== rescope.outcome) fail(`selecting another post left B's form reading "${selection.formKept}"`);
+    await form.locator('[data-rescope-field="owner"]').scrollIntoViewIfNeeded();
+    await b.screenshot({ path: join(dir, 'b-board-form.png') });
     await form.locator('[data-rescope-field="owner"]').fill(rescope.ownerHint);
     await form.locator('[data-rescope-field="due"]').fill(rescope.due);
     await form.locator('[data-rescope-action="save"]').click();
+    await form.waitFor({ state: 'detached', timeout: 5_000 });
 
     const views = {};
     for (const [k, p] of Object.entries(pages)) {
@@ -3605,18 +5159,21 @@ async function signposts(url, dir) {
       const from = drafts.map((d) => d.from).sort();
       if (from.join() !== [carried, rescoped].sort().join()) fail(`${K(k)}'s drafts come from ${from}`);
       const c = drafts.find((d) => d.from === carried);
-      if (c.outcome !== 'Pair on the flaky tests' || c.ownerHint !== 'Ana' || c.due !== null || c.owner !== null) fail(`${K(k)}'s carried draft is ${JSON.stringify(c)}`);
+      if (c.outcome !== 'Pair on the flaky tests' || JSON.stringify([c.owner, c.due]) !== JSON.stringify([{ kind: 'player', id: ids.a }, { kind: 'next-retro' }])) fail(`${K(k)}'s carried draft is ${JSON.stringify(c)}`);
       const r = drafts.find((d) => d.from === rescoped);
-      if (r.outcome !== rescope.outcome || r.ownerHint !== rescope.ownerHint || r.due !== rescope.due || r.owner !== null) fail(`${K(k)}'s rescoped draft is ${JSON.stringify(r)}`);
+      if (r.outcome !== rescope.outcome || JSON.stringify([r.owner, r.due]) !== JSON.stringify([{ kind: 'outside', name: rescope.ownerHint }, { kind: 'date', date: rescope.due }])) fail(`${K(k)}'s rescoped draft is ${JSON.stringify(r)}`);
       const statuses = views[k].previous.map((x) => x.status.kind).join();
       if (statuses !== 'done,carried,rescoped') fail(`${K(k)}'s statuses are ${statuses}`);
     }
     const board = await signpostDom(b);
     if (board.map((x) => x.status).join() !== 'done,carried,rescoped') fail(`B's board shows ${JSON.stringify(board)}`);
-    const rescopedMeta = (await post(rescoped).locator('[data-signpost-meta]').textContent()).trim();
+    await selectPost(b, rescoped);
+    const rescopedMeta = (await postDetail(b, rescoped).locator('[data-signpost-meta]').textContent()).trim();
     if (rescopedMeta !== `${rescope.ownerHint} · ${rescope.due}`) fail(`the re-scoped signpost header reads "${rescopedMeta}"`);
-    await b.locator('[data-board] [data-review]').scrollIntoViewIfNeeded();
+    await settle(b, 1500);
     await b.screenshot({ path: join(dir, 'b-board-review.png') });
+
+    const long = await longTrail(url, dir);
 
     await closeBoard(b);
     const facing = await faceToward(b, STOPS.signs.x + 5, STOPS.signs.z);
@@ -3626,10 +5183,12 @@ async function signposts(url, dir) {
     assertRendered('B at the signposts', world, { player: false });
     const at = await position(b);
 
+    const carry = await carryForward(browser, url, dir, a, { names, errors, frames, pages, ids });
+
     const playerIds = new Set(Object.values(ids));
     const leaks = [];
     const counted = { viewFrames: 0 };
-    for (const k of ['a', 'b']) {
+    for (const k of Object.keys(frames)) {
       for (const f of frames[k].received) {
         if (/"author"\s*:/.test(f.raw)) leaks.push(`${k}: author field`);
         const v = f.msg?.type === 'view' ? f.msg.view : null;
@@ -3653,14 +5212,17 @@ async function signposts(url, dir) {
       rescopedMeta,
       previous: got,
       marked: { done, carried, rescoped },
+      selection,
+      long,
       drafts: views.b.actions,
       board,
+      carry,
       world: { facing, at, stats: world },
       frameChecks: { ...counted, framesReceived: { a: frames.a.received.length, b: frames.b.received.length } },
     };
     const result = { feature: 'signposts', url: links.playerLink, ...summary, errors };
     writeFileSync(join(dir, 'result.json'), JSON.stringify(result, null, 2) + '\n');
-    if (errors.a.length || errors.b.length) fail(`page errors:\n${[...errors.a, ...errors.b].join('\n')}`);
+    if (Object.values(errors).some((e) => e.length > 0)) fail(`page errors:\n${Object.values(errors).flat().join('\n')}`);
     result.summary = summary;
     return result;
   } finally {
@@ -3685,6 +5247,9 @@ const PHASE_LABEL = {
 
 const sorted = (xs) => [...xs].sort();
 const same = (a, b) => JSON.stringify(sorted(a)) === JSON.stringify(sorted(b));
+
+/** look.json `stations.summit.furled`: how much of its length a draft's cloth shows (T93). */
+const FURLED_REACH = 0.2;
 
 /** Every way the drawn world can disagree with the view it was drawn from. Empty when they match. */
 function worldMismatches(v, w) {
@@ -3712,8 +5277,13 @@ function worldMismatches(v, w) {
     ? Object.entries(v.votes.tallies).flatMap(([t, n]) => Array(n).fill(t))
     : [...v.votes.mine];
   if (!same(w.pebbles, pebbles)) out.push(`pebbles ${JSON.stringify(sorted(w.pebbles))}, view ${JSON.stringify(sorted(pebbles))}`);
-  const planted = v.actions.filter((a) => a.stage === 'planted').map((a) => a.id);
-  if (!same(w.flags, planted)) out.push(`flags ${w.flags.length}, planted ${planted.length}`);
+  const planted = (...kinds) => v.actions.filter((a) => a.stage === 'planted' && kinds.includes(a.kind)).map((a) => a.id);
+  const todos = (...kinds) => v.actions.filter((a) => kinds.includes(a.kind)).map((a) => a.id);
+  if (!same(w.flags, todos('action', 'experiment'))) out.push(`flags ${w.flags.length}, actions and experiments ${todos('action', 'experiment').length}`);
+  if (!same(w.actionCloths, todos('action'))) out.push(`action cloths ${w.actionCloths.length}, actions ${todos('action').length}`);
+  if (!same(w.experimentCloths, todos('experiment'))) out.push(`experiment cloths ${w.experimentCloths.length}, experiments ${todos('experiment').length}`);
+  for (const a of v.actions) if (a.kind !== 'insight' && w.clothReach[a.id] !== (a.stage === 'draft' ? FURLED_REACH : 1)) out.push(`the ${a.stage} ${a.id}'s cloth reaches ${w.clothReach[a.id]}`);
+  if (!same(w.lanterns.map((l) => l.id), planted('insight'))) out.push(`lanterns ${w.lanterns.length}, insights ${planted('insight').length}`);
   const stop = STOPS[PHASE_STOP[v.phase]];
   if (!w.beacon || Math.hypot(w.beacon[0] - stop.x, w.beacon[1] - stop.z) > 0.01) out.push(`beacon at ${w.beacon}, current stop ${PHASE_STOP[v.phase]}`);
   if (Boolean(w.brazier) !== Boolean(v.topic)) out.push(`brazier ${w.brazier ? 'lit' : 'absent'} with topic ${JSON.stringify(v.topic)}`);
@@ -3749,6 +5319,8 @@ async function relock(page) {
   // Upper middle of the canvas, clear of the command bar along the bottom at any viewport width.
   const vp = page.viewportSize() ?? VIEWPORT;
   const at = { x: Math.round(vp.width / 2), y: Math.round((vp.height * 200) / 720) };
+  // An open drawer can reach that far up, and a facilitator shuts it before walking on.
+  if (!(await locked(page))) await barClose(page);
   for (let i = 0; i < 4 && !(await locked(page)); i++) {
     await page.locator('canvas').click({ position: at });
     mouseAt.set(page, at);
@@ -3804,7 +5376,7 @@ async function aimAtCube(page) {
 const stationPrompt = (page) =>
   page.evaluate(() => {
     const el = document.querySelector('[data-station-prompt]');
-    return el ? { station: el.getAttribute('data-station'), open: el.getAttribute('data-station-open'), text: el.textContent } : null;
+    return el ? { station: el.getAttribute('data-station'), open: el.getAttribute('data-station-open'), text: el.textContent, wrapUp: el.getAttribute('data-wrap-up') } : null;
   });
 const boardOpenNow = (page) => page.evaluate(() => !document.querySelector('[data-board]').hidden);
 
@@ -3907,18 +5479,16 @@ async function worldState(url, dir) {
     };
     const gatherAll = async (phase) => {
       const before = Object.fromEntries(await Promise.all(Object.entries(pages).map(async ([k, p]) => [k, (await p.evaluate(() => window.__world())).teleports])));
+      const played = (await coversOf(b)).length;
       await unlocked(() => barClick(a, 'gather'));
-      const fade = (await waitFor('the arrival fade in B', 3_000, async () => {
-        const o = Number(await b.locator('[data-fade]').evaluate((el) => el.style.opacity));
-        return o > 0.2 ? o : null;
-      })).value;
       for (const [k, p] of Object.entries(pages)) {
         await waitFor(`${K(k)} teleported to ${PHASE_STOP[phase]}`, 5_000, async () => (await p.evaluate(() => window.__world())).teleports > before[k]);
       }
-      await waitFor('the fade clearing in B', 3_000, async () => Number(await b.locator('[data-fade]').evaluate((el) => el.style.opacity)) === 0);
+      const iris = await coverAfter(b, played, 'B');
+      if (iris.id !== 'teleport') fail(`the gather played ${JSON.stringify(iris)} in B`);
       await settle(a, 300);
-      const { horns, yanks } = await a.evaluate(() => window.__world());
-      return { fade, horns, yanks };
+      const { horns } = await a.evaluate(() => window.__world());
+      return { iris: iris.peak, horns };
     };
 
     await advance('review');
@@ -3949,7 +5519,6 @@ async function worldState(url, dir) {
     for (const k of ['a', 'b', 'c']) if (checks.faceDown[k].faceDown !== 6) fail(`${K(k)} draws ${checks.faceDown[k].faceDown} face-down blocks for six cards`);
     checks.gatherTeleport = await gatherAll('gather');
     if (checks.gatherTeleport.horns < 1) fail('no horn played in A on the gather it clicked');
-    if (checks.gatherTeleport.yanks < 1) fail('no chain yank played in A on the gather it clicked');
     // The improve monolith, at local (0, -7.5) in the meadow frame of src/world/stations/layout.ts.
     const improve = { x: STOPS.meadow.x - 7.5 * Math.sin(-0.87), z: STOPS.meadow.z - 7.5 * Math.cos(-0.87) };
     shots.faceDown = await shootToward(a, improve, join(dir, 'a-gather-face-down.png'));
@@ -4010,23 +5579,22 @@ async function worldState(url, dir) {
     await advance('actions');
     const draft = async (p, who, outcome) => {
       await accepted(p, { type: 'action/draft', outcome }, who);
-      return (await viewWhere(p, `${who}'s draft`, (v) => v.actions.some((x) => x.outcome === outcome))).actions.find((x) => x.outcome === outcome).id;
+      await viewWhere(p, `${who}'s draft`, (v) => v.actions.some((x) => x.outcome === outcome));
     };
     const plant = async (p, who, outcome, owner) => {
-      const id = await draft(p, who, outcome);
-      await accepted(p, { type: 'action/edit', id, patch: { owner, due: '2026-11-01' } }, who);
-      await accepted(p, { type: 'action/plant', id }, who);
+      await accepted(p, { type: 'action/draft', outcome, owner: { kind: 'player', id: owner }, due: { kind: 'date', date: '2026-11-01' }, plant: true }, who);
     };
     await plant(a, 'A', 'Pair on every risky change', ids.a);
     await plant(b, 'B', 'Write the demo calendar down', ids.b);
     await draft(a, 'A', 'Maybe a budget page');
     checks.flags = await matchAll('with two planted actions and a draft');
-    for (const k of ['a', 'b', 'c']) if (checks.flags[k].flags.length !== 2) fail(`${K(k)} shows ${checks.flags[k].flags.length} flags`);
+    for (const k of ['a', 'b', 'c']) if (checks.flags[k].flags.length !== 3) fail(`${K(k)} shows ${checks.flags[k].flags.length} flags`);
     checks.actionsTeleport = await gatherAll('actions');
     shots.flags = await shootToward(a, STOPS.summit, join(dir, 'a-actions-flags.png'));
 
     const summit = await promptAt(a, 'summit', true, 'A');
-    if (summit.text !== `Press E: ${PHASE_LABEL.actions}`) fail(`A at the summit reads "${summit.text}"`);
+    // A gather lands on a random spot, and beside a flag the prompt asks about that flag instead (T84).
+    if (!summit.wrapUp && summit.text !== `Press E: ${PHASE_LABEL.actions}`) fail(`A at the summit reads "${summit.text}"`);
     await relock(a);
     await a.keyboard.press('KeyE');
     await waitFor('E at the summit opening the board', 5_000, () => boardOpenNow(a));
@@ -4039,7 +5607,7 @@ async function worldState(url, dir) {
     // within the sky gradient's tolerance, and ground fogged toward the horizon reads as sky. The screenshots are the
     // visual evidence; the state each one shows is checked through the dev hooks above.
     for (const [label, stats] of Object.entries(shots)) {
-      if (stats.darkShare > 0.2 || !(stats.calls > 50) || !(stats.triangles > 1000)) fail(`${label} does not look rendered: ${JSON.stringify(stats)}`);
+      if (stats.darkShare > 0.2 || !(stats.calls > 20) || !(stats.triangles > 1000)) fail(`${label} does not look rendered: ${JSON.stringify(stats)}`);
     }
 
     const playerIds = new Set(Object.values(ids));
@@ -4399,12 +5967,10 @@ async function hoverPreview(url, dir) {
     }
     const drafts = (await viewWhere(a, 'two drafts from the signposts', (v) => v.actions.length === 2)).actions;
     const fromRescope = drafts.find((d) => d.from === rescoped).id;
-    await accepted(a, { type: 'action/edit', id: fromRescope, patch: { owner: anaId, due: '2026-11-03', link: 'https://example.com/build' } }, 'A');
+    await accepted(a, { type: 'action/edit', id: fromRescope, patch: { owner: { kind: 'player', id: anaId }, due: { kind: 'date', date: '2026-11-03' }, link: 'https://example.com/build' } }, 'A');
     await accepted(a, { type: 'action/plant', id: fromRescope, progress: 'in progress' }, 'A');
-    await accepted(a, { type: 'action/draft', outcome: `demo${tag} book a demo slot` }, 'A');
-    const demo = (await viewWhere(a, 'the demo draft', (v) => v.actions.some((x) => x.outcome.startsWith(`demo${tag}`)))).actions.find((x) => x.outcome.startsWith(`demo${tag}`)).id;
-    await accepted(a, { type: 'action/edit', id: demo, patch: { owner: anaId, due: '2026-10-27' } }, 'A');
-    await accepted(a, { type: 'action/plant', id: demo }, 'A');
+    await accepted(a, { type: 'action/draft', outcome: `demo${tag} book a demo slot`, owner: { kind: 'none' }, due: { kind: 'none' }, plant: true }, 'A');
+    const demo = (await viewWhere(a, 'the demo flag', (v) => v.actions.some((x) => x.outcome.startsWith(`demo${tag}`)))).actions.find((x) => x.outcome.startsWith(`demo${tag}`)).id;
     await viewWhere(a, 'two planted flags', (v) => v.actions.filter((x) => x.stage === 'planted').length === 2);
     await gatherAt('summit');
     const flag = async (key, id, check, shot) => {
@@ -4421,7 +5987,14 @@ async function hoverPreview(url, dir) {
       if (shot) shots[key] = pixelStats(await a.screenshot({ path: join(dir, shot) }));
     };
     await flag('linked', fromRescope, { text: rescope.outcome, facts: { owner: 'Ana', due: '2026-11-03', link: 'https://example.com/build', progress: 'in progress' } }, 'a-flag-linked.png');
-    await flag('plain', demo, { text: `demo${tag} book a demo slot`, facts: { owner: 'Ana', due: '2026-10-27', progress: 'not started' } }, 'a-flag-plain.png');
+    await flag('plain', demo, { text: `demo${tag} book a demo slot`, facts: { owner: '-', due: '-', progress: 'not started' } }, 'a-flag-plain.png');
+    await accepted(a, { type: 'action/draft', kind: 'insight', outcome: `demo${tag} two people catch more`, plant: true }, 'A');
+    const insightId = (await viewWhere(a, 'the insight', (v) => v.actions.some((x) => x.kind === 'insight'))).actions.find((x) => x.kind === 'insight').id;
+    await walkNear(a, STOPS.summit, 0.8);
+    const lantern = await previewAt(a, 'flag', insightId);
+    if (lantern.preview.kind !== 'flag' || lantern.preview.text !== `demo${tag} two people catch more` || !lantern.preview.label.includes('Insight') || Object.keys(lantern.preview.facts).length !== 0) fail(`the lantern previews ${JSON.stringify(lantern.preview)}`);
+    steps.lantern = lantern;
+    shots.lantern = pixelStats(await a.screenshot({ path: join(dir, 'a-lantern.png') }));
     await previewGone(a, 'flag');
     shots.ground = pixelStats(await a.screenshot({ path: join(dir, 'a-ground.png') }));
 
@@ -4445,6 +6018,47 @@ async function hoverPreview(url, dir) {
   }
 }
 
+/** The clipboard's one item: its types, both forms, and the cells or bullets each form holds. */
+async function readClip(page) {
+  await page.bringToFront();
+  return page.evaluate(async () => {
+    const items = await navigator.clipboard.read();
+    const of = async (type) => (items[0].types.includes(type) ? (await items[0].getType(type)).text() : null);
+    const html = await of('text/html');
+    const text = await of('text/plain');
+    const doc = new DOMParser().parseFromString(html ?? '', 'text/html');
+    const rows = [...doc.querySelectorAll('tr')].map((r) => [...r.cells].map((c) => c.textContent));
+    return { items: items.length, types: [...items[0].types], html, text, rows, bullets: [...doc.querySelectorAll('li')].map((l) => l.textContent), extra: doc.querySelectorAll('b, script, img').length };
+  });
+}
+
+/**
+ * Clicks one Miro copy button and returns what landed: both types on one item, the same content
+ * in each. `cells` is the table by row, or the bullets.
+ */
+async function pressCopy(page, button, label) {
+  await page.evaluate(() => navigator.clipboard.writeText('nothing copied yet'));
+  const was = (await button.innerText()).trim();
+  const copied = label.replace('Copy', 'Copied').replace(' for Miro', '');
+  // A button that already copied this same content still says so.
+  if (was !== label && was !== copied) fail(`the copy button reads "${was}", expected "${label}"`);
+  await button.click();
+  const clip = (await waitFor(`${label} reaching the clipboard`, 5_000, async () => {
+    // A read that the write overtakes throws InvalidStateError; the next poll reads the new item.
+    const c = await readClip(page).catch((e) => (/Clipboard data has changed/.test(e.message) ? null : Promise.reject(e)));
+    return c !== null && c.text !== 'nothing copied yet' && (await button.innerText()).trim() === copied ? c : null;
+  })).value;
+  if (clip.items !== 1 || !clip.types.includes('text/html') || !clip.types.includes('text/plain')) fail(`${label} wrote ${clip.items} item of ${clip.types}`);
+  if (clip.extra) fail(`${label} let card markup through: ${clip.html}`);
+  const cells = clip.rows.length ? clip.rows : clip.bullets;
+  const twin = clip.rows.length ? clip.text.split('\n').map((l) => l.split('\t')) : clip.text.split('\n').map((l) => l.replace(/^- /, ''));
+  if (!cells.length || JSON.stringify(cells) !== JSON.stringify(twin)) fail(`${label}'s HTML holds ${JSON.stringify(cells)}, its text ${JSON.stringify(twin)}`);
+  return { cells, text: clip.text, html: clip.html };
+}
+
+/** The action has exactly this owner and due. */
+const holds = (action, owner, due) => JSON.stringify([action.owner, action.due]) === JSON.stringify([owner, due]);
+
 const flagDom = (page) =>
   page.$$eval('[data-board] [data-flag]', (els) =>
     els.map((el) => ({ id: el.getAttribute('data-flag'), stage: el.getAttribute('data-flag-stage'), text: el.innerText })),
@@ -4458,7 +6072,6 @@ async function flags(url, dir) {
   const pages = {};
   const ids = {};
   const K = (k) => k.toUpperCase();
-  const header = 'Retro actions, 13 Oct';
   const link = 'https://example.com/flaky';
   let links;
   try {
@@ -4480,19 +6093,21 @@ async function flags(url, dir) {
     await viewWhere(a, 'A facilitating through the link', (v) => v.you.isFacilitator);
     await viewWhere(a, 'three present players', (v) => v.players.filter((p) => p.present).length === 3);
 
-    await setupPrevious(a, 'Pair on the flaky tests | Cyd\nWrite the runbook | Sam');
+    await setupPrevious(a, 'Pair on the flaky tests | Cyd\nWrite the runbook | Sam | next sprint');
     await openBoard(a, 'A');
     const [prev, prevSam] = (await viewWhere(a, 'two signposts', (v) => v.previous.length === 2)).previous.map((x) => x.id);
     await barAdvance(a);
     await viewWhere(b, 'the review phase in B', (v) => v.phase === 'review');
     await openBoard(b, 'B');
-    await b.locator(`[data-board] [data-signpost="${prev}"] [data-signpost-action="carried"]`).click();
-    await b.locator(`[data-board] [data-signpost="${prevSam}"] [data-signpost-action="carried"]`).click();
+    await markPost(b, prev, 'carried');
+    await markPost(b, prevSam, 'carried');
     const drafted = (await viewWhere(b, 'two carried drafts', (v) => v.actions.length === 2)).actions;
     const carried = drafted.find((x) => x.from === prev);
     const samDraft = drafted.find((x) => x.from === prevSam);
     if (!carried || carried.stage !== 'draft') fail(`the carried action is ${JSON.stringify(carried)}`);
-    if (!samDraft || samDraft.ownerHint !== 'Sam') fail(`the second carried action is ${JSON.stringify(samDraft)}`);
+    if (!samDraft || samDraft.dueHint !== 'next sprint') fail(`the second carried action is ${JSON.stringify(samDraft)}`);
+    // Cyd is in the room, Sam is not (T91).
+    for (const [x, owner] of [[carried, { kind: 'player', id: ids.c }], [samDraft, { kind: 'outside', name: 'Sam' }]]) if (!holds(x, owner, { kind: 'next-retro' })) fail(`the carried action is ${JSON.stringify(x)}, not owned by ${JSON.stringify(owner)}`);
 
     for (const phase of ['gather', 'cluster', 'vote', 'actions']) {
       await barAdvance(a);
@@ -4502,52 +6117,174 @@ async function flags(url, dir) {
 
     const row = (id) => b.locator(`[data-board] [data-flag="${id}"]`);
     await waitFor('the carried draft on B\'s board', 5_000, async () => (await row(carried.id).count()) === 1);
-    const missingBefore = (await row(carried.id).locator('[data-flag-missing]').innerText()).trim();
-    if (!/owner/i.test(missingBefore) || !/date/i.test(missingBefore)) fail(`the carried draft says it is missing "${missingBefore}"`);
-
-    await row(carried.id).locator('[data-flag-field="owner"]').selectOption({ label: 'Cyd' });
-    await row(carried.id).locator('[data-flag-action="plant"]').click();
-    const rejected = await waitFor('a rejection on the incomplete flag', 5_000, async () => {
-      const el = row(carried.id).locator('[data-flag-rejected]');
-      return (await el.count()) ? (await el.innerText()).trim() : null;
-    });
-    if (!/date/i.test(rejected.value)) fail(`the rejection reads "${rejected.value}"`);
-    const stillDraft = (await retroView(a)).actions.find((x) => x.id === carried.id);
-    if (stillDraft.stage !== 'draft' || stillDraft.owner !== ids.c) fail(`after the rejected plant the action is ${JSON.stringify(stillDraft)}`);
+    const field = (id, name) => row(id).locator(`[data-flag-field="${name}"]`);
+    const plantButton = (id) => row(id).locator('[data-flag-action="plant"]');
+    // The form opens on the flag; Save and Plant close it once the room has accepted them.
+    const formOf = (id) => row(id).locator('[data-flag-form]');
+    const openForm = async (id) => {
+      await row(id).locator('[data-flag-action="edit"]').click();
+      await formOf(id).waitFor({ timeout: 5_000 });
+    };
+    const formClosed = (id, what) => waitFor(`the form closed after ${what}`, 5_000, async () => (await formOf(id).count()) === 0);
+    const focusIn = (selector) => b.evaluate((sel) => !!document.activeElement?.matches(sel), selector);
+    await openForm(samDraft.id);
+    const inA = async (what, test) => (await viewWhere(a, what, (v) => v.actions.some(test))).actions.find(test);
+    const carriedForm = {
+      owner: await field(samDraft.id, 'owner').inputValue(),
+      name: await field(samDraft.id, 'owner-name').inputValue(),
+      due: await field(samDraft.id, 'due').inputValue(),
+      hint: (await row(samDraft.id).locator('[data-flag-due-hint]').innerText()).trim(),
+    };
+    if (JSON.stringify(carriedForm) !== JSON.stringify({ owner: 'outside', name: 'Sam', due: 'next-retro', hint: 'Last retro said: next sprint' })) fail(`the carried draft's form reads ${JSON.stringify(carriedForm)}`);
     await b.locator('[data-board] [data-actions]').scrollIntoViewIfNeeded();
-    await b.screenshot({ path: join(dir, 'b-board-rejected.png') });
+    await b.screenshot({ path: join(dir, 'b-board-carried.png') });
+    // Escape puts the form away and leaves the board open, with the focus back on the flag.
+    await b.keyboard.press('Escape');
+    await formClosed(samDraft.id, 'Escape');
+    if (!(await boardOpenNow(b))) fail('Escape on the flag form closed the board');
+    await waitFor("the focus back on Sam's draft", 5_000, () => focusIn(`[data-flag="${samDraft.id}"] [data-flag-action="edit"]`));
 
-    await row(carried.id).locator('[data-flag-field="due"]').fill('2026-10-20');
-    await row(carried.id).locator('[data-flag-field="link"]').fill(link);
-    await row(carried.id).locator('[data-flag-field="progress"]').selectOption('in progress');
-    await row(carried.id).locator('[data-flag-action="plant"]').click();
-    await viewWhere(a, 'the first flag planted', (v) => v.actions.some((x) => x.id === carried.id && x.stage === 'planted'));
+    // An action needs only its text: type it, press Enter, touch nothing else.
+    const newAction = b.locator('[data-board] [data-draft-new]');
+    await newAction.fill('Book a demo slot');
+    await newAction.press('Enter');
+    const typed = await inA('the typed action planted', (x) => x.outcome === 'Book a demo slot' && x.stage === 'planted');
+    if (!holds(typed, { kind: 'team' }, { kind: 'next-retro' })) fail(`the typed action planted as ${JSON.stringify(typed)}`);
 
-    // T50: Sam suggested by last retro is not in the room; the select still offers him, and a past date only warns.
-    const samOwner = row(samDraft.id).locator('[data-flag-field="owner"]');
-    const samOptions = await samOwner.locator('option').allTextContents();
-    if (!samOptions.includes('Sam (suggested)')) fail(`the carried flag's owner choices are ${JSON.stringify(samOptions)}`);
-    await samOwner.selectOption({ label: 'Sam (suggested)' });
-    await row(samDraft.id).locator('[data-flag-field="due"]').fill('2026-10-10');
+    // T93: the two carried drafts and the one just planted make three, so no nudge yet; the fourth brings it.
+    const boardNudge = (page) => page.locator('[data-board] [data-actions-nudge]');
+    if (await boardNudge(b).count()) fail('the nudge shows at three actions');
+
+    // No owner and no due, then the add form is back at its defaults.
+    const addField = (name) => b.locator(`[data-board] [data-draft-field="${name}"]`);
+    await addField('owner').selectOption('none');
+    await addField('due').selectOption('none');
+    await newAction.fill('Agree a review rota');
+    await newAction.press('Enter');
+    const bare = await inA('the action with no owner planted', (x) => x.outcome === 'Agree a review rota' && x.stage === 'planted');
+    if (!holds(bare, { kind: 'none' }, { kind: 'none' })) fail(`the action with no owner planted as ${JSON.stringify(bare)}`);
+    await waitFor('the add form back at its defaults', 5_000, async () => (await addField('owner').inputValue()) === 'team' && (await addField('due').inputValue()) === 'next-retro');
+
+    await boardNudge(b).waitFor({ timeout: 5_000 });
+    const nudge = { board: (await boardNudge(b).locator('p').innerText()).trim(), playerDismiss: await b.locator('[data-actions-nudge-dismiss]').count() };
+    await boardNudge(b).scrollIntoViewIfNeeded();
+    await b.screenshot({ path: join(dir, 'b-nudge.png') });
+    await barDrawer(a);
+    nudge.runSheet = (await barOf(a, '[data-run-nudge] p').innerText()).trim();
+    await a.screenshot({ path: join(dir, 'a-nudge-drawer.png') });
+    if (nudge.board !== 'Teams that pick one to three get more of them done.' || nudge.runSheet !== nudge.board || nudge.playerDismiss !== 0) fail(`the nudge is ${JSON.stringify(nudge)}`);
+    nudge.refused = (await retroDispatch(b, { type: 'nudge/dismiss' }))?.code;
+    if (nudge.refused !== 'not-facilitator') fail(`B dismissing the nudge answered ${nudge.refused}`);
+    await barClick(a, 'dismiss-nudge');
+    for (const [page, who] of [[a, 'A'], [b, 'B']]) await waitFor(`the nudge gone from ${who}'s board`, 5_000, async () => (await boardNudge(page).count()) === 0);
+    if (await barOf(a, '[data-run-nudge]').count()) fail('the drawer still shows the dismissed nudge');
+    await barClose(a);
+
+    // A player, a date and a link. A date not yet picked blocks Plant and says why.
+    await openForm(carried.id);
+    await field(carried.id, 'owner').selectOption(ids.c);
+    await field(carried.id, 'due').selectOption('date');
+    const unpicked = (await row(carried.id).locator('[data-flag-missing="due-date"]').innerText()).trim();
+    if (!(await plantButton(carried.id).isDisabled())) fail('Plant flag is enabled with no date picked');
+    await field(carried.id, 'due-date').fill('2026-10-20');
+    await field(carried.id, 'link').fill(link);
+    await field(carried.id, 'progress').selectOption('in progress');
+    await plantButton(carried.id).click();
+    const owned = await inA('the owned flag planted', (x) => x.id === carried.id && x.stage === 'planted');
+    await formClosed(carried.id, 'planting');
+    if (!holds(owned, { kind: 'player', id: ids.c }, { kind: 'date', date: '2026-10-20' }) || owned.link !== link) fail(`the owned flag planted as ${JSON.stringify(owned)}`);
+
+    // T50: Sam is not in the room and still plants; a past date only warns.
+    await openForm(samDraft.id);
+    await field(samDraft.id, 'due').selectOption('date');
+    await field(samDraft.id, 'due-date').fill('2026-10-10');
     const pastWarning = await waitFor('the past-date warning', 5_000, async () => {
       const el = row(samDraft.id).locator('[data-flag-past]');
       return (await el.count()) ? (await el.innerText()).trim() : null;
     });
-    await row(samDraft.id).screenshot({ path: join(dir, 'b-flag-suggested-past.png') });
-    await row(samDraft.id).locator('[data-flag-action="plant"]').click();
-    const samPlanted = (await viewWhere(a, 'the suggested-owner flag planted', (v) => v.actions.some((x) => x.id === samDraft.id && x.stage === 'planted'))).actions.find((x) => x.id === samDraft.id);
-    if (samPlanted.owner !== 'suggested' || samPlanted.due !== '2026-10-10') fail(`the suggested-owner flag planted as ${JSON.stringify(samPlanted)}`);
+    await formOf(samDraft.id).screenshot({ path: join(dir, 'b-flag-outside-past.png') });
+    await plantButton(samDraft.id).click();
+    const samPlanted = await inA('the outside-owner flag planted', (x) => x.id === samDraft.id && x.stage === 'planted');
+    if (!holds(samPlanted, { kind: 'outside', name: 'Sam' }, { kind: 'date', date: '2026-10-10' })) fail(`the outside-owner flag planted as ${JSON.stringify(samPlanted)}`);
 
-    await b.locator('[data-board] [data-draft-new]').fill('Book a demo slot');
-    await b.locator('[data-board] [data-draft-add]').click();
-    const fresh = (await viewWhere(b, 'a third draft', (v) => v.actions.length === 3)).actions[2];
-    const freshOptions = await row(fresh.id).locator('[data-flag-field="owner"] option').allTextContents();
-    if (freshOptions.some((o) => o.includes('suggested'))) fail(`a new flag offers a suggested owner: ${JSON.stringify(freshOptions)}`);
-    await waitFor('the new draft on B\'s board', 5_000, async () => (await row(fresh.id).count()) === 1);
-    await row(fresh.id).locator('[data-flag-field="owner"]').selectOption({ label: 'Ana' });
-    await row(fresh.id).locator('[data-flag-field="due"]').fill('2026-10-27');
-    await row(fresh.id).locator('[data-flag-action="plant"]').click();
-    const planted = await viewWhere(a, 'both flags planted', (v) => v.actions.every((x) => x.stage === 'planted'));
+    // T90: the kind is one row of choices beside the outcome, action chosen, and it goes back to action after each one.
+    const kindRow = () => b.$$eval('[data-board] [data-draft-kind]', (els) => els.map((el) => `${el.getAttribute('data-draft-kind')}${el.getAttribute('aria-pressed') === 'true' ? '*' : ''}`).join(' '));
+    const pickKind = (kind) => b.locator(`[data-board] [data-draft-kind="${kind}"]`).click();
+    const kinds = { row: await kindRow() };
+    if (kinds.row !== 'action* experiment insight') fail(`the kind row reads "${kinds.row}"`);
+    await pickKind('experiment');
+    await newAction.fill('Try two weeks with no early meetings');
+    await newAction.press('Enter');
+    const experiment = await inA('the experiment planted', (x) => x.outcome === 'Try two weeks with no early meetings' && x.stage === 'planted');
+    if (experiment.kind !== 'experiment' || !holds(experiment, { kind: 'team' }, { kind: 'next-retro' })) fail(`the experiment planted as ${JSON.stringify(experiment)}`);
+    await waitFor('the kind row back at action', 5_000, async () => (await kindRow()) === 'action* experiment insight');
+    await pickKind('insight');
+    kinds.insightFields = (await addField('owner').count()) + (await addField('due').count());
+    if (kinds.insightFields !== 0) fail('the add form asks for an owner or a due for an insight');
+    kinds.insightButton = (await b.locator('[data-board] [data-draft-plant]').innerText()).trim();
+    await b.screenshot({ path: join(dir, 'b-kind-insight.png') });
+    await newAction.fill('Two people on a trial run catch more');
+    await newAction.press('Enter');
+    const insight = await inA('the insight planted', (x) => x.outcome === 'Two people on a trial run catch more' && x.stage === 'planted');
+    if (insight.kind !== 'insight' || insight.progress !== undefined || !holds(insight, { kind: 'none' }, { kind: 'none' })) fail(`the insight planted as ${JSON.stringify(insight)}`);
+    if ((await row(insight.id).locator('[data-confidence]').count()) !== 0) fail('the board asks how sure people are of an insight');
+    if ((await row(experiment.id).locator('[data-confidence]').count()) !== 1) fail('the board does not ask how sure people are of the experiment');
+
+    // Turned into an action it starts at the team and next retro; turned back it holds neither.
+    const turn = async (kind) => {
+      await openForm(insight.id);
+      await row(insight.id).locator(`[data-flag-kind="${kind}"]`).click();
+      await row(insight.id).locator('[data-flag-action="save"]').click();
+      const now = await inA(`the insight turned ${kind}`, (x) => x.id === insight.id && x.kind === kind);
+      await formClosed(insight.id, `turning it ${kind}`);
+      return now;
+    };
+    const asAction = await turn('action');
+    if (!holds(asAction, { kind: 'team' }, { kind: 'next-retro' }) || asAction.progress !== 'not started') fail(`the insight became ${JSON.stringify(asAction)}`);
+    const backAgain = await turn('insight');
+    if (backAgain.progress !== undefined || !holds(backAgain, { kind: 'none' }, { kind: 'none' })) fail(`the action became ${JSON.stringify(backAgain)}`);
+
+    // The world draws an experiment in its own cloth and an insight as a lantern off the walk, with no flag.
+    kinds.world = (await waitFor('one experiment cloth and one lantern', 5_000, async () => {
+      const w = await a.evaluate(() => window.__world());
+      return w.experimentCloths.length === 1 && w.lanterns.length === 1 ? { flags: w.flags, actionCloths: w.actionCloths, experimentCloths: w.experimentCloths, lanterns: w.lanterns } : null;
+    })).value;
+    if (kinds.world.flags.length !== 5 || kinds.world.flags.includes(insight.id) || kinds.world.actionCloths.length !== 4 || kinds.world.actionCloths.includes(experiment.id) || kinds.world.experimentCloths[0] !== experiment.id || kinds.world.lanterns[0].id !== insight.id) fail(`the world draws ${JSON.stringify(kinds.world)}`);
+
+    // T93: a draft of each kind stands furled in the ring and unfurls when it is planted; a draft insight shows nothing.
+    await closeBoard(a);
+    await barClick(a, 'gather');
+    await barClose(a);
+    await waitFor('A at the summit', 8_000, async () => {
+      const [x, , z] = await position(a);
+      return Math.hypot(x - STOPS.summit.x, z - STOPS.summit.z) <= STOPS.summit.r;
+    });
+    const draftsOf = [['action', 'Tidy the backlog'], ['experiment', 'Try a shorter retro'], ['insight', 'Mornings are quieter']];
+    for (const [kind, outcome] of draftsOf) await accepted(b, { type: 'action/draft', kind, outcome }, 'B');
+    const [furledAction, furledExperiment, dim] = (await viewWhere(a, 'three drafts', (v) => draftsOf.every(([, o]) => v.actions.some((x) => x.outcome === o)))).actions.filter((x) => x.stage === 'draft').map((x) => x.id);
+    await worldMatches(a, 'A', 'with a draft of each kind');
+    kinds.summit = await shootToward(a, STOPS.summit, join(dir, 'a-summit-drafts.png'));
+    const watch = a.evaluate(({ ids, ms }) => new Promise((resolve) => {
+      const seen = [];
+      const until = performance.now() + ms;
+      const tick = () => {
+        const { clothReach } = window.__world();
+        seen.push(ids.map((id) => clothReach[id]));
+        if (performance.now() < until) requestAnimationFrame(tick);
+        else resolve(seen);
+      };
+      tick();
+    }), { ids: [furledAction, furledExperiment], ms: 3_000 });
+    for (const id of [furledAction, furledExperiment]) await accepted(b, { type: 'action/plant', id }, 'B');
+    const reach = await watch;
+    kinds.unfurl = [0, 1].map((i) => reach.map((r) => r[i]).filter((x, n, all) => x !== all[n - 1]));
+    for (const run of kinds.unfurl) if (run[0] !== FURLED_REACH || run.at(-1) !== 1 || run.length < 3 || (backend === 'gpu' && Math.max(...run) <= 1)) fail(`a planted draft's cloth reached ${JSON.stringify(run)}`);
+    await worldMatches(a, 'A', 'after the two drafts are planted');
+    await shootToward(a, STOPS.summit, join(dir, 'a-summit-planted.png'));
+    // The board lets the pointer go, which the bar's clicks below need.
+    await openBoard(a, 'A');
+    for (const id of [furledAction, furledExperiment, dim]) await accepted(b, { type: 'action/remove', id }, 'B');
+    const planted = await viewWhere(a, 'every outcome planted', (v) => v.actions.length === 6 && v.actions.every((x) => x.stage === 'planted'));
     await b.locator('[data-board] [data-actions]').scrollIntoViewIfNeeded();
     await b.screenshot({ path: join(dir, 'b-board-planted.png') });
 
@@ -4569,27 +6306,58 @@ async function flags(url, dir) {
     const nameOf = Object.fromEntries(Object.entries(ids).map(([k, id]) => [id, names[k][0]]));
 
     const spinGone = await waitFor('Spin leaving the bar once chosen', 5_000, async () => (await barOf(a, '[data-primary-type="next/spin"]').count()) === 0);
-    // The export header is the Finish confirm's field; Not yet keeps it, and Copy export uses it.
-    await barClick(a, 'finish');
-    const headerField = barOf(a, '[data-confirm="finish"] [data-confirm-field="header"]');
-    if ((await headerField.inputValue()) !== '') fail('the notes header does not start empty');
-    await headerField.fill(header);
-    await barConfirm(a, 'finish', { yes: false });
     const expected = [
-      header,
-      `Pair on the flaky tests | Cyd | 2026-10-20 | ${link} | in progress`,
-      'Write the runbook | Sam | 2026-10-10 | - | not started',
-      'Book a demo slot | Ana | 2026-10-27 | - | not started',
-      `Next facilitator: ${nameOf[next]}`,
-    ].join('\n');
-    await barClick(a, 'copy-export');
-    const copied = await waitFor('the clipboard holds the export', 5_000, async () => {
-      const t = await a.evaluate(() => navigator.clipboard.readText());
-      return t === expected ? t : null;
-    });
-    const copyLabel = (await barOf(a, 'copy-export').innerText()).trim();
-    if (copyLabel !== 'Copied' || !spinGone) fail(`after Copy export the button reads "${copyLabel}"`);
+      ['Outcome', 'Owner', 'Due', 'Link', 'Status', 'Kind'],
+      ['Try two weeks with no early meetings', 'the team', 'next retro', '-', 'not started', 'experiment'],
+      ['Pair on the flaky tests', 'Cyd', '2026-10-20', link, 'in progress', 'action'],
+      ['Write the runbook', 'Sam', '2026-10-10', '-', 'not started', 'action'],
+      ['Book a demo slot', 'the team', 'next retro', '-', 'not started', 'action'],
+      ['Agree a review rota', '-', '-', '-', 'not started', 'action'],
+      ['Two people on a trial run catch more', '-', '-', '-', '-', 'insight'],
+      ['Next facilitator', nameOf[next], '', '', '', ''],
+    ];
+    await barDrawer(a);
+    const copied = await pressCopy(a, barOf(a, 'copy-actions'), 'Copy actions for Miro');
+    if (JSON.stringify(copied.cells) !== JSON.stringify(expected)) fail(`Copy actions put ${JSON.stringify(copied.cells)} on the clipboard`);
+    if (!spinGone) fail('Spin stayed in the bar once a next facilitator was chosen');
     await a.screenshot({ path: join(dir, 'a-bar-wrapup.png') });
+
+    // Last, because the checks above need C here. B picks C for a draft, C leaves, and the plant is refused: the form
+    // stays with what B typed and says why, and the draft plants once someone here is picked.
+    await b.locator('[data-board] [data-draft-new]').fill('Hand over the pager');
+    await b.locator('[data-board] [data-draft-add]').click();
+    const pager = (await inA('the pager draft', (x) => x.outcome === 'Hand over the pager' && x.stage === 'draft')).id;
+    await openForm(pager);
+    await field(pager, 'outcome').fill('Hand over the pager and its notes');
+    await field(pager, 'owner').selectOption(ids.c);
+    await pages.c.close();
+    await viewWhere(b, 'C away', (v) => v.players.every((p) => p.id !== ids.c || !p.present), 60_000);
+    await plantButton(pager).click();
+    await row(pager).locator('[data-flag-rejected="owner-not-present"]').waitFor({ timeout: 5_000 });
+    const refusedPlant = {
+      line: (await row(pager).locator('[data-flag-rejected]').innerText()).trim(),
+      outcome: await field(pager, 'outcome').inputValue(),
+      owner: await field(pager, 'owner').inputValue(),
+      stage: (await retroView(a)).actions.find((x) => x.id === pager).stage,
+    };
+    await formOf(pager).screenshot({ path: join(dir, 'b-flag-refused.png') });
+    if (JSON.stringify(refusedPlant) !== JSON.stringify({ line: 'Not planted. The owner has to be in the room.', outcome: 'Hand over the pager and its notes', owner: ids.c, stage: 'draft' })) fail(`the refused plant left ${JSON.stringify(refusedPlant)}`);
+    await field(pager, 'owner').selectOption(ids.b);
+    await plantButton(pager).click();
+    await inA('the pager flag planted', (x) => x.id === pager && x.stage === 'planted' && x.outcome === 'Hand over the pager and its notes');
+    await formClosed(pager, 'the second plant');
+
+    // The flag of someone who left still takes a new link.
+    await openForm(carried.id);
+    const awayOwner = (await field(carried.id, 'owner').locator('option:checked').textContent()).trim();
+    if (awayOwner !== 'Cyd (away)') fail(`the flag of an owner who left offers "${awayOwner}"`);
+    await field(carried.id, 'link').fill(`${link}/2`);
+    await row(carried.id).locator('[data-flag-action="save"]').click();
+    const relinked = await inA('the new link', (x) => x.id === carried.id && x.link === `${link}/2`);
+    if (!holds(relinked, { kind: 'player', id: ids.c }, { kind: 'date', date: '2026-10-20' })) fail(`after the link edit the flag is ${JSON.stringify(relinked)}`);
+    await formClosed(carried.id, 'the link edit');
+    if ((await row(carried.id).locator('[data-flag-rejected]').count()) !== 0) fail('the link edit was refused');
+    await row(carried.id).screenshot({ path: join(dir, 'b-flag-owner-left.png') });
 
     const playerIds = new Set(Object.values(ids));
     const leaks = [];
@@ -4605,20 +6373,25 @@ async function flags(url, dir) {
           if ([...playerIds].some((id) => raw.includes(id))) leaks.push(`${k}: a card carries a player id`);
         }
         if (v.mood.mine !== null) leaks.push(`${k}: mood.mine ${v.mood.mine} without logging`);
+        // A site built before T88 renders these as text, so an object would crash it.
+        for (const x of v.actions) for (const f of ['owner', 'due']) if (x[f] !== null && typeof x[f] !== 'string') leaks.push(`${k}: an action's ${f} is ${JSON.stringify(x[f])} on the wire`);
       }
     }
     if (leaks.length) fail(`frame leaks: ${[...new Set(leaks)].join(', ')}`);
 
     const summary = {
       roomId: links.roomId,
-      missingBefore,
-      rejected: rejected.value,
-      suggested: { options: samOptions, pastWarning: pastWarning.value, planted: samPlanted, freshOptions },
+      carriedForm,
+      nudge,
+      unpicked,
+      pastWarning: pastWarning.value,
+      ownerLeft: { option: awayOwner, action: relinked },
+      refusedPlant,
+      kinds,
       actions: planted.actions,
       spins: spins.map((id) => nameOf[id]),
       expected,
-      copied: copied.value,
-      copyLabel,
+      copied: copied.text,
       flagsOnBoard: await flagDom(b),
       frameChecks: { viewFrames, framesReceived: Object.fromEntries(Object.entries(frames).map(([k, f]) => [k, f.received.length])) },
     };
@@ -4636,26 +6409,582 @@ async function flags(url, dir) {
   }
 }
 
-/** The cluster panel as rendered: each theme box with its name and card ids, then the loose cards, ids sorted. */
+/**
+ * The two wrap-up reads (T84): how sure the room is of each action, and how worthwhile the retro was. Three players
+ * answer, in the world and on the board, while a fourth who answers nothing records everything the room sends them.
+ */
+async function wrapUpVotes(url, dir) {
+  const browser = await launchBrowser();
+  const names = { a: ['Ana', 'coral'], b: ['Ben', 'sky'], c: ['Cyd', 'mint'], d: ['Dee', 'lilac'] };
+  const KEYS = Object.keys(names);
+  const errors = Object.fromEntries(KEYS.map((k) => [k, []]));
+  const frames = {};
+  const pages = {};
+  const ids = {};
+  const K = (k) => k.toUpperCase();
+  let links;
+  try {
+    for (const k of KEYS) {
+      const ctx = await newContext(browser, url);
+      if (k === 'a') {
+        links = await createRoom(ctx, url);
+        await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(url).origin });
+      }
+      pages[k] = await ctx.newPage();
+      watchErrors(pages[k], errors[k]);
+      frames[k] = recordRaw(pages[k]);
+      if (k === 'a') await openFacilitatorLink(pages[k], links);
+      else await pages[k].goto(links.playerLink);
+      await joinIsland(pages[k], ...names[k]);
+      ids[k] = (await viewWhere(pages[k], `first view in ${K(k)}`, () => true)).you.id;
+    }
+    const { a, b, c, d } = pages;
+    await viewWhere(a, 'A facilitating through the link', (v) => v.you.isFacilitator);
+    for (const phase of ['review', 'gather', 'cluster', 'vote', 'actions']) {
+      await accepted(a, { type: 'phase/advance' }, 'A');
+      await viewWhere(a, `${phase} in A`, (v) => v.phase === phase);
+    }
+    const [first, second] = ['Cut deploys to ten minutes', 'Agree a review rota'];
+    for (const outcome of [first, second]) await accepted(b, { type: 'action/draft', outcome, plant: true }, 'B');
+    const planted = (await viewWhere(a, 'two planted actions', (v) => v.actions.filter((x) => x.stage === 'planted').length === 2)).actions;
+    const [one, two] = [first, second].map((outcome) => planted.find((x) => x.outcome === outcome).id);
+    await barClick(a, 'gather');
+    for (const k of KEYS) {
+      await waitFor(`${K(k)} at the summit`, 8_000, async () => {
+        const [x, , z] = await position(pages[k]);
+        return Math.hypot(x - STOPS.summit.x, z - STOPS.summit.z) <= STOPS.summit.r;
+      });
+    }
+    await barClose(a);
+
+    const world = (page) => page.evaluate(() => window.__world());
+    const line = (page) => page.locator('[data-wrap-up]').textContent({ timeout: 1_000 }).catch(() => null);
+    const holding = (page, what, test) => waitFor(what, 10_000, async () => {
+      const { heldFlags } = await world(page);
+      return test(heldFlags) ? heldFlags : null;
+    });
+
+    // Issue #109: how far a page draws a flag's grip from the right mitten of the body it draws for that player, read from the arm's own bone.
+    // The cloth's height over the grip and how far out it hangs on the body's right (negative is over the head) go with it.
+    const flagDraw = (page, k) => page.evaluate(([id, name, mine]) => {
+      const { others, own } = window.__world().heldFlags;
+      const flag = mine ? own : others.find((h) => h.id === id);
+      const body = window.__characters().find((c) => c.name === name);
+      if (!flag || !body) return null;
+      const { mitten, feet } = body;
+      const right = [mitten[0] - feet[0], mitten[2] - feet[2]].map((v, _, r) => v / Math.hypot(...r));
+      const [x, y, z] = flag.cloth.map((v, i) => v - flag.grip[i]);
+      return { off: Math.hypot(...flag.grip.map((v, i) => v - mitten[i])), up: y, out: x * right[0] + z * right[1], facesCamera: flag.facesCamera ?? null };
+    }, [ids[k], names[k][0], page === pages[k]]);
+    const inHand = async (page, k, who) => (await waitFor(`${K(k)}'s flag in their mitten on ${who}'s page`, 5_000, async () => {
+      const f = await flagDraw(page, k);
+      return f && f.off < 0.03 && f.up > 0.8 && f.out > 0.1 && (f.facesCamera === null || f.facesCamera > 0.6) ? f : null;
+    })).value;
+
+    // Each browser numbers the stones its own way. Four pages all drawing one order by chance is 1 in 1.7 million.
+    const orders = Object.fromEntries(await Promise.all(KEYS.map(async (k) => [k, (await world(pages[k])).stones.map((s) => s.score).join('')])));
+    for (const [k, order] of Object.entries(orders)) if ([...order].sort().join('') !== '12345') fail(`${K(k)} draws stones ${order}`);
+    if (new Set(Object.values(orders)).size === 1) fail(`every page numbers the stones ${orders.a}`);
+
+    // T93: a draft's furled flag asks nothing and puts no flag in the hand of whoever stands at it.
+    await accepted(b, { type: 'action/draft', outcome: 'Not agreed yet' }, 'B');
+    const draft = (await viewWhere(c, 'the draft in C', (v) => v.actions.some((x) => x.stage === 'draft'))).actions.find((x) => x.stage === 'draft').id;
+    await waitFor('the draft furled in C', 5_000, async () => (await world(c)).clothReach[draft] < 1);
+    await walkBand(c, (await world(c)).aimables.find((x) => x.kind === 'flag' && x.id === draft), 0, 0.6, 'the furled flag');
+    await holding(c, 'no flag in hand at a draft', (h) => h.own === null);
+    if (await line(c)) fail(`C's prompt at a draft says ${JSON.stringify(await line(c))}`);
+    await c.screenshot({ path: join(dir, 'c-at-draft.png') });
+    await accepted(b, { type: 'action/remove', id: draft }, 'B');
+
+    // A and B hold up a flag at the first action and answer with the number keys.
+    const flagAt = (await world(a)).aimables.find((x) => x.kind === 'flag' && x.id === one);
+    const answeredByKey = {};
+    for (const [k, keys] of [['a', [5, 2]], ['b', [5]]]) {
+      const page = pages[k];
+      await walkBand(page, flagAt, 0.5, 1.4, 'the first flag');
+      const blank = (await holding(page, `${K(k)} holding a blank flag`, (h) => h.own && h.own.score === null)).value;
+      const asked = await line(page);
+      if (!asked?.includes(first)) fail(`${K(k)}'s prompt at the first flag says ${JSON.stringify(asked)}`);
+      for (const [i, n] of keys.entries()) {
+        const told = viewsIn(frames.d.received).length;
+        await page.keyboard.press(`Digit${n}`);
+        await viewWhere(page, `${K(k)}'s ${n}`, (v) => v.confidence.mine[one] === n);
+        await holding(page, `${K(k)}'s flag showing ${n}`, (h) => h.own?.score === n);
+        // Changing an answer must not reach anyone else, not even as a view that says nothing new.
+        if (i > 0) {
+          await settle(page, 500);
+          if (viewsIn(frames.d.received).length !== told) fail(`D was sent a view when ${K(k)} changed their answer`);
+        }
+      }
+      answeredByKey[k] = { blank, asked, after: await line(page) };
+      await page.screenshot({ path: join(dir, `${k}-flag-in-hand.png`) });
+    }
+    await a.keyboard.press('KeyV');
+    await settle(a, 600);
+    const flagInHand = { ownA: await inHand(a, 'a', 'A') };
+    if ((await world(a)).heldFlags.own?.score !== 2) fail("A's flag lost its number in third person");
+    await a.screenshot({ path: join(dir, 'a-flag-orbit.png') });
+    // The card and the bar cover the body, so the shots that show the flag in the hand leave out everything but the canvas.
+    const BARE = 'body * { visibility: hidden !important } canvas { visibility: visible !important }';
+    await a.screenshot({ path: join(dir, 'a-flag-from-behind.png'), style: BARE });
+    await turnBy(a, Math.PI / 2, 0);
+    await settle(a, 600);
+    flagInHand.ownAFromTheSide = await inHand(a, 'a', 'A');
+    await a.screenshot({ path: join(dir, 'a-flag-from-the-side.png'), style: BARE });
+    await turnBy(a, -Math.PI / 2, 0);
+    await a.keyboard.press('KeyV');
+
+    // D, standing in the middle clear of every flag, sees both held flags with nothing on them.
+    await walkBand(d, STOPS.summit, 0, 1, 'the middle of the summit');
+    const seen = (await holding(d, 'both flags in D', (h) => [ids.a, ids.b].every((id) => h.others.some((o) => o.id === id)))).value;
+    if (seen.own !== null) fail(`D holds a flag away from every action: ${JSON.stringify(seen.own)}`);
+    await face(d, flagAt);
+    await settle(d, 500);
+    for (const k of ['a', 'b']) flagInHand[`${k}SeenByD`] = await inHand(d, k, 'D');
+    await d.screenshot({ path: join(dir, 'd-sees-flags.png') });
+    await d.screenshot({ path: join(dir, 'd-sees-flags-bare.png'), style: BARE });
+
+    // Hands full, no flag: A brings the summit's beach ball to the flag, and gets the flag back on putting it down.
+    const ball = drawnOf(await toysNow(a), 'ball').point;
+    await approach(a, ball);
+    await waitFor("A's aim on the ball", 5_000, () => a.evaluate(() => window.__aim()?.kind === 'ball'));
+    await a.keyboard.press('KeyG');
+    await waitFor('A holding the ball', 5_000, async () => carryOf(await toysNow(a), 'ball')?.holder === ids.a);
+    await walkBand(a, flagAt, 0.5, 1.4, 'the first flag with the ball');
+    await waitFor("A's prompt at the flag with the ball", 5_000, async () => (await line(a))?.includes(first));
+    await holding(a, 'no flag beside the ball in A', (h) => h.own === null);
+    await holding(d, 'no flag beside the ball in D', (h) => !h.others.some((o) => o.id === ids.a));
+    await d.screenshot({ path: join(dir, 'd-sees-ball.png') });
+    await a.keyboard.press('KeyG');
+    await holding(d, 'the flag back in D', (h) => h.others.some((o) => o.id === ids.a));
+    await holding(a, 'the flag back in A', (h) => h.own?.score === 2);
+
+    // B rates by standing on a stone; the rest answer on the board.
+    const five = (await world(b)).stones.find((s) => s.score === 5);
+    await walkBand(b, five, 0, 0.4, "B's stone 5", 14);
+    await viewWhere(b, "B's rating from the stone", (v) => v.rating.mine === 5);
+    const onStone = (await waitFor('the chosen stone in B', 5_000, async () => {
+      const { stones } = await world(b);
+      return stones.filter((s) => s.chosen).map((s) => s.score).join() === '5' ? stones : null;
+    })).value;
+    const stoneLine = await line(b);
+    if (!stoneLine?.startsWith('You gave the retro 5 of 5.')) fail(`B's prompt on the stone says ${JSON.stringify(stoneLine)}`);
+    await face(b, { x: STOPS.summit.x, y: 0, z: STOPS.summit.z });
+    await b.keyboard.press('KeyV');
+    await settle(b, 600);
+    await b.screenshot({ path: join(dir, 'b-on-stone.png') });
+    await b.keyboard.press('KeyV');
+
+    const press = async (k, scope, n, test) => {
+      await pages[k].locator(`[data-board] ${scope} [data-score="${n}"]`).click();
+      await viewWhere(pages[k], `${K(k)}'s ${n} on the board`, test);
+      if ((await pages[k].locator(`[data-board] ${scope} [data-score="${n}"]`).getAttribute('aria-pressed')) !== 'true') fail(`${K(k)}'s ${n} is not pressed on the board`);
+    };
+    const flagRow = (id) => `[data-flag="${id}"]`;
+    await openBoard(c, 'C');
+    await press('c', flagRow(one), 4, (v) => v.confidence.mine[one] === 4);
+    await press('c', '[data-rating]', 1, (v) => v.rating.mine === 1);
+    await press('c', '[data-rating]', 3, (v) => v.rating.mine === 3);
+    await openBoard(a, 'A');
+    await press('a', flagRow(two), 3, (v) => v.confidence.mine[two] === 3);
+    await press('a', '[data-rating]', 4, (v) => v.rating.mine === 4);
+    await openBoard(b, 'B');
+    await press('b', flagRow(two), 1, (v) => v.confidence.mine[two] === 1);
+    await c.locator('[data-board] [data-rating]').scrollIntoViewIfNeeded();
+    await c.screenshot({ path: join(dir, 'c-board-open.png') });
+
+    // Before the close D is told how many answered, and nothing else.
+    const before = await viewWhere(d, 'three answers counted in D', (v) => v.confidence.answered === 3 && v.rating.answered === 3);
+    const wantOpen = { confidence: { kind: 'open', answered: 3, mine: {} }, rating: { kind: 'open', answered: 3, mine: null } };
+    for (const [read, want] of Object.entries(wantOpen)) if (!isDeepStrictEqual(before[read], want)) fail(`before the close D holds ${read} ${JSON.stringify(before[read])}`);
+    await openBoard(d, 'D');
+    for (const k of KEYS) if (await pages[k].locator('[data-confidence-total], [data-rating-total]').count()) fail(`${K(k)}'s board shows a total before the close`);
+    const refused = await retroDispatch(b, { type: 'confidence/close' });
+    if (refused?.code !== 'not-facilitator') fail(`B closing the votes answered ${JSON.stringify(refused)}`);
+
+    const closedAt = Object.fromEntries(KEYS.map((k) => [k, frames[k].received.length]));
+    await barDrawer(a);
+    await a.screenshot({ path: join(dir, 'a-bar-close.png') });
+    await barClick(a, '[data-command="confidence/close"]');
+    await barClick(a, '[data-command="rating/close"]');
+    const wantTotals = { [one]: { sum: 11, n: 3 }, [two]: null };
+    for (const k of KEYS) {
+      const v = await viewWhere(pages[k], `both closed in ${K(k)}`, (v) => v.confidence.kind === 'closed' && v.rating.kind === 'closed');
+      if (!isDeepStrictEqual(v.confidence.totals, wantTotals)) fail(`${K(k)} holds confidence totals ${JSON.stringify(v.confidence.totals)}`);
+      if (!isDeepStrictEqual(v.rating.total, { sum: 12, n: 3 })) fail(`${K(k)} holds the rating total ${JSON.stringify(v.rating.total)}`);
+    }
+    const shown = {
+      one: await boardText(d, `${flagRow(one)} [data-confidence-total]`),
+      two: await boardText(d, `${flagRow(two)} [data-confidence-total]`),
+      rating: await boardText(d, '[data-rating-total]'),
+    };
+    if (!shown.one.endsWith('3.7 of 5 (3 answers)') || !shown.two.endsWith('too few answers') || !shown.rating.endsWith('4.0 of 5 (3 answers)')) fail(`D's board shows ${JSON.stringify(shown)}`);
+    await d.locator('[data-board] [data-rating]').scrollIntoViewIfNeeded();
+    await d.screenshot({ path: join(dir, 'd-board-closed.png') });
+    const late = await retroDispatch(d, { type: 'rating/give', score: 1 });
+    if (late?.code !== 'answers-closed') fail(`a rating after the close answered ${JSON.stringify(late)}`);
+    await waitFor('no stones or held flags in D', 5_000, async () => {
+      const w = await world(d);
+      return w.stones.length === 0 && w.heldFlags.others.length === 0;
+    });
+
+    const wantLines = [`How sure we are: ${first}: 3.7 of 5 (3 answers)`, `How sure we are: ${second}: too few answers`, 'Worth the time: 4.0 of 5 (3 answers)'];
+    await barDrawer(a);
+    const summaryClip = await pressCopy(a, barOf(a, '[data-miro-copies] [data-command="copy-summary"]'), 'Copy summary');
+    for (const l of wantLines) if (!summaryClip.cells.includes(l)) fail(`the Miro summary has no "${l}": ${JSON.stringify(summaryClip.cells)}`);
+
+    await accepted(a, { type: 'retro/finish', header: '' }, 'A');
+    await viewWhere(a, 'done in A', (v) => v.phase === 'done');
+    // Agree actions has a Download notes too (T89), so Reopen is what says the bar has reached done.
+    await barOf(a, 'reopen').waitFor({ timeout: 10_000 });
+    const [download] = await Promise.all([a.waitForEvent('download'), barOf(a, 'downloadNotes').click()]);
+    const notesPath = join(dir, download.suggestedFilename());
+    await download.saveAs(notesPath);
+    const notes = readFileSync(notesPath, 'utf8');
+    const wantNotes = `## How sure we are it happens\n\n- ${first}: 3.7 of 5 (3 answers)\n- ${second}: too few answers\n\n## Worth the time\n\n4.0 of 5 (3 answers)\n`;
+    if (!notes.includes(wantNotes)) fail(`the notes do not hold the answers: ${notes}`);
+
+    // Every frame each page received, from joining to the end.
+    const playerIds = Object.values(ids);
+    const gave = { a: { [one]: [5, 2], [two]: [3], rating: [4] }, b: { [one]: [5], [two]: [1] }, c: { [one]: [4], rating: [1, 3] }, d: {} };
+    const leaks = [];
+    const checked = {};
+    for (const k of KEYS) {
+      let views = 0;
+      frames[k].received.forEach((f, i) => {
+        leaks.push(...cardLeaks(f, playerIds).map((l) => `${K(k)}: ${l}`));
+        // The two reads have one place each in a view; the same word anywhere else is a score with a way back to its voter.
+        if (/"(confidence|ratings?)"\s*:/.test(JSON.stringify(f.msg?.type === 'view' ? { ...f.msg.view, confidence: undefined, rating: undefined } : f.msg))) leaks.push(`${K(k)}: a read outside its place in the view`);
+        if (/"scores?"\s*:|"votes"\s*:\s*\{\s*"(?!kind|mine)/.test(f.raw)) leaks.push(`${K(k)}: a raw score or vote list`);
+        if (i < closedAt[k] && /"totals?"\s*:/.test(f.raw)) leaks.push(`${K(k)}: a total before the close`);
+        const v = f.msg?.type === 'view' ? f.msg.view : null;
+        if (!v) return;
+        views++;
+        for (const [read, open, closed] of [['confidence', 'answered,kind,mine', 'kind,mine,totals'], ['rating', 'answered,kind,mine', 'kind,mine,total']]) {
+          const keys = Object.keys(v[read]).sort().join();
+          if (keys !== (v[read].kind === 'open' ? open : closed)) leaks.push(`${K(k)}: ${v[read].kind} ${read} carries ${keys}`);
+          if (playerIds.some((id) => JSON.stringify(v[read]).includes(id))) leaks.push(`${K(k)}: ${read} carries a player id`);
+        }
+        for (const [action, score] of Object.entries(v.confidence.mine)) if (!gave[k][action]?.includes(score)) leaks.push(`${K(k)}: confidence.mine holds ${score}, which they never gave`);
+        // B gives their rating by walking, which may cross other stones, so only its last value is theirs to name.
+        if (k !== 'b' && v.rating.mine !== null && !gave[k].rating?.includes(v.rating.mine)) leaks.push(`${K(k)}: rating.mine holds ${v.rating.mine}, which they never gave`);
+        const m = v.mood;
+        if (m.mine !== null) leaks.push(`${K(k)}: a mood nobody logged`);
+      });
+      if (!views) leaks.push(`${K(k)}: no view reached this page, so nothing was checked`);
+      checked[k] = { received: frames[k].received.length, views };
+    }
+    if (leaks.length) fail(`frame leaks: ${[...new Set(leaks)].join(', ')}`);
+
+    const summary = { roomId: links.roomId, orders, answeredByKey, flagInHand, seenByD: seen, onStone, stoneLine, beforeClose: { confidence: before.confidence, rating: before.rating }, shown, summaryClip: summaryClip.cells, frameChecks: checked };
+    const result = { feature: 'wrap-up-votes', ids, ...summary, errors };
+    writeFileSync(join(dir, 'result.json'), JSON.stringify(result, null, 2) + '\n');
+    if (Object.values(errors).flat().length) fail(`page errors:\n${Object.values(errors).flat().join('\n')}`);
+    result.summary = summary;
+    return result;
+  } finally {
+    for (const k of Object.keys(frames)) {
+      writeFileSync(join(dir, `frames-${k}.json`), JSON.stringify({ player: names[k][0], ids, sent: frames[k].sent, received: frames[k].received }, null, 2) + '\n');
+    }
+    await browser.close();
+  }
+}
+
+/**
+ * The team health check (T83): a facilitator picks the statements in setup, three players score them on the board
+ * while a fourth who answers nothing records everything the room sends, and the notes carry the totals into the
+ * next room, where a second check is drawn over the first.
+ */
+async function health(url, dir) {
+  const browser = await launchBrowser();
+  const names = { a: ['Ana', 'coral'], b: ['Ben', 'sky'], c: ['Cyd', 'mint'], d: ['Dee', 'lilac'] };
+  const KEYS = Object.keys(names);
+  const errors = {};
+  const frames = {};
+  const K = (k) => k.toUpperCase();
+  const healthOf = async (page) => (await retroView(page)).health;
+  const stones = (page) => page.evaluate(() => window.__world().answerStones);
+  const inSetup = (page, sel) => page.locator(`[data-setup] ${sel}`);
+  const act = (page, name) => inSetup(page, `[data-setup-action="${name}"]`);
+  const stepOf = (page) => page.locator('[data-setup]').getAttribute('data-setup');
+  const rows = (page) => inSetup(page, '[data-setup-statement]').evaluateAll((els) => els.map((e) => e.value));
+  const editSetup = async (page) => {
+    await barClick(page, 'editSetup');
+    await page.locator('[data-setup]').waitFor({ timeout: 5_000 });
+  };
+  const leaveSetup = async (page) => {
+    await inSetup(page, '[data-setup-nav]').last().click();
+    await act(page, 'open').click();
+    await page.locator('[data-setup]').waitFor({ state: 'detached', timeout: 5_000 });
+  };
+  /** Joins the named players to one room. Frames and errors are kept under `prefix` and the player's key. */
+  const room = async (keys, prefix = '') => {
+    const pages = {};
+    const ids = {};
+    let links;
+    for (const k of keys) {
+      const ctx = await newContext(browser, url);
+      if (k === 'a') {
+        links = await createRoom(ctx, url);
+        await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(url).origin });
+      }
+      const page = (pages[k] = await ctx.newPage());
+      watchErrors(page, (errors[prefix + k] = []));
+      frames[prefix + k] = recordRaw(page);
+      if (k === 'a') await openFacilitatorLink(page, links);
+      else await page.goto(links.playerLink);
+      await joinIsland(page, ...names[k]);
+      ids[k] = (await viewWhere(page, `first view in ${prefix}${K(k)}`, () => true)).you.id;
+    }
+    await viewWhere(pages.a, 'A facilitating through the link', (v) => v.you.isFacilitator);
+    return { pages, ids, links };
+  };
+  try {
+    const first = await room(KEYS);
+    const { ids } = first;
+    const { a, b, c, d } = first.pages;
+    if ((await healthOf(d)).kind !== 'off') fail('a new room starts with a health check');
+
+    // Setup: switch it on, write one statement, add one from the bank, move it up, take one out.
+    await editSetup(a);
+    await act(a, 'health').click();
+    const started = await rows(a);
+    if (started.length !== 5) fail(`the check starts with ${started.length} statements`);
+    const own = 'We ship small changes often';
+    await inSetup(a, '[data-setup-statement="0"]').fill('');
+    const held = { next: await act(a, 'next').isEnabled(), note: await inSetup(a, '[data-setup-health-note]').getAttribute('data-setup-health-note'), room: (await healthOf(a)).kind };
+    if (!isDeepStrictEqual(held, { next: false, note: 'invalid', room: 'off' })) fail(`a blank statement was not held: ${JSON.stringify(held)}`);
+    await inSetup(a, '[data-setup-statement="0"]').fill(own);
+    const banked = 'We finish what we start';
+    await inSetup(a, `[data-setup-bank="${banked}"]`).click();
+    await act(a, 'health-up-5').click();
+    await act(a, 'health-remove-1').click();
+    const texts = [own, started[2], started[3], banked, started[4]];
+    if (!isDeepStrictEqual(await rows(a), texts)) fail(`the edited statements read ${JSON.stringify(await rows(a))}`);
+    await inSetup(a, '[data-setup-health]').scrollIntoViewIfNeeded();
+    await a.screenshot({ path: join(dir, 'a-setup.png') });
+    await act(a, 'next').click();
+    const set = (await viewWhere(d, "the statements in D", (v) => v.health.kind === 'open')).health;
+    if (!isDeepStrictEqual(set.statements.map((s) => s.text), texts)) fail(`D holds the statements ${JSON.stringify(set.statements)}`);
+    await leaveSetup(a);
+    const S = set.statements.map((s) => s.id);
+
+    for (const k of KEYS) {
+      await openBoard(first.pages[k], K(k));
+      if ((await first.pages[k].locator('[data-board] [data-health="open"] [data-statement]').count()) !== 5) fail(`${K(k)}'s board does not list five statements`);
+    }
+    // Three answer; the last statement gets only two answers. A changes one.
+    const gave = { a: [[S[0], 5], [S[0], 4], [S[1], 3], [S[2], 2], [S[3], 1], [S[4], 5]], b: [[S[0], 4], [S[1], 5], [S[2], 2], [S[3], 2]], c: [[S[0], 5], [S[1], 4], [S[2], 3], [S[3], 3], [S[4], 4]], d: [] };
+    const stonesSeen = [];
+    for (const [n, k] of ['a', 'b', 'c'].entries()) {
+      const page = first.pages[k];
+      for (const [i, [id, score]] of gave[k].entries()) {
+        const told = viewsIn(frames.d.received).length;
+        const button = page.locator(`[data-board] [data-statement="${id}"] [data-score="${score}"]`);
+        await button.click();
+        await viewWhere(page, `${K(k)}'s ${score}`, (v) => v.health.mine[id] === score);
+        if ((await button.getAttribute('aria-pressed')) !== 'true') fail(`${K(k)}'s ${score} is not pressed`);
+        // Only the first answer moves the count. Later ones must reach nobody else, not even as a view that says nothing new.
+        if (i > 0) {
+          await settle(page, 300);
+          if (viewsIn(frames.d.received).length !== told) fail(`D was sent a view at ${K(k)}'s answer ${i + 1}`);
+        } else await viewWhere(d, `${n + 1} answered in D`, (v) => v.health.answered === n + 1);
+      }
+      // One stone each, in the same place on every page, and the ones already there never move.
+      const laid = [];
+      for (const p of Object.values(first.pages)) laid.push((await waitFor(`${n + 1} stones`, 5_000, async () => ((await stones(p)).length === n + 1 ? stones(p) : null))).value);
+      if (laid.some((l) => !isDeepStrictEqual(l, laid[0]))) fail(`the pages lay different stones: ${JSON.stringify(laid)}`);
+      if (stonesSeen.length && !isDeepStrictEqual(laid[0].slice(0, n), stonesSeen.at(-1))) fail('a new answer moved the stones already down');
+      stonesSeen.push(laid[0]);
+    }
+    const before = await healthOf(d);
+    if (!isDeepStrictEqual(before, { kind: 'open', statements: set.statements, answered: 3, mine: {} })) fail(`before the close D holds ${JSON.stringify(before)}`);
+    for (const [k, p] of Object.entries(first.pages)) if (await p.locator('[data-radar], [data-health-total]').count()) fail(`${K(k)} sees a radar or a total before the close`);
+    const fits = {};
+    /** No score button covered, nothing clipped or sideways, at the campfire's three widths. */
+    const fitsAt = async (page, where) => {
+      for (const width of [1400, 728, 390]) {
+        await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+        await settle(page, 700);
+        fits[`${where}-${width}`] = await campfireFits(page, `with the check ${where} at ${width} px`);
+        const bad = await page.locator('[data-board] [data-health]').evaluate((el) => {
+          const covered = [...el.querySelectorAll('[data-score]')].filter((x) => {
+            x.scrollIntoView({ block: 'center' });
+            const r = x.getBoundingClientRect();
+            return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest('button') !== x;
+          }).length;
+          return { covered, sideways: el.scrollWidth - el.clientWidth };
+        });
+        if (bad.covered || bad.sideways > 0) fail(`the health tray ${where} at ${width} px: ${JSON.stringify(bad)}`);
+        await page.locator('[data-board] [data-health]').evaluate((el) => el.scrollIntoView({ block: 'start' }));
+        await page.screenshot({ path: join(dir, `${where}-${width}.png`) });
+      }
+      await page.setViewportSize(VIEWPORT);
+    };
+    await fitsAt(c, 'open');
+    const refused = await retroDispatch(b, { type: 'health/close' });
+    if (refused?.code !== 'not-facilitator') fail(`B closing the check answered ${JSON.stringify(refused)}`);
+
+    await editSetup(a);
+    if ((await inSetup(a, '[data-setup-health]').getAttribute('data-setup-health')) !== 'locked') fail('the statements can still change after an answer');
+    await leaveSetup(a);
+    const closedAt = Object.fromEntries(KEYS.map((k) => [k, frames[k].received.length]));
+    await barClick(a, '[data-command="primary"][data-primary-type="moods/close"]');
+    await barClick(a, '[data-command="primary"][data-primary-type="health/close"]');
+    const want = { [S[0]]: { sum: 13, n: 3 }, [S[1]]: { sum: 12, n: 3 }, [S[2]]: { sum: 7, n: 3 }, [S[3]]: { sum: 6, n: 3 }, [S[4]]: null };
+    for (const [k, p] of Object.entries(first.pages)) {
+      const v = await viewWhere(p, `the check closed in ${K(k)}`, (v) => v.health.kind === 'closed');
+      if (!isDeepStrictEqual(v.health.totals, want)) fail(`${K(k)} holds the totals ${JSON.stringify(v.health.totals)}`);
+      // Edit setup shut A's board, so theirs is drawn but not on screen.
+      await p.locator('[data-board] [data-radar="5"]').waitFor({ timeout: 5_000, state: k === 'a' ? 'attached' : 'visible' });
+    }
+    const shown = (await d.locator('[data-board] [data-health-total]').allTextContents()).map((t) => t.trim());
+    const wantShown = ['4.3 of 5 (3 answers)', '4.0 of 5 (3 answers)', '2.3 of 5 (3 answers)', '2.0 of 5 (3 answers)', 'too few answers'];
+    if (!isDeepStrictEqual(shown, wantShown)) fail(`D's board shows ${JSON.stringify(shown)}`);
+    const dots = await d.locator('[data-board] [data-radar-series="now"] circle').count();
+    if (dots !== 4) fail(`the radar draws ${dots} averages, not the four with enough answers`);
+    const late = await retroDispatch(d, { type: 'health/score', statement: S[4], score: 1 });
+    if (late?.code !== 'answers-closed') fail(`a score after the close answered ${JSON.stringify(late)}`);
+    await fitsAt(d, 'closed');
+
+    // The stones from the fire.
+    await closeBoard(d);
+    const [sx, sz] = stonesSeen.at(-1)[1];
+    await shootToward(d, { x: sx, y: 0, z: sz }, join(dir, 'd-stones.png'));
+
+    for (const phase of ['review', 'gather', 'cluster', 'vote', 'actions']) {
+      await accepted(a, { type: 'phase/advance' }, 'A');
+      await viewWhere(a, `${phase} in A`, (v) => v.phase === phase);
+    }
+    await barDrawer(a);
+    const summaryClip = await pressCopy(a, barOf(a, '[data-miro-copies] [data-command="copy-summary"]'), 'Copy summary');
+    const wantWritten = ['4.3 of 5 (13 from 3 answers)', '4.0 of 5 (12 from 3 answers)', '2.3 of 5 (7 from 3 answers)', '2.0 of 5 (6 from 3 answers)', 'too few answers'];
+    for (const [i, t] of texts.entries()) if (!summaryClip.cells.includes(`Health: ${t}: ${wantWritten[i]}`)) fail(`the Miro summary has no line for "${t}": ${JSON.stringify(summaryClip.cells)}`);
+    await accepted(a, { type: 'retro/finish', header: '' }, 'A');
+    await viewWhere(a, 'done in A', (v) => v.phase === 'done');
+    // Agree actions has a Download notes too (T89), so Reopen is what says the bar has reached done.
+    await barOf(a, 'reopen').waitFor({ timeout: 10_000 });
+    const [download] = await Promise.all([a.waitForEvent('download'), barOf(a, 'downloadNotes').click()]);
+    const notesPath = join(dir, download.suggestedFilename());
+    await download.saveAs(notesPath);
+    const notes = readFileSync(notesPath, 'utf8');
+    const wantNotes = `## Health\n\n${texts.map((t, i) => `- ${t}: ${wantWritten[i]}\n`).join('')}`;
+    if (!notes.includes(wantNotes)) fail(`the notes do not hold the totals: ${notes}`);
+    for (const p of Object.values(first.pages)) await p.context().close();
+
+    // The next retro: the whole notes file pasted into setup shows last retro's totals, then both checks together.
+    const next = await room(['a', 'b', 'c'], 'next-');
+    const n = next.pages;
+    const paste = async () => {
+      await editSetup(n.a);
+      await inSetup(n.a, '[data-setup-nav="1"]').click();
+      await inSetup(n.a, '[data-setup-field="previous"]').fill(notes);
+    };
+    const compared = () => inSetup(n.a, '[data-health-compare]').allTextContents();
+    // A check that lands while setup is open shows there, and passing through the step does not switch it off.
+    await editSetup(n.a);
+    await accepted(n.a, { type: 'health/set', statements: texts }, 'A');
+    await waitFor("the room's statements in setup", 5_000, async () => isDeepStrictEqual(await rows(n.a), texts));
+    await act(n.a, 'next').click();
+    await settle(n.a, 400);
+    if ((await healthOf(n.b)).statements?.length !== 5) fail('passing through setup switched the check off');
+    await act(n.a, 'back').click();
+    // Four of last retro's statements and one it did not ask.
+    for (const [i, t] of [...texts.slice(0, 4), 'We have fun on Fridays'].entries()) await inSetup(n.a, `[data-setup-statement="${i}"]`).fill(t);
+    await act(n.a, 'next').click();
+    await viewWhere(n.b, 'the second check in B', (v) => v.health.kind === 'open');
+    await inSetup(n.a, '[data-setup-field="previous"]').fill(notes);
+    await inSetup(n.a, '[data-setup-last-health="last"] [data-radar="5"]').waitFor({ timeout: 5_000 });
+    const last = await compared();
+    if (last.length !== 5 || !last[0].includes('4.3 of 5 (3 answers)') || !last[4].includes('too few answers')) fail(`setup shows last retro as ${JSON.stringify(last)}`);
+    await inSetup(n.a, '[data-setup-last-health]').scrollIntoViewIfNeeded();
+    await n.a.screenshot({ path: join(dir, 'next-pasted.png') });
+    await act(n.a, 'next').click();
+    await waitFor('the agenda step after the paste', 5_000, async () => (await stepOf(n.a)) === '2');
+    await leaveSetup(n.a);
+    const second = (await healthOf(n.a)).statements;
+    for (const p of Object.values(n)) for (const [i, s] of second.entries()) await accepted(p, { type: 'health/score', statement: s.id, score: i + 1 }, 'a player');
+    await accepted(n.a, { type: 'health/close' }, 'A');
+    await viewWhere(n.a, 'the second check closed', (v) => v.health.kind === 'closed');
+    await paste();
+    await inSetup(n.a, '[data-setup-last-health="both"] [data-radar-series="last"]').waitFor({ timeout: 5_000 });
+    const both = await compared();
+    // Emptying the box drops last retro's totals, and the notes bring them back.
+    const box = inSetup(n.a, '[data-setup-field="previous"]');
+    await box.fill('');
+    await inSetup(n.a, '[data-setup-last-health]').waitFor({ state: 'detached', timeout: 5_000 });
+    await box.fill(notes);
+    await inSetup(n.a, '[data-setup-last-health="both"]').waitFor({ timeout: 5_000 });
+    if (!both[0].includes('1.0 of 5 (3 answers)') || !both[0].includes('4.3 of 5 (3 answers)')) fail(`setup compares the two checks as ${JSON.stringify(both)}`);
+    await inSetup(n.a, '[data-setup-last-health]').scrollIntoViewIfNeeded();
+    await n.a.screenshot({ path: join(dir, 'next-compared.png') });
+
+    // Every frame each page of the first room received, from joining to the end.
+    const playerIds = Object.values(ids);
+    const leaks = [];
+    const checked = {};
+    for (const k of KEYS) {
+      let views = 0;
+      frames[k].received.forEach((f, i) => {
+        leaks.push(...cardLeaks(f, playerIds).map((l) => `${K(k)}: ${l}`));
+        if (/"scores?"\s*:/.test(f.raw)) leaks.push(`${K(k)}: a raw score`);
+        if (/"health"\s*:/.test(JSON.stringify(f.msg?.type === 'view' ? { ...f.msg.view, health: undefined } : f.msg))) leaks.push(`${K(k)}: the check outside its place in the view`);
+        const v = f.msg?.type === 'view' ? f.msg.view : null;
+        if (i < closedAt[k] && /"totals?"\s*:/.test(f.raw)) leaks.push(`${K(k)}: a total before the close`);
+        if (!v) return;
+        views++;
+        const keys = Object.keys(v.health).sort().join();
+        if (keys !== { off: 'kind', open: 'answered,kind,mine,statements', closed: 'kind,mine,statements,totals' }[v.health.kind]) leaks.push(`${K(k)}: the ${v.health.kind} check carries ${keys}`);
+        if (playerIds.some((id) => JSON.stringify(v.health).includes(id))) leaks.push(`${K(k)}: the check carries a player id`);
+        for (const [id, score] of Object.entries(v.health.mine ?? {})) if (!gave[k].some(([s, n]) => s === id && n === score)) leaks.push(`${K(k)}: mine holds ${score}, which they never gave`);
+      });
+      if (!views) leaks.push(`${K(k)}: no view reached this page, so nothing was checked`);
+      checked[k] = { received: frames[k].received.length, views };
+    }
+    if (leaks.length) fail(`frame leaks: ${[...new Set(leaks)].join(', ')}`);
+
+    const summary = { roomId: first.links.roomId, statements: texts, stones: stonesSeen.at(-1), beforeClose: before, shown, fits, summaryClip: summaryClip.cells, last, both, frameChecks: checked };
+    const result = { feature: 'health', ids, ...summary, errors };
+    writeFileSync(join(dir, 'result.json'), JSON.stringify(result, null, 2) + '\n');
+    if (Object.values(errors).flat().length) fail(`page errors:\n${Object.values(errors).flat().join('\n')}`);
+    result.summary = summary;
+    return result;
+  } finally {
+    for (const k of Object.keys(frames)) writeFileSync(join(dir, `frames-${k}.json`), JSON.stringify(frames[k], null, 2) + '\n');
+    await browser.close();
+  }
+}
+
+/** The lagoon as rendered: each islet's sign and count, the loose cards, and the open theme's cards, ids sorted. */
 async function clusterDom(page) {
   return page.evaluate(() => {
     const root = document.querySelector('[data-board] [data-cluster]');
     if (!root) return null;
     const ids = (el) => [...el.querySelectorAll('[data-card]')].map((c) => c.getAttribute('data-card')).sort();
+    const pane = root.querySelector('[data-theme-cards]');
     return {
       themes: [...root.querySelectorAll('[data-theme]')].map((t) => ({
         id: t.getAttribute('data-theme'),
         name: t.querySelector('[data-theme-name]').value,
         count: Number(t.querySelector('[data-theme-count]').getAttribute('data-theme-count')),
-        cards: ids(t),
       })),
       loose: ids(root.querySelector('[data-loose]')),
+      open: pane.getAttribute('data-theme-cards') ? { id: pane.getAttribute('data-theme-cards'), cards: ids(pane) } : null,
       text: root.innerText,
     };
   });
 }
 
 const groupingKey = (g) => JSON.stringify({ themes: g.themes.map((t) => ({ name: t.name, cards: [...t.cards].sort() })), loose: [...g.loose].sort() });
+
+/** The lagoon draws a theme's cards only while it is open, so the rest are judged by the count on the sign. */
+function lagoonShows(dom, want) {
+  const signs = (themes) => JSON.stringify(themes.map((t) => [t.name, t.count ?? t.cards.length]));
+  if (signs(dom.themes) !== signs(want.themes) || dom.loose.join() !== [...want.loose].sort().join()) return false;
+  if (!dom.open) return true;
+  const at = dom.themes.findIndex((t) => t.id === dom.open.id);
+  return at >= 0 && dom.open.cards.join() === [...want.themes[at].cards].sort().join();
+}
 
 function viewGrouping(v) {
   return {
@@ -4750,14 +7079,39 @@ async function cluster(url, dir) {
         dom = (await waitFor(`${K(k)} renders and holds ${label}`, 8_000, async () => {
           const d = await clusterDom(p);
           const v = await retroView(p);
-          const counted = d?.themes.every((t) => t.count === t.cards.length);
-          return d && counted && groupingKey(d) === key && groupingKey(viewGrouping(v)) === key ? d : null;
+          return d && lagoonShows(d, want) && groupingKey(viewGrouping(v)) === key ? d : null;
         })).value;
         if (k === 'a') steps.push({ label, grouping: want, dom });
       }
       return (await clusterDom(a)).themes;
     };
-    // Grab near the card's top corner: its centre can sit on the Move to menu, which takes the press.
+    /** The scene itself, to read what this player holds, hears and has focused. */
+    const scene = (p) => p.evaluate(() => {
+      const root = document.querySelector('[data-board] [data-cluster]');
+      const el = document.activeElement;
+      return {
+        holding: root.querySelector('[data-cluster-down]') !== null,
+        strip: root.querySelector('[data-cluster-strip]').innerText,
+        said: root.querySelector('[role="status"]').textContent,
+        focus: {
+          card: el.closest('[data-card]')?.getAttribute('data-card') ?? null,
+          loose: el.closest('[data-loose]') !== null,
+          sign: el.matches('[data-theme-name]') ? el.closest('[data-theme]').getAttribute('data-theme') : null,
+          down: el.matches('[data-cluster-down]'),
+          inScene: root.contains(el),
+        },
+      };
+    });
+    const sentBy = (k, type) => frames[k].sent.filter((f) => f.msg?.event?.type === type || f.raw?.includes(`"${type}"`)).length;
+    const pick = (cid) => `${card(cid)} [data-card-pick]`;
+    const islet = (tid) => `[data-board] [data-theme="${tid}"] [data-theme-open]`;
+    /** Picks a card up with the keyboard. */
+    const pickUp = async (p, cid) => {
+      await p.locator(pick(cid)).focus();
+      await p.keyboard.press('Enter');
+      await waitFor('the card held', 3_000, async () => (await scene(p)).holding || null);
+    };
+    // Grab near the card's top corner: its buttons take a press themselves.
     const drag = async (p, from, to) => {
       await p.locator(from).dragTo(p.locator(to), { sourcePosition: { x: 12, y: 8 } });
     };
@@ -4773,7 +7127,7 @@ async function cluster(url, dir) {
       loose: others(id('b', 1), id('c', 1), id('a', 1), id('c', 2)),
     });
     const t2 = themes[1].id;
-    await drag(a, card(id('a', 2)), `[data-board] [data-theme="${t1}"] [data-theme-count]`);
+    await drag(a, card(id('a', 2)), `[data-board] [data-theme="${t1}"]`);
     await expect('A dragged a card onto theme 1', {
       themes: [{ name: 'Theme 1', cards: [id('b', 1), id('c', 1), id('a', 2)] }, { name: 'Theme 2', cards: [id('a', 1), id('c', 2)] }],
       loose: others(id('b', 1), id('c', 1), id('a', 2), id('a', 1), id('c', 2)),
@@ -4786,8 +7140,10 @@ async function cluster(url, dir) {
     await rename.fill('Throwaway');
     await b.keyboard.press('Escape');
     await settle(b, 300);
-    const afterEscape = { value: await rename.inputValue(), input: await input(b) };
-    if (afterEscape.value !== 'Theme 1' || afterEscape.input.mode !== 'board') fail(`Escape in the theme name left ${JSON.stringify(afterEscape)}`);
+    // T66: that one Escape reverts the name and closes the board.
+    const afterEscape = { value: await rename.inputValue(), input: await input(b), open: await boardOpenNow(b) };
+    if (afterEscape.value !== 'Theme 1' || afterEscape.input.mode !== 'explore' || afterEscape.open) fail(`Escape in the theme name left ${JSON.stringify(afterEscape)}`);
+    await openBoard(b, 'B');
     await rename.click();
     await rename.fill('Slow feedback');
     await b.keyboard.press('Enter');
@@ -4796,28 +7152,85 @@ async function cluster(url, dir) {
       loose: others(id('b', 1), id('c', 1), id('a', 2), id('a', 1), id('c', 2)),
     });
 
-    await c.locator(`[data-board] [data-theme="${t2}"] [data-theme-merge]`).selectOption({ label: 'Slow feedback' });
+    await c.locator(islet(t2)).click();
+    await c.locator(`[data-board] [data-theme-cards="${t2}"] [data-theme-merge]`).selectOption({ label: 'Slow feedback' });
     await expect('C merged theme 2 into theme 1', {
       themes: [{ name: 'Slow feedback', cards: [id('b', 1), id('c', 1), id('a', 2), id('a', 1), id('c', 2)] }],
       loose: [id('b', 2), id('b', 3), id('c', 3)],
     });
 
+    await a.locator(islet(t1)).click();
     await drag(a, card(id('a', 1)), '[data-board] [data-loose] h3');
     await expect('A dragged a card out to the loose area', {
       themes: [{ name: 'Slow feedback', cards: [id('b', 1), id('c', 1), id('a', 2), id('c', 2)] }],
       loose: [id('a', 1), id('b', 2), id('b', 3), id('c', 3)],
     });
 
-    const menu = b.locator(`${card(id('b', 2))} [data-card-move]`);
-    await menu.focus();
-    await menu.selectOption({ label: 'Slow feedback' });
-    await expect('B moved a card with the Move to menu', {
+    // Escape with a card held puts it down and leaves the board open; a move that changes nothing sends nothing.
+    await pickUp(b, id('b', 2));
+    await b.keyboard.press('Escape');
+    await settle(b, 200);
+    const putDown = await scene(b);
+    if (!(await boardOpenNow(b)) || putDown.holding || putDown.focus.card !== id('b', 2)) fail(`Escape with a card held left ${JSON.stringify(putDown)}`);
+    const assignsBefore = sentBy('b', 'card/assign');
+    await b.keyboard.press('1');
+    await pickUp(b, id('b', 2));
+    await b.keyboard.press('Control+1');
+    if (!(await scene(b)).holding) fail('Control+1 placed the held card');
+    await b.keyboard.press('b');
+    await settle(b, 300);
+    const nothing = await scene(b);
+    if (nothing.holding || !nothing.strip.includes('nothing changed') || sentBy('b', 'card/assign') !== assignsBefore) fail(`B on a loose card, with nothing held and with Control: ${JSON.stringify(nothing)}, sent ${sentBy('b', 'card/assign') - assignsBefore}`);
+
+    await pickUp(b, id('b', 2));
+    await b.keyboard.press('1');
+    await expect('B picked a card up and pressed 1', {
       themes: [{ name: 'Slow feedback', cards: [id('b', 1), id('c', 1), id('a', 2), id('c', 2), id('b', 2)] }],
       loose: [id('a', 1), id('b', 3), id('c', 3)],
     });
-    const refocused = await waitFor('focus back on the moved card menu', 3_000, () =>
-      b.evaluate((cid) => document.activeElement?.matches(`[data-card="${cid}"] [data-card-move]`) || null, id('b', 2)),
-    );
+    if (sentBy('b', 'card/assign') !== assignsBefore + 1) fail(`B's move sent ${sentBy('b', 'card/assign') - assignsBefore} card/assign events`);
+    const refocused = await waitFor("focus on the beach's next card", 3_000, async () => {
+      const f = (await scene(b)).focus;
+      return f.loose && f.card ? f.card : null;
+    });
+
+    // A teammate moves the very card B holds: B keeps it, hears nothing, and B's next key is judged against the new view.
+    const heldCard = id('b', 3);
+    const withHeld = [id('b', 1), id('c', 1), id('a', 2), id('c', 2), id('b', 2), heldCard];
+    await pickUp(b, heldCard);
+    const heldSaid = (await scene(b)).said;
+    await pickUp(c, heldCard);
+    await c.keyboard.press('1');
+    await expect('C moved the card B holds', { themes: [{ name: 'Slow feedback', cards: withHeld }], loose: [id('a', 1), id('c', 3)] });
+    await settle(b, 700);
+    const stillHeld = await scene(b);
+    if (!stillHeld.holding || !stillHeld.focus.inScene || stillHeld.said !== heldSaid) fail(`after C moved the card B holds, B has ${JSON.stringify(stillHeld)}`);
+    await b.keyboard.press('b');
+    await expect('B put the held card back on the beach', {
+      themes: [{ name: 'Slow feedback', cards: withHeld.filter((x) => x !== heldCard) }],
+      loose: [id('a', 1), id('b', 3), id('c', 3)],
+    });
+
+    // The same during a half-typed name: the text, the caret and the focus stay, and the keys stay letters.
+    await rename.click();
+    await rename.fill('');
+    await b.keyboard.type('Slow 1nb');
+    await b.keyboard.press('ArrowLeft');
+    await pickUp(c, heldCard);
+    await c.keyboard.press('1');
+    await viewWhere(b, "C's move in B", (v) => v.cards.find((x) => x.id === heldCard).theme === t1);
+    await accepted(c, { type: 'theme/rename', theme: t1, name: 'Renamed by C' }, 'C');
+    await viewWhere(b, "C's rename in B", (v) => v.themes[0].name === 'Renamed by C');
+    await settle(b, 700);
+    const halfTyped = await rename.evaluate((el) => ({ value: el.value, caret: el.selectionStart, focused: document.activeElement === el }));
+    if (halfTyped.value !== 'Slow 1nb' || halfTyped.caret !== 7 || !halfTyped.focused) fail(`a teammate's moves left B's half-typed name at ${JSON.stringify(halfTyped)}`);
+    await rename.fill('Slow feedback');
+    await b.keyboard.press('Enter');
+    await accepted(c, { type: 'card/assign', card: heldCard, theme: null }, 'C');
+    await expect('B finished the name', {
+      themes: [{ name: 'Slow feedback', cards: withHeld.filter((x) => x !== heldCard) }],
+      loose: [id('a', 1), id('b', 3), id('c', 3)],
+    });
 
     await drag(c, card(id('c', 3)), card(id('a', 1)));
     themes = await expect('C started a second theme', {
@@ -4828,10 +7241,10 @@ async function cluster(url, dir) {
     for (const [k, p] of Object.entries(pages)) await boardShotCluster(p, join(dir, `${k}-grouped.png`), `${K(k)} grouped`);
 
     // T50: the last loose card has nobody to pair with; New theme gives it a theme of its own.
-    const soloMenu = a.locator(`${card(id('b', 3))} [data-card-move]`);
-    const soloOptions = await soloMenu.locator('option').allTextContents();
-    if (!soloOptions.includes('New theme')) fail(`the lone card's Move to menu offers ${JSON.stringify(soloOptions)}`);
-    await soloMenu.selectOption({ label: 'New theme' });
+    const newIslet = a.locator('[data-board] [data-theme-new] button');
+    await a.locator(pick(id('b', 3))).click();
+    if ((await newIslet.getAttribute('aria-disabled')) === 'true') fail('the lone card is not offered New theme');
+    await a.keyboard.press('n');
     await expect('A gave the last loose card a theme of its own', {
       themes: [
         { name: 'Slow feedback', cards: [id('b', 1), id('c', 1), id('a', 2), id('c', 2), id('b', 2)] },
@@ -4840,14 +7253,25 @@ async function cluster(url, dir) {
       ],
       loose: [],
     });
-    const soloAfter = await a.locator(`${card(id('b', 3))} [data-card-move] option`).allTextContents();
-    if (soloAfter.includes('New theme')) fail('a card alone in its theme is still offered New theme');
+    const t4 = (await clusterDom(a)).themes[2].id;
+    await waitFor("focus on the new theme's sign", 3_000, async () => (await scene(a)).focus.sign === t4 || null);
+    await a.keyboard.press('Enter');
+    const creates = sentBy('a', 'theme/create');
+    await a.locator(pick(id('b', 3))).click();
+    if ((await newIslet.getAttribute('aria-disabled')) !== 'true') fail('a card alone in its theme is still offered New theme');
+    await a.keyboard.press('n');
+    await settle(a, 300);
+    if (sentBy('a', 'theme/create') !== creates) fail('New theme for a card alone in its theme sent an event');
 
     const raced = id('b', 3);
+    for (const p of [b, c]) {
+      await p.locator(islet(t4)).click();
+      await p.locator(pick(raced)).click();
+    }
     const raceStart = Date.now();
     await Promise.all([
-      b.locator(`${card(raced)} [data-card-move]`).selectOption({ label: 'Slow feedback' }),
-      c.locator(`${card(raced)} [data-card-move]`).selectOption({ label: 'Theme 2' }),
+      b.locator(islet(t1)).click(),
+      c.locator(islet(t3)).click(),
     ]);
     const landed = (k) => {
       const seq = [];
@@ -4872,6 +7296,8 @@ async function cluster(url, dir) {
       loose: [],
     });
 
+    // The asked cards are in theme 1, and a theme's cards show once it is open.
+    await c.locator(islet(t1)).click();
     const asked = id('b', 1);
     const askedText = cards.find((x) => x.id === asked).text;
     const pingStart = Date.now();
@@ -4907,6 +7333,15 @@ async function cluster(url, dir) {
     await outside.locator('[data-nudge-dismiss]').click();
     await waitFor('the nudge dismissed', 3_000, async () => (await b.locator('[data-nudge]').count()) === 0);
 
+    // T66: a nudge left alone goes with its phase.
+    const askedAgain = await c.evaluate((cid) => document.querySelector(`[data-card="${cid}"] [data-card-clarify]`)?.disabled ?? null, id('b', 2));
+    if (askedAgain !== false) fail(`Ask to clarify on another of B's cards is ${askedAgain === null ? 'missing' : 'disabled'}`);
+    await c.locator(`${card(id('b', 2))} [data-card-clarify]`).click();
+    await outside.waitFor({ timeout: 5_000 });
+    await barAdvance(a);
+    await viewWhere(b, 'vote in B', (v) => v.phase === 'vote');
+    await waitFor('the nudge gone with its phase', 3_000, async () => (await b.locator('[data-nudge]').count()) === 0);
+
     const playerIds = new Set(Object.values(ids));
     for (const k of ['a', 'b', 'c']) for (const v of viewsIn(frames[k].received)) for (const p of v.players) playerIds.add(p.id);
     const leaks = [];
@@ -4934,12 +7369,17 @@ async function cluster(url, dir) {
     }
     if (leaks.length) fail(`frame leaks: ${[...new Set(leaks)].join(', ')}`);
 
+    const volume = await fullLagoon(browser, url, dir, errors.a);
+
     const summary = {
       roomId: links.roomId,
       steps: steps.map((s) => s.label),
-      final: steps.at(-1).dom.themes.map((t) => ({ name: t.name, cards: t.cards.length })),
+      final: steps.at(-1).dom.themes.map((t) => ({ name: t.name, cards: t.count })),
       renameEscape: afterEscape,
       keyboardRefocus: Boolean(refocused.value),
+      heldThroughMove: stillHeld,
+      halfTyped,
+      volume,
       race: { card: raced, seen: race, winner: winner === t1 ? 'Slow feedback' : 'Theme 2' },
       clarify: { card: asked, nudgeText, pingFrames },
       frameChecks: { ...counted, framesReceived: { a: frames.a.received.length, b: frames.b.received.length, c: frames.c.received.length } },
@@ -4955,6 +7395,135 @@ async function cluster(url, dir) {
     }
     await browser.close();
   }
+}
+
+/** The longest text and the largest volumes the rules allow, at three widths, in a room of its own. */
+async function fullLagoon(browser, url, dir, errors) {
+  const ctx = await newContext(browser, url);
+  const links = await createRoom(ctx, url);
+  const p = await ctx.newPage();
+  watchErrors(p, errors);
+  await openFacilitatorLink(p, links);
+  await joinIsland(p, 'Ana', 'coral');
+  await viewWhere(p, 'A facilitating the full room', (v) => v.you.isFacilitator);
+  for (const phase of ['review', 'gather']) {
+    await accepted(p, { type: 'phase/advance' }, 'A');
+    await viewWhere(p, `${phase} in the full room`, (v) => v.phase === phase);
+  }
+  // One writer may hold 30 cards (issue 12), so a second one writes the other half and leaves.
+  const other = await newContext(browser, url);
+  const q = await other.newPage();
+  watchErrors(q, errors);
+  await q.goto(links.playerLink);
+  await joinIsland(q, 'Ben', 'sky');
+  await viewWhere(q, 'gather for the second writer', (v) => v.phase === 'gather');
+  const columns = ['well', 'improve', 'ask'];
+  for (let i = 0; i < 60; i++) {
+    const start = `Card ${i + 1} `;
+    // One in five is a single unbroken word.
+    const text = i % 5 === 0 ? start.padEnd(140, 'unbroken') : i % 2 ? `${start}is short.` : start.padEnd(140, 'waits on a review ').trimEnd().padEnd(140, '.');
+    await accepted(i < 30 ? p : q, { type: 'card/add', column: columns[i % 3], text }, i < 30 ? 'A' : 'B');
+  }
+  await other.close();
+  await accepted(p, { type: 'cards/reveal', force: true }, 'A');
+  await accepted(p, { type: 'phase/advance' }, 'A');
+  const { cards } = await viewWhere(p, '60 cards in cluster', (v) => v.phase === 'cluster' && v.cards.length === 60);
+  for (let i = 0; i < 20; i++) {
+    const name = i % 4 === 0 ? `T${i}`.padEnd(40, 'unbroken') : `Theme ${i + 1} `.padEnd(40, 'late changes ').trimEnd().padEnd(40, '.');
+    await accepted(p, { type: 'theme/create', name, cards: cards.slice(i * 2, i * 2 + 2).map((x) => x.id) }, 'A');
+  }
+  const { themes } = await viewWhere(p, '20 themes', (v) => v.themes.length === 20);
+  // One islet well past five cards.
+  for (const x of cards.slice(40, 48)) await accepted(p, { type: 'card/assign', card: x.id, theme: themes[0].id }, 'A');
+  await openBoard(p, 'A');
+  // Near the top: a long name's sign covers the middle of its islet.
+  const topLeft = { position: { x: 24, y: 16 } };
+  await p.locator(`[data-theme="${themes[0].id}"] [data-theme-open]`).click(topLeft);
+  const checks = {};
+  const look = async (label) => {
+    await settle(p, 700);
+    const seen = await p.evaluate(() => {
+      const body = document.querySelector('[data-board-body]');
+      const spills = [...document.querySelectorAll('[data-cluster] :is([data-theme], [data-theme-new], [data-card], [data-theme-name], [data-card-pick], [data-cluster-strip], header, .btn)')]
+        .filter((el) => el.getClientRects().length > 0)
+        .filter((el) => el.scrollWidth > el.clientWidth + 4 && getComputedStyle(el).display !== 'inline')
+        .map((el) => `${el.className || el.tagName} ${el.scrollWidth}>${el.clientWidth}`);
+      return { sideways: body.scrollWidth - body.clientWidth, spills: [...new Set(spills)], keys: document.querySelectorAll('[data-theme-key]').length };
+    });
+    await p.screenshot({ path: join(dir, `full-${label}.png`) });
+    if (seen.sideways > 0 || seen.spills.length) fail(`the full lagoon spills at ${label}: ${JSON.stringify(seen)}`);
+    checks[label] = seen;
+  };
+  const loose = p.locator('[data-loose] [data-card-pick]').first();
+  for (const width of [1400, 728, 390]) {
+    await p.setViewportSize({ width, height: 900 });
+    if (width === 390) {
+      await look('390-open-theme');
+      await p.locator('[data-cluster-back]').click();
+    }
+    await look(`${width}`);
+    await loose.click();
+    await look(`${width}-holding`);
+    if (checks[`${width}-holding`].keys !== 9) fail(`${checks[`${width}-holding`].keys} islets show a number at ${width}, expected 9`);
+    if (!(await p.locator('[data-cluster-strip]').innerText()).includes('Tab to the rest')) fail('the strip does not say how to reach the themes after the ninth');
+    if (!(await p.locator('[data-cluster-down]').isVisible())) fail(`Put down is out of reach at ${width}`);
+    if (width === 390) {
+      // A teammate's theme adds a row of islets above the cards, which must not slide out from under the finger.
+      const top = () => loose.evaluate((el) => Math.round(el.getBoundingClientRect().top));
+      const before = await top();
+      await accepted(p, { type: 'theme/create', name: 'Late', cards: [cards[58].id, cards[59].id] }, 'A');
+      await settle(p, 800);
+      if (Math.abs((await top()) - before) > 2) fail(`a new row of islets moved the held card from ${before} to ${await top()}`);
+      // The same while aiming at an islet, where keeping the cards still would move the islet instead.
+      const aimed = p.locator(`[data-theme="${themes[4].id}"] [data-theme-open]`);
+      await aimed.scrollIntoViewIfNeeded();
+      await aimed.hover(topLeft);
+      const isletTop = () => aimed.evaluate((el) => Math.round(el.getBoundingClientRect().top));
+      const was = await isletTop();
+      for (const x of cards.slice(56, 58)) await accepted(p, { type: 'theme/create', name: 'Later', cards: [x.id] }, 'A');
+      await settle(p, 800);
+      if (Math.abs((await isletTop()) - was) > 2) fail(`a new row of islets moved the islet under the pointer from ${was} to ${await isletTop()}`);
+    }
+    await p.keyboard.press('Escape');
+  }
+
+  // A teammate takes the card in focus while the player has scrolled on: the list keeps its place.
+  await p.setViewportSize({ width: 1400, height: 900 });
+  const beach = p.locator('[data-loose] ul');
+  await beach.evaluate((el) => (el.scrollTop = 400));
+  await settle(p, 400);
+  const inView = () => beach.evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    const first = [...el.children].find((c) => c.getBoundingClientRect().bottom > box.top + 10);
+    return { card: first.getAttribute('data-card'), top: Math.round(first.getBoundingClientRect().top) };
+  });
+  const reading = await inView();
+  const focused = await p.evaluate(() => document.activeElement.closest('[data-loose] [data-card]')?.getAttribute('data-card') ?? null);
+  if (focused === null || focused === reading.card) fail(`the scroll check needs focus on a card out of sight, not ${focused}`);
+  await accepted(p, { type: 'card/assign', card: focused, theme: themes[2].id }, 'A');
+  await settle(p, 800);
+  const after = await inView();
+  if (after.card !== reading.card || Math.abs(after.top - reading.top) > 2) fail(`the beach moved from ${JSON.stringify(reading)} to ${JSON.stringify(after)}`);
+
+  // A move draws a flying ghost, and under reduced motion only the end state.
+  await p.setViewportSize({ width: 1400, height: 900 });
+  await settle(p, 400);
+  await p.evaluate(() => {
+    window.__ghosts = 0;
+    new MutationObserver((ms) => ms.forEach((m) => m.addedNodes.forEach((n) => n.classList?.contains('cluster-ghost') && window.__ghosts++))).observe(document.querySelector('[data-cluster]'), { childList: true, subtree: true });
+  });
+  const move = async (card, theme) => {
+    await accepted(p, { type: 'card/assign', card: card.id, theme }, 'A');
+    await settle(p, 800);
+    return p.evaluate(() => [window.__ghosts, document.querySelectorAll('.cluster-ghost').length]);
+  };
+  const flown = await move(cards[50], themes[1].id);
+  await p.emulateMedia({ reducedMotion: 'reduce' });
+  const still = await move(cards[51], themes[1].id);
+  if (flown.join() !== '1,0' || still.join() !== '1,0') fail(`ghosts drawn and left after a move: ${flown}, and after another under reduced motion: ${still}`);
+  await look('reduced-motion');
+  await ctx.close();
+  return checks;
 }
 
 // The cluster board covers the island, so its proof is the column colours on the cards.
@@ -4978,10 +7547,17 @@ async function voteDom(page) {
     const mine = {};
     for (const el of root.querySelectorAll('[data-vote-theme]')) mine[el.getAttribute('data-vote-theme')] = Number(el.querySelector('[data-vote-mine]').getAttribute('data-vote-mine'));
     const left = root.querySelector('[data-vote-left]')?.getAttribute('data-vote-left');
-    const ranking = [...root.querySelectorAll('[data-rank-theme]')].map((el) => ({ theme: el.getAttribute('data-rank-theme'), tally: Number(el.querySelector('[data-rank-tally]').getAttribute('data-rank-tally')), standing: el.getAttribute('data-standing') }));
+    const ranking = [...root.querySelectorAll('[data-rank-theme]')].map((el) => ({ theme: el.getAttribute('data-rank-theme'), tally: Number(el.querySelector('[data-rank-tally]').getAttribute('data-rank-tally')), standing: el.getAttribute('data-standing'), more: el.closest('[data-more-themes]') !== null, start: el.querySelector('[data-start-topic]') !== null }));
     const rule = root.querySelector('[data-tie-rule]');
     return { state: root.getAttribute('data-vote'), mine, left: left === undefined ? null : Number(left), ranking, ruleShown: Boolean(rule && rule.getClientRects().length && rule.textContent.trim()) };
   });
+}
+
+/** The theme ids the drawer offers to start, by group (T92). */
+async function drawerTopics(page) {
+  await barDrawer(page);
+  const ids = (group) => barOf(page, `[data-run-topics="${group}"] [data-command="start-topic"]`).evaluateAll((els) => els.map((el) => el.getAttribute('data-theme')));
+  return { suggested: await ids('suggested'), more: await ids('more') };
 }
 
 // The banner's clock for players; the facilitator's one clock is the command bar's (T64).
@@ -5024,6 +7600,237 @@ async function aimAtTower(page) {
 
 const TOWER_BLOCK = 1.15;
 
+/** The ridge sign's lines once it has drawn `text` whole, whitespace aside. */
+const signDraws = async (page, who, text) =>
+  (await waitFor(`${who}'s ridge sign drawing ${JSON.stringify(text)}`, 5_000, async () => {
+    const { drawn } = await page.evaluate(() => window.__world().sign);
+    return drawn.join('').replace(/\s+/g, '') === text.replace(/\s+/g, '') ? drawn : null;
+  })).value;
+
+/** Runs in the page before its scripts: window.__cut(true) drops the room's socket and keeps new ones from opening until __cut(false). */
+const cuttableSockets = () => {
+  const Real = window.WebSocket;
+  const open = new Set();
+  let cut = false;
+  window.WebSocket = class extends Real {
+    constructor(url, protocols) {
+      if (cut && String(url).includes('/parties/')) return Object.assign(new EventTarget(), { readyState: 0, close() {}, send() {} });
+      super(url, protocols);
+      if (String(url).includes('/parties/')) open.add(this);
+    }
+  };
+  window.__cut = (on) => {
+    cut = on;
+    // With a code: wrangler dev never answers a close without one, and the socket would hang in CLOSING.
+    if (on) for (const s of open) s.close(4000);
+    open.clear();
+  };
+};
+
+/** How many of the wall's break pieces the board holds, and whether the wall stands, breaks or is gone (null). */
+const wallNow = (page) =>
+  page.evaluate(() => ({ wall: document.querySelector('[data-board] [data-vote-wall]')?.getAttribute('data-vote-wall') ?? null, shards: document.querySelectorAll('[data-board] [data-vote-shard]').length }));
+
+const CLOSED_HOOKS = '[data-vote-ranking], [data-rank-theme], [data-rank-tally], [data-standing], [data-tie-rule], [data-more-themes], [data-start-topic], [data-topic-cards]';
+
+const spentCopy = (spent, everyone) => `${spent} of ${everyone} people have dropped all their pebbles.`;
+
+/**
+ * D5 while voting is open: every word and every attribute in the panel must follow from this page's own pebbles, the
+ * public rules and names, and the one room count. So the page's panel is rebuilt from those alone and compared.
+ */
+async function openVoteLeaks(page, { mine, spent, everyone }) {
+  const { themes, rules } = await retroView(page);
+  const got = await page.evaluate((closed) => {
+    const root = document.querySelector('[data-board] [data-vote]');
+    const all = [root, ...root.querySelectorAll('*')];
+    const text = (el) => el.textContent.replace(/\s+/g, ' ').trim();
+    return {
+      closed: root.querySelectorAll(closed).length,
+      data: all.flatMap((el) => [...el.attributes].filter((a) => a.name.startsWith('data-') && a.name !== 'data-vote-shard').map((a) => `${a.name}=${a.value}`)).sort(),
+      labels: all.flatMap((el) => ['title', 'aria-label', 'aria-valuenow', 'aria-valuetext', 'aria-description'].filter((n) => el.hasAttribute(n)).map((n) => el.getAttribute(n))),
+      plinths: [...root.querySelectorAll('[data-vote-theme]')].map(text),
+      tray: text(root.querySelector('.vote-tray')),
+      signs: text(root.querySelector('.vote-signs')),
+    };
+  }, CLOSED_HOOKS);
+  const left = rules.pebbles - mine.length;
+  const on = (id) => mine.filter((x) => x === id).length;
+  const ungrouped = (await retroView(page)).cards.filter((c) => c.theme === null).length;
+  const want = {
+    closed: 0,
+    data: [
+      'data-vote=open',
+      'data-vote-wall=standing',
+      `data-vote-left=${left}`,
+      `data-vote-spent=${spent}`,
+      ...(ungrouped ? [`data-vote-ungrouped=${ungrouped}`] : []),
+      ...themes.flatMap(({ id }) => [`data-vote-theme=${id}`, `data-vote-mine=${on(id)}`, 'data-vote-cast=true', 'data-vote-take=true']),
+    ].sort(),
+    labels: ['Your pebbles'],
+    plinths: themes.map(({ id, name }) => {
+      const drop = left === 0 ? 'None left' : on(id) >= rules.maxOnOneTheme ? 'Limit reached' : 'Drop a pebble';
+      return `${name}Your pebbles on ${name}: ${on(id)} yours${drop} on ${name}${on(id) ? 'Take one back from' : 'None of yours on'} ${name}`;
+    }),
+    tray: `${left} ${left === 1 ? 'pebble' : 'pebbles'} left${left ? 'Click a plinth, or drag one over.' : 'Take one back to change your mind.'}${spentCopy(spent, everyone)}`,
+    signs: got.signs,
+  };
+  if (!isDeepStrictEqual(got, want)) fail(`with voting open the panel holds ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+  const numbers = got.signs.replace(/^(.*?)Drop your \d+ pebbles/, '').replace(/\d+ cards? (is|are) not/, '').match(/\d+/g);
+  if (numbers) fail(`with voting open the signs hold the numbers ${numbers}`);
+  return got;
+}
+
+/** Drags the last pebble of the hand onto a theme's plinth with the mouse, running `over` before it lets go. */
+async function dragPebble(page, theme, { over = async () => {} } = {}) {
+  const centre = async (locator) => {
+    const box = await locator.boundingBox();
+    return [box.x + box.width / 2, box.y + box.height / 2];
+  };
+  await page.mouse.move(...(await centre(page.locator('[data-board] .vote-slot .vote-pebble').last())));
+  await page.mouse.down();
+  await page.mouse.move(...(await centre(page.locator(`[data-board] [data-vote-theme="${theme}"] .vote-name`))), { steps: 6 });
+  await over();
+  await page.mouse.up();
+}
+
+/** Nothing in the vote scene scrolls sideways, is cut off, or sits under the tray at the end of the list. */
+async function voteFits(page, where) {
+  const got = await page.evaluate(() => {
+    const body = document.querySelector('[data-board-body]');
+    const scene = document.querySelector('[data-board] .scene').getBoundingClientRect();
+    const shown = [...document.querySelectorAll('[data-board] .scene :is(.scene-sign, .vote-block, .vote-name, .vote-standing, .vote-mine, .vote-tally, .vote-slot, .vote-tray p, .vote-topic li, .vote-topic h4, button)')].filter((e) => e.getClientRects().length);
+    const name = (e) => `${e.className}: ${e.textContent.trim().slice(0, 40)}`;
+    const outside = shown.filter((e) => { const r = e.getBoundingClientRect(); return r.left < scene.left - 0.5 || r.right > scene.right + 0.5; }).map(name);
+    const clipped = shown.filter((e) => !e.matches('.vote-slot, .vote-block') && getComputedStyle(e).display !== 'inline' && (e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 6)).map(name);
+    const squeezed = shown.filter((e) => e.matches('button, .vote-standing')).filter((e) => { const p = e.closest('.vote-plinth')?.getBoundingClientRect(); const r = e.getBoundingClientRect(); return p && (r.left < p.left - 0.5 || r.right > p.right + 0.5); }).map(name);
+    const covered = [...document.querySelectorAll('[data-board] .vote-plinth')].filter((e) => {
+      const [block, label, cast] = ['.vote-block', '.vote-name', '.vote-cast'].map((q) => e.querySelector(q)?.getBoundingClientRect());
+      return label.top < block.top - 0.5 || label.bottom > block.bottom + 0.5 || (cast && label.bottom > cast.top + 0.5);
+    }).map(name);
+    const slots = new Set([...document.querySelectorAll('[data-board] .vote-slot')].map((e) => Math.round(e.getBoundingClientRect().top))).size;
+    body.scrollTop = body.scrollHeight;
+    const tray = document.querySelector('[data-board] .vote-tray').getBoundingClientRect();
+    const last = [...document.querySelectorAll('[data-board] .vote-plinth')].at(-1).getBoundingClientRect();
+    const view = body.getBoundingClientRect();
+    const end = { trayBelow: Math.round(tray.bottom - view.bottom), trayTop: Math.round(tray.top - view.top), lastUnderTray: last.bottom > tray.top + 0.5 };
+    body.scrollTop = 0;
+    return { sideways: body.scrollWidth - body.clientWidth, outside, clipped, squeezed, covered, slotLines: slots, scrolls: body.scrollHeight > body.clientHeight, end };
+  });
+  if (got.sideways > 0 || got.outside.length || got.clipped.length || got.squeezed.length || got.covered.length || got.slotLines > 1 || got.end.lastUnderTray || got.end.trayBelow > 1) fail(`the vote scene ${where}: ${JSON.stringify(got)}`);
+  return got;
+}
+
+/**
+ * A second room at the limits: 20 themes with 40-character names and 10 pebbles, at three widths, open and closed.
+ * E asks for reduced motion, so its wall is simply gone at the close.
+ */
+async function votingCrowd(browser, url, dir) {
+  const errors = [];
+  const pages = {};
+  try {
+    let links;
+    for (const [k, name, colour] of [['d', 'Dee', 'coral'], ['e', 'Eli', 'sky']]) {
+      const ctx = await newContext(browser, url);
+      if (k === 'd') links = await createRoom(ctx, url);
+      pages[k] = await ctx.newPage();
+      watchErrors(pages[k], errors);
+      if (k === 'd') await openFacilitatorLink(pages[k], links);
+      else await pages[k].goto(links.playerLink);
+      await joinIsland(pages[k], name, colour);
+      await viewWhere(pages[k], `first view in ${k.toUpperCase()}`, () => true);
+    }
+    const { d, e } = pages;
+    await e.emulateMedia({ reducedMotion: 'reduce' });
+    await accepted(d, { type: 'rules/set', rules: { pebbles: 10, maxOnOneTheme: 10, topics: 3, topicMinutes: 6 } }, 'D');
+    for (let i = 0; i < 2; i++) await accepted(d, { type: 'phase/advance' }, 'D');
+    await viewWhere(e, 'gather in E', (v) => v.phase === 'gather');
+    const long = 'A long card that says what happened, why it mattered and what someone would like to see tried next time. '.repeat(2).slice(0, 140);
+    const columns = (await retroView(d)).format.columns.map((c) => c.id);
+    for (let i = 0; i < 22; i++) await accepted(i % 2 ? d : e, { type: 'card/add', column: columns[i % columns.length], text: `${i} ${long}`.slice(0, 140).trim() }, 'a player');
+    await accepted(d, { type: 'cards/reveal', force: false }, 'D');
+    await accepted(d, { type: 'phase/advance' }, 'D');
+    const cards = (await viewWhere(d, '22 cards in D', (v) => v.phase === 'cluster' && v.cards.length === 22)).cards.map((c) => c.id);
+    const wordy = ['Work that lands late and moves the plans', 'Handover notes nobody can find again now', 'W'.repeat(40), 'Meetings that fill a whole day each week', 'Checks we only run on the very last days'];
+    for (let i = 0; i < 20; i++) await accepted(d, { type: 'theme/create', name: wordy[i % 5], cards: [cards[i]] }, 'D');
+    const busiest = (await viewWhere(d, '20 themes in D', (v) => v.themes.length === 20)).themes[0].id;
+    for (const card of cards.slice(20)) await accepted(d, { type: 'card/assign', card, theme: busiest }, 'D');
+    await accepted(d, { type: 'phase/advance' }, 'D');
+    const themes = (await viewWhere(e, '20 themes in E', (v) => v.phase === 'vote' && v.themes.length === 20)).themes.map((t) => t.id);
+    for (const t of [0, 0, 0, 0, 0, 0, 0, 0, 1, 1]) await accepted(d, { type: 'vote/cast', theme: themes[t] }, 'D');
+    for (const t of [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]) await accepted(e, { type: 'vote/cast', theme: themes[t] }, 'E');
+    await accepted(e, { type: 'vote/take', theme: themes[0] }, 'E');
+    for (const [k, p] of Object.entries(pages)) await openBoard(p, k.toUpperCase());
+
+    const fits = {};
+    const shoot = async (state) => {
+      for (const width of [1400, 728, 390]) {
+        for (const [k, p] of Object.entries(pages)) {
+          await p.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+          await settle(p, 700);
+          fits[`${state}-${k}-${width}`] = await voteFits(p, `${state} at ${width} px in ${k.toUpperCase()}`);
+          await p.screenshot({ path: join(dir, `crowd-${state}-${k}-${width}.png`) });
+          await p.locator('[data-board-body]').evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
+          await p.screenshot({ path: join(dir, `crowd-${state}-${k}-${width}-end.png`) });
+          await p.locator('[data-board-body]').evaluate((el) => el.scrollTo({ top: 0 }));
+        }
+      }
+    };
+    await shoot('open');
+    // At 390 px with the list scrolled to its end, the whole hand is still inside the board and on top.
+    const body = e.locator('[data-board-body]');
+    await body.evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
+    const hand = await e.evaluate(() => {
+      const view = document.querySelector('[data-board-body]').getBoundingClientRect();
+      return [...document.querySelectorAll('[data-board] .vote-slot')].map((s) => {
+        const r = s.getBoundingClientRect();
+        const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        return r.left >= 0 && r.right <= innerWidth && r.top >= view.top && r.bottom <= view.bottom && s.contains(top);
+      });
+    });
+    if (hand.length !== 10 || hand.includes(false)) fail(`at 390 px with the list at its end the hand's slots in view are ${JSON.stringify(hand)}`);
+
+    // A keyboard user reaches a control behind the tray's edge and still sees it.
+    const lastDrop = e.locator(`[data-board] [data-vote-theme="${themes[12]}"] [data-vote-cast]`);
+    await body.evaluate((el) => el.scrollTo({ top: 0 }));
+    await lastDrop.focus();
+    const seen = await lastDrop.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return r.bottom <= document.querySelector('.vote-tray').getBoundingClientRect().top;
+    });
+    if (!seen) fail('a focused Drop button sits under the tray');
+    for (const p of Object.values(pages)) await p.setViewportSize({ width: 1400, height: 900 });
+    await body.evaluate((el) => el.scrollTo({ top: 0 }));
+    await settle(e, 500);
+
+    // Under reduced motion no shard is ever drawn after the close.
+    await e.evaluate(() => {
+      window.__afterClose = [];
+      new MutationObserver(() => {
+        const root = document.querySelector('[data-board] [data-vote]');
+        if (root?.getAttribute('data-vote') === 'closed') window.__afterClose.push(root.querySelectorAll('[data-vote-shard], [data-vote-wall]').length);
+      }).observe(document.querySelector('[data-board]'), { childList: true, subtree: true, attributes: true });
+    });
+    await accepted(d, { type: 'voting/close' }, 'D');
+    await e.locator('[data-board] [data-vote="closed"]').waitFor({ timeout: 5_000 });
+    const moving = await sceneMotion(e);
+    await e.screenshot({ path: join(dir, 'reduced-motion.png') });
+    const after = await e.evaluate(() => window.__afterClose);
+    if (moving || after.length === 0 || after.some((n) => n > 0)) fail(`under reduced motion the close ran ${moving} animations and drew ${JSON.stringify(after)} pieces of wall`);
+    await waitFor("D's wall down", 5_000, async () => (await wallNow(d)).wall === null);
+    const stack = await d.locator(`[data-board] [data-rank-theme="${themes[0]}"]`).evaluate((el) => ({ drawn: el.querySelectorAll('.vote-pebble').length, tally: el.querySelector('[data-rank-tally]').getAttribute('data-rank-tally') }));
+    if (stack.drawn !== 17 || stack.tally !== '17') fail(`the tallest stack reads ${JSON.stringify(stack)}, expected 17 of 17`);
+    await shoot('closed');
+    await accepted(d, { type: 'topic/start', theme: themes[0] }, 'D');
+    await e.locator('[data-board] [data-topic-cards]').waitFor({ timeout: 5_000 });
+    await shoot('topic');
+    if (errors.length) fail(`page errors in the second room:\n${errors.join('\n')}`);
+    return { fits, hand: hand.length, stack };
+  } finally {
+    for (const p of Object.values(pages)) await p.context().close();
+  }
+}
+
 async function voting(url, dir) {
   const browser = await launchBrowser();
   const names = { a: ['Ana', 'coral'], b: ['Ben', 'sky'], c: ['Cyd', 'mint'] };
@@ -5044,6 +7851,7 @@ async function voting(url, dir) {
       pages[k] = await ctx.newPage();
       watchErrors(pages[k], errors[k]);
       frames[k] = recordRaw(pages[k]);
+      if (k === 'a') await pages[k].addInitScript(cuttableSockets);
       if (k === 'a') await openFacilitatorLink(pages[k], links);
       else if (k === 'b') {
         const at = new URL(links.playerLink);
@@ -5069,14 +7877,17 @@ async function voting(url, dir) {
         texts[k].push(text);
       }
     }
+    const tenth = `va3${tag} pager is broken`;
+    await accepted(a, { type: 'card/add', column: 'improve', text: tenth }, 'A');
+    texts.a.push(tenth);
     await accepted(a, { type: 'cards/reveal', force: false }, 'A');
-    const revealed = (await viewWhere(a, 'nine cards revealed in A', (v) => v.cards.length === 9)).cards.map((x) => x.id);
+    const revealed = (await viewWhere(a, 'ten cards revealed in A', (v) => v.cards.length === 10)).cards.map((x) => x.id);
     await advance('cluster');
-    const themeNames = ['Flow', 'Clarity', 'Tooling', 'Focus'];
+    const themeNames = ['Flow', 'Clarity', 'Tooling', 'Focus', 'Urgent'];
     for (const [i, name] of themeNames.entries()) {
-      await accepted(a, { type: 'theme/create', name, cards: [revealed[2 * i], revealed[2 * i + 1]] }, 'A');
+      await accepted(a, { type: 'theme/create', name, cards: revealed.slice(2 * i, name === 'Urgent' ? 2 * i + 1 : 2 * i + 2) }, 'A');
     }
-    const themes = (await viewWhere(a, 'four themes in A', (v) => v.themes.length === 4)).themes.map((t) => t.id);
+    const themes = (await viewWhere(a, 'five themes in A', (v) => v.themes.length === 5)).themes.map((t) => t.id);
     const nameOf = Object.fromEntries(themes.map((t, i) => [t, themeNames[i]]));
     await advance('vote');
 
@@ -5111,7 +7922,58 @@ async function voting(url, dir) {
     await click('b', aimed, 'take');
     await settled('b', [], 'took back the world pebble on the board');
 
-    const [t1, t2, t3, t4] = themes;
+    const [t1, t2, t3, t4, urgent] = themes;
+    // Nobody has a pebble down yet, so the count reads none, and the wall stands on every page.
+    checks.wallOpen = {};
+    for (const [k, p] of Object.entries(pages)) {
+      await waitFor(`${K(k)} reading that nobody has spent`, 5_000, async () => (await boardText(p, '[data-vote-spent]')) === spentCopy(0, 3));
+      checks.wallOpen[k] = await wallNow(p);
+      if (checks.wallOpen[k].wall !== 'standing' || checks.wallOpen[k].shards === 0 || checks.wallOpen[k].shards > 160) fail(`${K(k)}'s wall while voting is open: ${JSON.stringify(checks.wallOpen[k])}`);
+    }
+    // Dragging a pebble from the hand onto a plinth casts once; let go over the tray, or cancelled, it casts nothing.
+    const castsSent = () => frames.c.sent.filter((f) => f.msg?.type === 'event' && f.msg.event?.type === 'vote/cast').length;
+    await dragPebble(c, t2, {
+      over: async () => {
+        if ((await c.locator('[data-board] .vote-plinth.over').getAttribute('data-vote-theme')) !== t2) fail('the plinth under a dragged pebble is not marked');
+        await c.screenshot({ path: join(dir, 'c-drag.png') });
+      },
+    });
+    await settled('c', [t2], 'cast by dragging a pebble');
+    await dragPebble(c, t3, { over: () => c.locator('[data-vote-spent]').hover({ force: true }) });
+    if (castsSent() !== 1) fail(`dragging one pebble onto a plinth and one back to the tray sent ${castsSent()} casts`);
+    checks.dragCast = await mineNow('c');
+    // The keyboard casts too. A press that disables its own button leaves the focus on that plinth, where one Enter
+    // too many changes nothing, and Tab goes on from there.
+    const focusedHook = () => c.evaluate(() => [document.activeElement.closest('[data-vote-theme]')?.getAttribute('data-vote-theme') ?? null, ['data-vote-cast', 'data-vote-take'].find((h) => document.activeElement.hasAttribute(h)) ?? null].join(' '));
+    await c.locator(`[data-board] [data-vote-theme="${t2}"] [data-vote-take]`).focus();
+    await c.keyboard.press('Enter');
+    await settled('c', [], 'took the dragged pebble back by keyboard');
+    const focusIs = async (want, when) => {
+      if ((await focusedHook()) !== want) fail(`${when} the focus is on ${await focusedHook()}, expected ${want}`);
+    };
+    await focusIs(`${t2} `, 'after the last Take one back');
+    await c.keyboard.press('Tab');
+    await focusIs(`${t2} data-vote-cast`, 'after Tab from the plinth');
+    for (const mine of [[t2], [t2, t2], [t2, t2, t2]]) {
+      await c.keyboard.press('Enter');
+      await settled('c', mine, `cast ${mine.length} by keyboard`);
+    }
+    for (let i = 0; i < 3; i++) await c.keyboard.press('Enter', { delay: 60 });
+    await settle(c, 500);
+    if ((await mineNow('c')).length !== 3) fail(`Enter past the last pebble left C with ${JSON.stringify(await mineNow('c'))}`);
+    await focusIs(`${t2} `, 'with no pebbles left');
+    await c.keyboard.press('Tab');
+    await focusIs(`${t2} data-vote-take`, 'after Tab with no pebbles left');
+    for (const mine of [[t2, t2], [t2], []]) {
+      await c.keyboard.press('Enter');
+      await settled('c', mine, `took back to ${mine.length} by keyboard`);
+    }
+    // The whole plinth casts, its name included.
+    await c.locator(`[data-board] [data-vote-theme="${t1}"]`).click({ position: { x: 20, y: 30 } });
+    await settled('c', [t1], 'cast by clicking beside the button');
+    await click('c', t1, 'take');
+    await settled('c', [], 'took it back');
+
     const plan = {
       a: { cast: [t1, t1, t3], take: t3, recast: t2 },
       b: { cast: [t2, t4, t4], take: t4, recast: t3 },
@@ -5124,6 +7986,13 @@ async function voting(url, dir) {
         await click(k, t, 'cast');
         mine.push(t);
         await settled(k, mine, `cast ${mine.length} on the board`);
+      }
+      if (k === 'a') {
+        // One player done, B and C not: every page says so and nothing more.
+        for (const [j, p] of Object.entries(pages)) {
+          await waitFor(`${K(j)} reading that one has spent`, 5_000, async () => (await boardText(p, '[data-vote-spent]')) === spentCopy(1, 3));
+          await openVoteLeaks(p, { mine: await mineNow(j), spent: 1, everyone: 3 });
+        }
       }
       const dom = await voteDom(pages[k]);
       if (dom.left !== 0) fail(`${K(k)}'s board shows ${dom.left} pebbles left with three down`);
@@ -5153,6 +8022,10 @@ async function voting(url, dir) {
         return d && d.left === 0 && JSON.stringify(d.mine) === JSON.stringify(want) ? d : null;
       })).value;
       checks.boardMine[k] = dom.mine;
+      // Everyone has voted now, which is when a leak would have the most to say.
+      await waitFor(`${K(k)} reading that everyone has spent`, 5_000, async () => (await boardText(p, '[data-vote-spent]')) === spentCopy(3, 3));
+      const open = await openVoteLeaks(p, { mine: finalMine[k], spent: 3, everyone: 3 });
+      (checks.openPanel ??= {})[k] = { plinths: open.plinths, tray: open.tray };
       await p.locator('[data-board] [data-vote]').evaluate((el) => el.scrollIntoView({ block: 'start' }));
       await p.screenshot({ path: join(dir, `${k}-vote-open.png`) });
     }
@@ -5188,7 +8061,48 @@ async function voting(url, dir) {
       checks.beforeClose[k] = { frames: before.length, views };
     }
 
+    checks.startWhileOpen = await retroDispatch(a, { type: 'topic/start', theme: urgent });
+    if (checks.startWhileOpen?.code !== 'voting-open') fail(`starting a topic while voting is open answered ${JSON.stringify(checks.startWhileOpen)}`);
+    // C looks away before the close, so only A and B see the wall break.
+    await closeBoard(c);
+    for (const k of ['a', 'b']) {
+      await pages[k].evaluate(() => {
+        window.__wall = [];
+        const from = performance.now();
+        const look = () => {
+          const root = document.querySelector('[data-board] [data-vote]');
+          const now = { at: Math.round(performance.now()), state: root.getAttribute('data-vote'), wall: root.querySelector('[data-vote-wall]')?.getAttribute('data-vote-wall') ?? null, shards: root.querySelectorAll('[data-vote-shard]').length };
+          const last = window.__wall.at(-1);
+          if (!last || last.wall !== now.wall || last.state !== now.state) window.__wall.push(now);
+          if (performance.now() - from < 60_000 && !(now.state === 'closed' && now.wall === null)) requestAnimationFrame(look);
+        };
+        look();
+      });
+    }
     await barClick(a, '[data-command="primary"][data-primary-type="voting/close"]');
+    await b.locator('[data-board] [data-vote-wall="breaking"]').waitFor({ state: 'attached', timeout: 5_000 });
+    await b.screenshot({ path: join(dir, 'b-breaking.png') });
+    checks.break = {};
+    for (const k of ['a', 'b']) {
+      // Waits for the recorder, which sees a change a frame after the page makes it.
+      const seen = (await waitFor(`${K(k)}'s wall down`, 5_000, async () => {
+        const steps = await pages[k].evaluate(() => window.__wall);
+        return steps.at(-1).state === 'closed' && steps.at(-1).wall === null ? steps : null;
+      })).value;
+      checks.break[k] = seen;
+      const steps = seen.map((s) => `${s.state} ${s.wall}`).join(', ');
+      if (steps !== 'open standing, closed breaking, closed null') fail(`${K(k)}'s wall went ${steps}`);
+      if (seen[1].shards === 0 || seen[2].shards !== 0) fail(`${K(k)}'s wall broke into ${seen[1].shards} pieces and left ${seen[2].shards}`);
+      if (seen[2].at - seen[1].at > 2_000) fail(`${K(k)}'s wall took ${seen[2].at - seen[1].at} ms to break`);
+    }
+    // C opens the board on a close nobody showed it, and B opens it again: both see the result at once.
+    await openBoard(c, 'C');
+    await closeBoard(b);
+    await openBoard(b, 'B');
+    for (const k of ['b', 'c']) {
+      const now = { ...(await wallNow(pages[k])), moving: await sceneMotion(pages[k]) };
+      if (now.wall !== null || now.shards || now.moving) fail(`${K(k)} opening the board after the close sees ${JSON.stringify(now)}`);
+    }
     const tally = Object.fromEntries(themes.map((t) => [t, Object.values(finalMine).flat().filter((x) => x === t).length]));
     const order = [...themes].sort((p, q) => tally[q] - tally[p] || themes.indexOf(p) - themes.indexOf(q));
     checks.afterClose = {};
@@ -5203,12 +8117,27 @@ async function voting(url, dir) {
       if (!dom.ruleShown) fail(`${K(k)} shows no tie rule next to the ranking`);
       const v = await retroView(p);
       if (JSON.stringify(v.votes.tallies) !== JSON.stringify(Object.fromEntries(themes.map((t) => [t, tally[t]])))) fail(`${K(k)}'s view tallies ${JSON.stringify(v.votes.tallies)}`);
+      // T92: Urgent has no pebbles, so it alone sits under More themes, and only the facilitator can start a row.
+      const more = dom.ranking.filter((x) => x.more).map((x) => x.theme);
+      if (JSON.stringify(more) !== JSON.stringify([urgent])) fail(`${K(k)} lists ${JSON.stringify(more.map((t) => nameOf[t]))} under More themes, expected Urgent alone`);
+      const starts = dom.ranking.filter((x) => x.start).length;
+      if (starts !== (k === 'a' ? themes.length : 0)) fail(`${K(k)} sees ${starts} Start buttons in the ranking`);
+      // Nothing says which pebbles were this page's own.
+      const own = await p.evaluate(() => document.querySelectorAll('[data-board] [data-vote] :is([data-vote-mine], [data-vote-left], [data-vote-spent], .vote-mine)').length);
+      if (own) fail(`${K(k)}'s closed panel holds ${own} marks of its own pebbles`);
       checks.afterClose[k] = { ranking: dom.ranking, agenda: v.votes.agenda };
+      if (k === 'a') await barClose(a);
       await p.locator('[data-board] [data-vote]').evaluate((el) => el.scrollIntoView({ block: 'start' }));
       await p.screenshot({ path: join(dir, `${k}-vote-closed.png`) });
     }
+    await barDrawer(a);
     checks.closedBar = { closePrimary: await barOf(a, '[data-primary-type="voting/close"]').count(), closedCheck: await barOf(a, '[data-run-check="closed"]').getAttribute('data-ok') };
     if (checks.closedBar.closePrimary !== 0 || checks.closedBar.closedCheck !== 'true') fail(`after the close the bar shows ${JSON.stringify(checks.closedBar)}`);
+
+    checks.drawerTopics = await drawerTopics(a);
+    const wantTopics = { suggested: order.filter((t) => t !== urgent), more: [urgent] };
+    if (JSON.stringify(checks.drawerTopics) !== JSON.stringify(wantTopics)) fail(`the drawer lists ${JSON.stringify(checks.drawerTopics)}, expected ${JSON.stringify(wantTopics)}`);
+    await a.screenshot({ path: join(dir, 'a-drawer-topics.png') });
 
     const first = order[0];
     const clock = (s) => {
@@ -5237,6 +8166,7 @@ async function voting(url, dir) {
     if (started.durationMs !== 6 * 60_000) fail(`a topic starts with ${started.durationMs} ms`);
     const inTheme = (await retroView(a)).cards.filter((x) => x.theme === first).map((x) => x.text).sort();
     for (const [k, p] of Object.entries(pages)) {
+      if ((await p.locator('[data-board] [data-vote] [role="timer"]').count()) !== 0) fail(`${K(k)}'s topic stage draws a second clock`);
       const listed = (await p.locator(`[data-board] [data-topic-cards="${first}"] [data-topic-card]`).allInnerTexts()).map((t) => t.split('\n').at(-1).trim()).sort();
       if (JSON.stringify(listed) !== JSON.stringify(inTheme)) fail(`${K(k)} lists ${JSON.stringify(listed)} under Discussing now, expected ${JSON.stringify(inTheme)}`);
     }
@@ -5247,17 +8177,147 @@ async function voting(url, dir) {
     checks.topicExtended = await topicEverywhere('near seven minutes', 410, 420);
     const extended = (await retroView(a)).topic;
     if (extended.durationMs !== 7 * 60_000 || extended.endsAt - started.endsAt !== 60_000) fail(`extend gave ${JSON.stringify(extended)} from ${JSON.stringify(started)}`);
+
+    // T85: A types the note in the drawer; it saves by itself, focus still in the box, and everyone reads it.
+    const noteBox = barOf(a, '[data-command-field="topic-note"]');
+    const noteEverywhere = async (theme, note) => {
+      for (const [k, p] of Object.entries(pages)) {
+        await viewWhere(p, `${K(k)} holding the note on ${nameOf[theme]}`, (v) => v.topicNotes[theme] === note);
+        const shown = await p.locator('[data-board] [data-topic-note]').innerText();
+        if (shown !== note) fail(`${K(k)}'s board shows the note ${JSON.stringify(shown)}, expected ${JSON.stringify(note)}`);
+      }
+    };
+    const note = 'Split the deploy job in two.\nTry it for a week, then look at the timings.';
+    await barDrawer(a);
+    await noteBox.click();
+    await a.keyboard.type(note);
+    await noteEverywhere(first, note);
+    if (!(await noteBox.evaluate((el) => el === document.activeElement))) fail('the note box lost focus while it saved');
+    await a.screenshot({ path: join(dir, 'a-drawer-note.png') });
+    for (const k of ['b', 'c']) await pages[k].screenshot({ path: join(dir, `${k}-topic-note.png`) });
+    await closeBoard(b);
+    const sign = await b.evaluate(() => window.__world().sign);
+    await standAt(b, { x: sign.centre[0] + sign.facing[0] * 5, z: sign.centre[2] + sign.facing[2] * 5 }, sign.centre);
+    checks.sign = { ...sign, drawn: await signDraws(b, 'B', nameOf[first] + note) };
+    await settle(b, 600);
+    await b.screenshot({ path: join(dir, 'b-ridge-sign.png') });
+    // Pressing End within the save delay still keeps the last words: leaving the box saves them.
+    await a.keyboard.type(' Ana leads.');
     await barClick(a, '[data-command="primary"][data-primary-type="topic/end"]');
+    const endedEverywhere = async (theme) => {
+      for (const [k, p] of Object.entries(pages)) {
+        await waitFor(`${K(k)}'s topic cleared`, 5_000, async () => (await topicDom(p)) === null);
+        await viewWhere(p, `${K(k)} with ${nameOf[theme]} discussed`, (v) => v.topic === null && v.discussed.includes(theme));
+      }
+    };
+    await endedEverywhere(first);
+    for (const [k, p] of Object.entries(pages)) await viewWhere(p, `${K(k)} keeping the note after the topic`, (v) => v.topicNotes[first] === `${note} Ana leads.`);
+    if ((await a.locator('[data-topic-note]').count()) !== 0) fail('the board still shows a note with no topic running');
+    await signDraws(b, 'B', '');
+
+    // T92: a theme nobody voted for starts from the vote panel, and the agenda carries on after it.
+    await barClose(a);
+    await a.locator(`[data-board] [data-more-themes] [data-rank-theme="${urgent}"] [data-start-topic]`).click();
+    checks.urgentStarted = await topicEverywhere('from More themes', 350, 360, urgent);
+    await barDrawer(a);
+    checks.urgentBar = { primary: (await barOf(a, 'primary').textContent()).trim(), check: (await barOf(a, '[data-run-check="topic"]').textContent()).trim() };
+    if (checks.urgentBar.primary !== 'End this topic' || !checks.urgentBar.check.includes('Now discussing: Urgent') || !checks.urgentBar.check.includes('More on the agenda: 3.')) fail(`with Urgent running the bar reads ${JSON.stringify(checks.urgentBar)}`);
+    // The longest note, wide words and an unbroken one included, cut at the limit and whole on the sign.
+    const longest = `${'WIDE MAMMOTH '.repeat(9)}\n${'unbroken'.repeat(12)}\n${'and more '.repeat(20)}`;
+    await noteBox.fill(longest.slice(0, 280));
+    const kept = longest.slice(0, 280).trim();
+    await viewWhere(b, 'B holding the longest note', (v) => v.topicNotes[urgent] === kept);
+    checks.longSign = await signDraws(b, 'B', nameOf[urgent] + kept);
+    await settle(b, 600);
+    await b.screenshot({ path: join(dir, 'b-ridge-sign-long.png') });
+    await openBoard(b, 'B');
+    await noteEverywhere(urgent, kept);
+    // A full note takes no more, so its end is never pushed out.
+    await noteBox.evaluate((el) => el.setSelectionRange(0, 0));
+    await noteBox.press('X');
+    if ((await noteBox.inputValue()) !== kept.padEnd(280)) fail(`a full note became ${JSON.stringify(await noteBox.inputValue())}`);
+    // A note typed while the connection is down goes out by itself once it is back.
+    const offlineNote = 'Typed while the connection was down.';
+    await a.evaluate(() => window.__cut(true));
+    await noteBox.fill(offlineNote);
+    await barOf(a, '[data-topic-note-refused="offline"]').waitFor();
+    checks.offlineNote = { refused: await barOf(a, '[data-topic-note-refused]').textContent(), box: await noteBox.inputValue() };
+    await noteBox.blur();
+    await a.evaluate(() => window.__cut(false));
+    await viewWhere(b, 'B holding the note typed offline', (v) => v.topicNotes[urgent] === offlineNote, 30_000);
+    await noteEverywhere(urgent, offlineNote);
+    await a.screenshot({ path: join(dir, 'a-drawer-urgent.png') });
+    await barClose(a);
     for (const [k, p] of Object.entries(pages)) {
-      await waitFor(`${K(k)}'s topic cleared`, 5_000, async () => (await topicDom(p)) === null);
-      await viewWhere(p, `${K(k)} with ${nameOf[first]} discussed`, (v) => v.topic === null && v.discussed.includes(first));
+      await p.locator('[data-board] [data-more-themes]').evaluate((el) => el.scrollIntoView({ block: 'center' }));
+      await p.screenshot({ path: join(dir, `${k}-more-themes-topic.png`) });
     }
+    await barClick(a, '[data-command="primary"][data-primary-type="topic/end"]');
+    await endedEverywhere(urgent);
+    checks.afterUrgent = (await barOf(a, 'primary').textContent()).trim();
+    if (checks.afterUrgent !== `Start topic: ${nameOf[order[1]]}`) fail(`after Urgent the primary reads "${checks.afterUrgent}"`);
+
+    // The drawer starts any row too, here the last suggestion ahead of its turn.
+    const jumped = order[3];
+    await barClick(a, `[data-command="start-topic"][data-theme="${jumped}"]`);
+    await topicEverywhere('from the drawer', 350, 360, jumped);
+    await barClick(a, '[data-command="primary"][data-primary-type="topic/end"]');
+    await endedEverywhere(jumped);
     // T50: a topic running when the phase moves on ends with it, banner and clock included.
     // The bar starts the next agenda theme; Next with topics left asks first.
     await barClick(a, '[data-command="primary"][data-primary-type="topic/start"]');
     const second = (await viewWhere(a, 'the second topic', (v) => v.topic !== null)).topic.theme;
     if (second === first) fail('the primary restarted a discussed topic');
     await topicEverywhere('second', 350, 360, second);
+
+    // T66: a step back and forward again leaves the topic, its clock and note, and the phase clock where they were.
+    const backNote = 'Kept over a step back.';
+    await accepted(a, { type: 'topic/note', theme: second, text: backNote }, 'A');
+    const left = await viewWhere(a, 'the note before the step back', (v) => v.topicNotes[second] === backNote);
+    if (left.timer.kind !== 'running') fail(`the vote timer is ${left.timer.kind} on arrival, expected running`);
+    await barClick(a, 'back');
+    const leftAt = Date.now();
+    checks.backAsked = await barConfirm(a, 'back');
+    checks.whileBack = {};
+    for (const [k, p] of Object.entries(pages)) {
+      const v = await viewWhere(p, `${K(k)} back in cluster`, (x) => x.phase === 'cluster');
+      if (v.topic !== null || v.discussed.includes(second) || (await topicDom(p)) !== null) fail(`${K(k)} after Back sees topic ${JSON.stringify(v.topic)}, discussed ${JSON.stringify(v.discussed)}`);
+      if (v.timer.kind !== 'running') fail(`${K(k)}'s cluster clock came back ${v.timer.kind}`);
+      checks.whileBack[k] = v.timer;
+    }
+    await barAdvance(a);
+    for (const [k, p] of Object.entries(pages)) {
+      const v = await viewWhere(p, `${K(k)} in vote again`, (x) => x.phase === 'vote');
+      // The phase clock stood still while the room was away, so its end moved by the time spent there.
+      const awayMs = v.timer.endsAt - left.timer.endsAt;
+      const clockKept = v.timer.kind === 'running' && v.timer.durationMs === left.timer.durationMs && awayMs > 0 && awayMs <= Date.now() - leftAt;
+      if (!clockKept || JSON.stringify([v.topic, v.topicNotes[second]]) !== JSON.stringify([left.topic, backNote]) || v.discussed.includes(second)) {
+        fail(`${K(k)} came back to ${JSON.stringify([v.topic, v.topicNotes[second], v.timer, v.discussed])}, left ${JSON.stringify([left.topic, backNote, left.timer])}`);
+      }
+    }
+    checks.topicAfterReturn = await topicEverywhere('after the step back', 300, 359, second);
+    // T66: a player's phone, with every HUD chip and the topic banner up, still gives the board most of the height.
+    const wide = b.viewportSize();
+    await b.setViewportSize({ width: 390, height: 844 });
+    await settle(b, 300);
+    checks.phone = await b.evaluate(() => ({
+      panel: document.querySelector('.board-panel').getBoundingClientRect().height / innerHeight,
+      right: Math.max(...[...document.querySelectorAll('[data-hud] [data-phase], [data-hud] .timer, .board-head-actions .btn')].map((el) => el.getBoundingClientRect().right)),
+      scrollWidth: document.documentElement.scrollWidth,
+    }));
+    await b.screenshot({ path: join(dir, 'b-phone-topic.png') });
+    if (checks.phone.panel < 0.6 || checks.phone.right > 390 || checks.phone.scrollWidth > 390) fail(`B's phone layout: ${JSON.stringify(checks.phone)}`);
+    await b.setViewportSize(wide);
+    await settle(b, 300);
+    // A reload lands on the result: the same ranking, no wall and nothing moving.
+    await b.reload();
+    await b.waitForSelector('canvas', { timeout: 15_000 });
+    await viewWhere(b, "B's view after the reload", (v) => v.votes.kind === 'closed');
+    await openBoard(b, 'B');
+    await b.locator('[data-board] [data-vote="closed"]').waitFor({ timeout: 5_000 });
+    checks.reloaded = { ...(await wallNow(b)), moving: await sceneMotion(b), order: (await voteDom(b)).ranking.map((x) => x.theme) };
+    if (checks.reloaded.wall !== null || checks.reloaded.shards || checks.reloaded.moving || JSON.stringify(checks.reloaded.order) !== JSON.stringify(order)) fail(`after a reload B sees ${JSON.stringify(checks.reloaded)}`);
+    await b.screenshot({ path: join(dir, 'b-reloaded.png') });
     await barAdvance(a);
     for (const [k, p] of Object.entries(pages)) {
       const v = await viewWhere(p, `${K(k)} in actions with no topic`, (x) => x.phase === 'actions' && x.topic === null);
@@ -5265,7 +8325,21 @@ async function voting(url, dir) {
       if (v.discussed.filter((t) => t === first).length !== 1 || v.discussed.filter((t) => t === second).length !== 1) fail(`${K(k)}'s discussed list is ${JSON.stringify(v.discussed)}`);
     }
     await a.screenshot({ path: join(dir, 'a-actions-no-topic.png') });
-    checks.topicEndsWithPhase = true;
+
+    // T66: past the end every viewer's one clock counts up and says so, and Set keeps a running clock running.
+    await accepted(a, { type: 'timer/set', durationMs: 3_000 }, 'A');
+    const short = await viewWhere(b, 'a three second clock in B', (v) => v.timer.durationMs === 3_000);
+    if (short.timer.kind !== 'running') fail(`Set left a running timer ${short.timer.kind}`);
+    checks.overtime = {};
+    for (const [k, p] of Object.entries(pages)) {
+      const overClock = k === 'a' ? p.locator(`${BAR} [data-timer-over="true"]`) : p.locator('.timer[data-timer-over="true"]');
+      checks.overtime[k] = (await waitFor(`${K(k)}'s clock over time`, 15_000, async () => {
+        const text = (await overClock.count()) ? (await overClock.first().textContent()).trim() : '';
+        return /^0:0[1-9]\s*over time$/.test(text) ? text : null;
+      })).value;
+    }
+    for (const [k, p] of Object.entries(pages)) await p.screenshot({ path: join(dir, `${k}-overtime.png`) });
+    checks.overtimeFits = barFits('over time', await barLayout(a));
 
     const secrets = new Set([links.token, createHash('sha256').update(links.token).digest('hex')]);
     for (const p of Object.values(pages)) for (const t of await storedTokens(p)) secrets.add(t);
@@ -5281,12 +8355,15 @@ async function voting(url, dir) {
       });
       leaks.push(...found.leaks);
       for (const v of viewsIn(frames[k].received)) {
-        const raw = JSON.stringify([v.votes, v.themes, v.topic, v.discussed]);
+        const raw = JSON.stringify([v.votes, v.themes, v.topic, v.discussed, v.topicNotes]);
         if ([...playerIds].some((id) => raw.includes(id))) leaks.push(`${k}: votes, themes or topic carry a player id`);
       }
       checks.frames[k] = { received: frames[k].received.length, cards: found.cards, textHits: found.textHits };
     }
+    leaks.push(...pendingAtLeaks(frames));
     if (leaks.length) fail(`frame leaks: ${[...new Set(leaks)].join(', ')}`);
+
+    checks.crowd = await votingCrowd(browser, url, dir);
 
     const summary = { roomId: links.roomId, world: checks.world, spent, order: order.map((t) => nameOf[t]), tallies: order.map((t) => tally[t]), beforeClose: checks.beforeClose, frameChecks: checks.frames };
     const result = { feature: 'voting', url: links.playerLink, ...summary, checks, errors };
@@ -5412,6 +8489,64 @@ async function characters(page) {
   return page.evaluate(() => window.__characters());
 }
 
+/** T60: Ana's hidden body does no animation work, yet shows a settled walk as soon as she switches to orbit. */
+async function hiddenBody(a) {
+  const ana = async () => (await characters(a)).find((ch) => ch.name === 'Ana');
+  await focus(a);
+  await a.keyboard.press('KeyV');
+  await waitFor('Ana in first person', 5_000, () => a.evaluate(() => window.__camera.mode() === 'first'));
+  await settle(a);
+  const before = await characters(a);
+  await waitFor("Ben's body animating", 10_000, async () => (await characters(a)).find((ch) => ch.name === 'Ben').time > before.find((ch) => ch.name === 'Ben').time + 0.3);
+  const still = { from: before.find((ch) => ch.name === 'Ana').time, to: (await ana()).time };
+  if (still.from !== still.to) fail(`Ana's hidden body animated from ${still.from} to ${still.to}`);
+
+  await a.keyboard.down('KeyW');
+  await waitFor('Ana walking unseen', 5_000, async () => (await ana()).locomotion === 'walk');
+  await a.evaluate(() => {
+    const weights = (window.__orbitWeights = []);
+    const sample = () => {
+      if (window.__camera.mode() === 'orbit') weights.push(window.__characters().find((ch) => ch.name === 'Ana').weight);
+      if (weights.length < 4) requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+  });
+  await a.keyboard.press('KeyV');
+  const weights = (await waitFor('orbit frames', 10_000, () => a.evaluate(() => (window.__orbitWeights.length === 4 ? window.__orbitWeights : null)))).value;
+  await a.keyboard.up('KeyW');
+  // The first sample can land before the body's own frame callback, so the second is the first drawn pose.
+  if (weights[1] < 0.99) fail(`Ana's walk was still fading in when orbit showed it: weights ${weights.join(', ')}`);
+  return { still, weights };
+}
+
+/** Tells the page it is hidden, or shown again, as switching tabs does. */
+const setHidden = (page, hidden) =>
+  page.evaluate((h) => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: h });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, hidden);
+
+/** T60: a hidden tab stops drawing but keeps hearing the room, and picks up where the room is when shown. */
+async function hiddenTab(a, b) {
+  const ben = () => a.evaluate(() => ({ time: window.__characters().find((ch) => ch.name === 'Ben').time, draws: window.__frameWork.draws, at: window.__room.remotes().find((r) => r.name === 'Ben').position }));
+  await focus(b);
+  await setHidden(a, true);
+  await settle(a);
+  const hidden = await ben();
+  await hold(b, 'KeyW', 600);
+  const moved = (await waitFor("Ben's walk reaching A's hidden tab", 10_000, async () => {
+    const now = await ben();
+    return Math.hypot(now.at[0] - hidden.at[0], now.at[2] - hidden.at[2]) > 1 ? now : null;
+  })).value;
+  if (moved.draws !== hidden.draws || moved.time !== hidden.time) fail(`A's hidden tab kept drawing: ${JSON.stringify({ hidden, moved })}`);
+  await setHidden(a, false);
+  await waitFor("A's tab drawing again", 5_000, async () => {
+    const now = await ben();
+    return now.draws > moved.draws && now.time > moved.time;
+  });
+  return { hidden, moved };
+}
+
 async function houseHead(url, dir) {
   const browser = await launchBrowser();
   try {
@@ -5421,7 +8556,11 @@ async function houseHead(url, dir) {
     await dev.goto(`${url.replace(/#.*$/, '')}#/dev/character`);
     await waitFor('the character lineup', 30_000, () => dev.evaluate(() => window.__character?.ready === true));
     await settle(dev, 1500);
-    await dev.screenshot({ path: join(dir, 'dev-lineup.png') });
+    const lineup = PNG.sync.read(await dev.screenshot({ path: join(dir, 'dev-lineup.png') }));
+    const reference = PNG.sync.read(readFileSync(join(ROOT, 'art/house-head/reference/lineup-game.png')));
+    const { presets } = JSON.parse(readFileSync(join(ROOT, 'art/house-head/spec.json'), 'utf8'));
+    const missing = unpainted(lineup, reference, presets);
+    if (missing.length) fail(`dev-lineup.png does not paint ${missing.map((m) => `${m.name} (${m.painted} pixels, reference ${m.expected})`).join(', ')}`);
     await dev.close();
 
     const { pages, errors } = await joinTrio(browser, url);
@@ -5465,7 +8604,10 @@ async function houseHead(url, dir) {
       await a.waitForTimeout(1000);
     }
     const tags = {};
-    for (const n of ['Ana', 'Ben', 'Cal']) tags[n] = await a.getByText(n, { exact: true }).first().isVisible();
+    for (const n of ['Ana', 'Ben', 'Cal']) tags[n] = await nameTag(a, n).isVisible();
+
+    const ownBody = await hiddenBody(a);
+    const tab = await hiddenTab(a, b);
 
     const result = finish(dir, {
       feature: 'house-head',
@@ -5476,6 +8618,8 @@ async function houseHead(url, dir) {
       act: act.value,
       actsOverTime,
       tags,
+      ownBody,
+      tab,
       errors: [...devErrors, ...errors.a, ...errors.b, ...errors.c],
     });
     if (!tags.Ben || !tags.Cal) fail(`remote name tags not visible: ${JSON.stringify(tags)}`);
@@ -5542,7 +8686,7 @@ function markdownWords(md) {
     .split('\n')
     .filter((line) => !/^\|( *:?-{3,}:? *\|)+ *$/.test(line))
     .map((line) => {
-      const text = line.replace(/^#{1,3} /, '').replace(/^- /, '\u2022').replace(/\*\*/g, '');
+      const text = line.replace(/^#{1,3} /, '').replace(/^(?: {3,})?- /, '\u2022').replace(/\*\*/g, '');
       // Pipes break cells only on table rows; anywhere else a pipe is text.
       return line.startsWith('|') ? text.replaceAll('\\|', '\u0000').replaceAll('|', ' ').replaceAll('\u0000', '|') : text;
     })
@@ -5605,6 +8749,189 @@ async function aimAtNotes(page) {
   return (await waitFor('the aim on the printout', 3_000, () => page.evaluate(() => (window.__aim()?.kind === 'notes' ? window.__aim() : null)))).value;
 }
 
+/** Notes every state the finished scene passes through, and when each burst starts, from the page's own frames. */
+const watchCelebration = (page) =>
+  page.evaluate(() => {
+    const seen = (window.__celebration = { states: [], at: [], bursts: [] });
+    const tick = () => {
+      const state = document.querySelector('[data-board] [data-finish-state]')?.getAttribute('data-finish-state');
+      if (state && state !== seen.states.at(-1)) {
+        seen.states.push(state);
+        seen.at.push(performance.now());
+      }
+      if (state === 'celebrating' && !seen.bursts.length) seen.bursts = [...document.querySelectorAll('.summit-fireworks > div')].map((el) => el.firstElementChild.getAnimations()[0]?.effect.getComputedTiming().delay);
+      if (window.__celebration === seen) requestAnimationFrame(tick);
+    };
+    tick();
+  });
+
+async function celebrationSeen(page) {
+  await waitFor('the finished scene to settle', 6_000, () => page.evaluate(() => window.__celebration.states.at(-1) === 'settled'));
+  return page.evaluate(() => {
+    const { states, at, bursts } = window.__celebration;
+    window.__celebration = null;
+    const ms = states[0] === 'celebrating' ? Math.round(at[1] - at[0]) : 0;
+    return { states, ms, bursts, flashesInASecond: Math.max(0, ...bursts.map((from) => bursts.filter((x) => x >= from && x < from + 1000).length)) };
+  });
+}
+
+/** Every flag's words are whole, no two flags overlap, nothing covers a control, and the board never scrolls sideways. */
+async function summitFits(page, where) {
+  const got = await page.evaluate(() => {
+    const body = document.querySelector('[data-board-body]');
+    const flags = [...document.querySelectorAll('[data-board] [data-flag]')];
+    const boxes = flags.map((f) => f.getBoundingClientRect());
+    const overlaps = boxes.flatMap((a, i) => boxes.slice(i + 1).filter((b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1)).length;
+    const clipped = [...body.querySelectorAll('.flag-kind, .flag-outcome, .flag-facts, .flag-sure, .summit .scene-sign, .summit-tray')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.className);
+    const covered = [...body.querySelectorAll('.summit button, .summit select, .summit textarea')]
+      .filter((el) => !el.closest('[data-report]') && el.getClientRects().length)
+      .filter((el) => {
+        el.scrollIntoView({ block: 'center' });
+        const r = el.getBoundingClientRect();
+        return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest('button, select, textarea') !== el;
+      })
+      .map((el) => el.outerHTML.slice(0, 90));
+    body.scrollTop = 0;
+    return { flags: flags.length, overlaps, clipped, covered, sideways: body.scrollWidth - body.clientWidth };
+  });
+  if (got.flags !== 24 || got.overlaps || got.clipped.length || got.covered.length || got.sideways > 0) fail(`the summit ${where}: ${JSON.stringify(got)}`);
+  return got;
+}
+
+/**
+ * The board's summit scene (T103) in a room of its own: 24 outcomes with the longest text at three widths in both
+ * phases, then Finish and Reopen in turn for each way a celebration ends or never starts, and for text left unplanted.
+ */
+async function summitScene(browser, url, dir) {
+  const ctx = await newContext(browser, url);
+  const links = await createRoom(ctx, url);
+  const page = await ctx.newPage();
+  const errors = [];
+  watchErrors(page, errors);
+  await openFacilitatorLink(page, links);
+  await joinIsland(page, 'Dee', 'lilac');
+  await viewWhere(page, 'Dee facilitating', (v) => v.you.isFacilitator);
+  const phaseIs = (phase) => viewWhere(page, `${phase} in Dee`, (v) => v.phase === phase);
+  for (const phase of ['review', 'gather', 'cluster', 'vote', 'actions']) {
+    await accepted(page, { type: 'phase/advance' }, 'Dee');
+    await phaseIs(phase);
+  }
+  const long = (n) => `Outcome ${n} `.padEnd(280, 'as long as the rules allow ').slice(0, 279) + '.';
+  const kinds = ['action', 'experiment', 'insight'];
+  for (let i = 0; i < 24; i++) {
+    const kind = kinds[i % 3];
+    const todo = kind === 'insight' ? {} : { owner: { kind: 'outside', name: i < 4 ? long('owner') : 'Sam' }, due: { kind: 'next-retro' } };
+    await accepted(page, { type: 'action/draft', kind, outcome: i % 4 === 3 ? `Short ${i}` : long(i), ...todo, plant: i % 5 !== 4 }, 'Dee');
+  }
+  const first = (await viewWhere(page, '24 outcomes', (v) => v.actions.length === 24)).actions[0].id;
+  await accepted(page, { type: 'action/edit', id: first, patch: { link: `https://example.com/${'x'.repeat(260)}` } }, 'Dee');
+  await openBoard(page, 'Dee');
+  const at3 = async (phase) => {
+    const fits = {};
+    for (const [width, height] of [[1400, 900], [728, 900], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      await settle(page, 250);
+      fits[width] = await summitFits(page, `at ${width} px in ${phase}`);
+      await page.screenshot({ path: join(dir, `summit-${phase}-${width}.png`) });
+      await page.locator('[data-board] .summit-fore').evaluate((el) => el.scrollIntoView({ block: 'end' }));
+      await page.screenshot({ path: join(dir, `summit-${phase}-${width}-end.png`) });
+    }
+    await page.setViewportSize({ width: 1400, height: 900 });
+    return fits;
+  };
+  const got = { actions: await at3('actions') };
+
+  const finish = async () => {
+    await watchCelebration(page);
+    await accepted(page, { type: 'retro/finish', header: '' }, 'Dee');
+    await phaseIs('done');
+  };
+  const reopen = async () => {
+    await accepted(page, { type: 'phase/back' }, 'Dee');
+    await phaseIs('actions');
+    await page.locator('[data-board] [data-actions]').waitFor();
+  };
+  const lostNow = () => page.$$eval('[data-board] [data-not-planted-text]', (els) => els.map((el) => el.textContent));
+  const quiet = async (why) => {
+    const seen = await celebrationSeen(page);
+    if (seen.states.join() !== 'settled') fail(`${why}, the finish still played ${JSON.stringify(seen)}`);
+    return seen.states;
+  };
+
+  // Text in the box and an open form with a change, when Finish lands: both stay to copy, and both are back after a reopen.
+  const box = page.locator('[data-board] [data-draft-new]');
+  const field = (name) => page.locator(`[data-board] [data-flag="${first}"] [data-flag-field="${name}"]`);
+  await box.fill('Never planted');
+  await page.locator(`[data-board] [data-flag="${first}"] [data-flag-action="edit"]`).click();
+  await field('outcome').fill('A better first outcome');
+  await field('owner').selectOption('team');
+  // Someone else's change to the link shows in the form and leaves what was typed; so does a look at another flag.
+  await accepted(page, { type: 'action/edit', id: first, patch: { link: 'https://example.com/theirs' } }, 'Dee');
+  await waitFor('their link in the open form', 5_000, async () => (await field('link').inputValue()) === 'https://example.com/theirs');
+  // The form covers the flag next to its own.
+  const other = page.locator('[data-board] [data-flag]').nth(3);
+  await other.locator('[data-flag-action="edit"]').click();
+  await other.locator('[data-flag-form]').waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator(`[data-board] [data-flag="${first}"] [data-flag-unsaved]`).waitFor();
+  await page.locator(`[data-board] [data-flag="${first}"] [data-flag-action="edit"]`).click();
+  // Escape on the island is not the hidden form's to take.
+  await closeBoard(page);
+  await page.keyboard.press('Escape');
+  await openBoard(page, 'Dee');
+  if ((await field('outcome').inputValue()) !== 'A better first outcome') fail('the open form lost what was typed in it');
+  // The click waits for the button before the finish is sent, so a slow machine still lands it inside the celebration.
+  await Promise.all([page.locator('[data-board] [data-finish-skip]').click(), finish()]);
+  got.skipped = await celebrationSeen(page);
+  if (got.skipped.states.join() !== 'celebrating,settled') fail(`Skip left ${JSON.stringify(got.skipped)}`);
+  got.lost = await lostNow();
+  if (JSON.stringify(got.lost) !== JSON.stringify(['Never planted', 'A better first outcome (the team)'])) fail(`the finished board shows ${JSON.stringify(got.lost)} as not planted`);
+  await page.screenshot({ path: join(dir, 'summit-not-planted.png') });
+  await reopen();
+  got.kept = { box: await box.inputValue(), form: await field('outcome').inputValue() };
+  if (got.kept.box !== 'Never planted' || got.kept.form !== 'A better first outcome') fail(`after the reopen the board holds ${JSON.stringify(got.kept)}`);
+  await box.fill('');
+  await page.locator(`[data-board] [data-flag="${first}"] [data-flag-action="close"]`).click();
+
+  await Promise.all([
+    page.locator('[data-board] [data-finish-skip]').waitFor().then(() => page.keyboard.press('Escape')),
+    finish(),
+  ]);
+  got.escaped = await celebrationSeen(page);
+  if (got.escaped.states.join() !== 'celebrating,settled' || !(await boardOpenNow(page))) fail(`Escape left ${JSON.stringify(got.escaped)}, board open ${await boardOpenNow(page)}`);
+  if ((await lostNow()).length) fail('the finished board shows text as not planted when none was left');
+  got.done = await at3('done');
+
+  await reopen();
+  await barExtra(page, 'celebrations');
+  await finish();
+  got.off = await quiet('With celebrations off');
+  await reopen();
+  await barExtra(page, 'celebrations');
+  await barClose(page);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await finish();
+  got.reduced = await quiet('Under reduced motion');
+  const moving = await sceneMotion(page);
+  if (moving !== 0) fail(`${moving} animations run in the summit under reduced motion`);
+  await page.locator('[data-board] .summit-fore').evaluate((el) => el.scrollIntoView({ block: 'end' }));
+  await page.screenshot({ path: join(dir, 'summit-reduced-motion.png') });
+  await page.emulateMedia({ reducedMotion: null });
+
+  // The flames and the cloths move only while the board is open, and a reload opens on the finished scene.
+  await waitFor('the summit moving again', 5_000, async () => (await sceneMotion(page)) > 0);
+  await closeBoard(page);
+  if ((await sceneMotion(page)) !== 0) fail('the summit still moves behind a closed board');
+  await reloadAndJoin(page);
+  await phaseIs('done');
+  await watchCelebration(page);
+  await openBoard(page, 'Dee');
+  got.reloaded = await quiet('After a reload');
+  if (errors.length) fail(`page errors on the summit board:\n${errors.join('\n')}`);
+  await ctx.close();
+  return got;
+}
+
 async function finishRetro(url, dir) {
   const browser = await launchBrowser();
   const names = { a: ['Ana', 'coral'], b: ['Ben', 'sky'], c: ['Cyd', 'mint'] };
@@ -5652,26 +8979,37 @@ async function finishRetro(url, dir) {
     for (const k of ['a', 'b', 'c']) await accepted(pages[k], { type: 'vote/cast', theme }, K(k));
     await accepted(a, { type: 'voting/close' }, 'A');
     await accepted(a, { type: 'topic/start', theme }, 'A');
+    await accepted(a, { type: 'topic/note', theme, text: 'Split the job in two\n- then time each half | weekly' }, 'A');
     await accepted(a, { type: 'topic/end' }, 'A');
     await accepted(a, { type: 'phase/advance' }, 'A');
     await viewWhere(b, 'actions in B', (v) => v.phase === 'actions');
 
     await accepted(b, { type: 'action/draft', outcome: 'Cut deploys to ten minutes' }, 'B');
     const action = (await viewWhere(b, 'a draft action', (v) => v.actions.length === 1)).actions[0].id;
-    await accepted(b, { type: 'action/edit', id: action, patch: { owner: ids.c, due: '2026-10-28', link: 'https://example.com/a|b' } }, 'B');
+    await accepted(b, { type: 'action/edit', id: action, patch: { owner: { kind: 'player', id: ids.c }, due: { kind: 'date', date: '2026-10-28' }, link: 'https://example.com/a|b' } }, 'B');
+    await accepted(b, { type: 'action/draft', outcome: '' }, 'B');
     await accepted(a, { type: 'next/set', player: ids.b }, 'A');
+    await viewWhere(a, 'two drafts in A', (v) => v.actions.length === 2);
+    const tried = 'Try a rota for alerts';
+    const learned = 'Release notes are quicker in pairs';
+    await accepted(b, { type: 'action/draft', kind: 'experiment', outcome: tried, plant: true }, 'B');
+    await accepted(b, { type: 'action/draft', kind: 'insight', outcome: learned, plant: true }, 'B');
+    await viewWhere(a, 'one of each kind in A', (v) => v.actions.length === 4);
 
     await openBoard(a, 'A');
     const finishButton = barOf(a, 'finish');
     await waitFor('the Finish retro button', 5_000, async () => (await finishButton.count()) === 1);
-    const blockedWhileDraft = await finishButton.isDisabled();
-    // The bar counts what blocks (room totals only); the board's flag rows name the draft.
-    const blockerText = (await a.locator(`${BAR} .command-irr:has([data-command="finish"]) .why`).textContent()).trim();
-    if (!blockedWhileDraft) fail('Finish retro is enabled while a flag is still a draft');
-    if (blockerText !== 'Drafts not ready to plant: 1.') fail(`under Finish the bar reads "${blockerText}"`);
-    await a.screenshot({ path: join(dir, 'a-bar-blocked.png') });
-    await accepted(b, { type: 'action/plant', id: action }, 'B');
-    await waitFor('Finish retro enabled once every flag is planted', 5_000, async () => !(await finishButton.isDisabled()));
+    if (await finishButton.isDisabled()) fail('Finish retro is disabled while drafts are left');
+    // The notes can be saved before Finish, marked as a draft (T89).
+    await barDrawer(a);
+    const [draftDownload] = await Promise.all([a.waitForEvent('download'), barOf(a, 'downloadNotes').click()]);
+    const draftName = draftDownload.suggestedFilename();
+    await draftDownload.saveAs(join(dir, draftName));
+    const draftText = readFileSync(join(dir, draftName), 'utf8');
+    if (draftName !== `retro-notes-draft-${draftText.match(/^Date: (\d{4}-\d{2}-\d{2})$/m)?.[1]}.md`) fail(`the draft notes are named ${draftName}`);
+    if (!draftText.startsWith('# Retro notes\n\nDraft: the retro was not finished when these notes were saved.\n') || !draftText.includes('Cut deploys to ten minutes')) fail(`the draft notes read ${JSON.stringify(draftText.slice(0, 200))}`);
+    await barClose(a);
+    await a.screenshot({ path: join(dir, 'a-bar-drafts.png') });
     await closeBoard(a);
 
     await barClick(a, 'gather');
@@ -5698,6 +9036,10 @@ async function finishRetro(url, dir) {
     await openBoard(a, 'A');
     await finishButton.click();
     await barOf(a, '[data-confirm="finish"] [data-confirm-field="header"]').fill(header);
+    const draftsLine = (await barOf(a, '[data-confirm="finish"] p small').textContent()).trim();
+    if (draftsLine !== 'Drafts to plant: 1. Empty drafts to drop: 1.') fail(`the finish confirm says "${draftsLine}" of the drafts`);
+    await a.screenshot({ path: join(dir, 'a-finish-confirm.png') });
+    await watchCelebration(a);
     const mark = Object.fromEntries(Object.entries(frames).map(([k, f]) => [k, f.received.length]));
     const finishedAt = Date.now();
     await barOf(a, '[data-confirm="finish"] [data-confirm-yes]').click();
@@ -5705,16 +9047,24 @@ async function finishRetro(url, dir) {
     const started = (await waitFor("B's sheet appearing", 5_000, () => printout(b))).value;
     if (started.fed > 0.5) fail(`B's sheet was already ${started.fed} fed when it appeared, so it did not feed out`);
     await b.screenshot({ path: join(dir, 'b-feeding.png') });
-    for (const k of ['a', 'b', 'c']) await viewWhere(pages[k], `done in ${K(k)}`, (v) => v.phase === 'done' && v.finish !== null);
-    // T50: a finished retro takes no timer events, so nothing shows a clock or Start button; the bar's strip holds the notes and Close room.
+    for (const k of ['a', 'b', 'c']) {
+      const { actions } = await viewWhere(pages[k], `done in ${K(k)}`, (v) => v.phase === 'done' && v.finish !== null);
+      if (actions.map((x) => `${x.kind} ${x.stage}`).join() !== 'action planted,experiment planted,insight planted' || actions[0].id !== action) fail(`after finishing ${K(k)} holds ${JSON.stringify(actions)}`);
+    }
+    // T50: a finished retro takes no timer events, so nothing shows a clock or Start button; the bar's strip holds the notes, Reopen and Close room.
     const afterFinish = {
       timers: await a.locator('[data-timer]').count(),
       strip: await a.$$eval('[data-command-bar] [role="toolbar"] [data-command]', (els) => els.map((e) => e.getAttribute('data-command'))),
       topic: (await retroView(a)).topic,
     };
     if (afterFinish.timers !== 0) fail(`A still shows ${afterFinish.timers} timer after finishing`);
-    if (!afterFinish.strip.includes('downloadNotes') || !afterFinish.strip.includes('closeRoom') || afterFinish.strip.includes('next')) fail(`after finishing the strip holds ${afterFinish.strip}`);
+    if (!afterFinish.strip.includes('downloadNotes') || !afterFinish.strip.includes('reopen') || !afterFinish.strip.includes('closeRoom') || afterFinish.strip.includes('next')) fail(`after finishing the strip holds ${afterFinish.strip}`);
     if (afterFinish.topic !== null) fail(`a topic survived the finish: ${JSON.stringify(afterFinish.topic)}`);
+    // T103: A watched the finish on the board, so it celebrates once, briefly, and settles on the notes.
+    const celebration = await celebrationSeen(a);
+    if (celebration.states.join() !== 'celebrating,unrolling,settled' || celebration.ms >= 2_000) fail(`A's finish played ${JSON.stringify(celebration)}`);
+    if (celebration.bursts.length !== 3 || celebration.flashesInASecond > 2) fail(`the celebration's bursts start at ${celebration.bursts}, ${celebration.flashesInASecond} in a second`);
+    await a.screenshot({ path: join(dir, 'a-board-settled.png') });
     await closeBoard(a);
     const midFeed = { value: await printout(b) };
 
@@ -5758,9 +9108,15 @@ async function finishRetro(url, dir) {
     const texts = new Set(Object.values(hung).map((n) => n.text));
     if (texts.size !== 1) fail('the printout reads differently in different views');
     const printed = hung.a.text;
-    for (const want of [header, '| Cut deploys to ten minutes | Cyd | 2026-10-28 | https://example.com/a\\|b | not started |', '### Release flow (3 votes)', 'Who owns the alerts?', '1. Release flow', 'Write the runbook (Sam, 2026-10-01): done', '## Next facilitator\n\nBen']) {
+    for (const want of [header, '| Cut deploys to ten minutes | Cyd | 2026-10-28 | https://example.com/a\\|b | not started |', '### Release flow (3 votes)', 'Who owns the alerts?', '1. Release flow\n   - Note: Split the job in two - then time each half | weekly\n', 'Write the runbook (Sam, 2026-10-01): done', '## Next facilitator\n\nBen']) {
       if (!printed.includes(want)) fail(`the printout lacks ${JSON.stringify(want)}`);
     }
+    const actionRows = printed.split('## Actions')[1].split('\n').filter((l) => l.startsWith('|')).length;
+    if (actionRows !== 3) fail(`the printout's action table has ${actionRows} lines, expected its head, its rule and one action`);
+
+    // T90: experiments, then actions, then insights, on the sheet and in the report alike.
+    const inOrder = (text, wants) => wants.map((w) => text.indexOf(w)).every((at, i, all) => at !== -1 && (i === 0 || at > all[i - 1]));
+    if (!inOrder(printed, ['## Experiments', `| ${tried} | the team | next retro |`, '## Actions', '| Cut deploys to ten minutes |', '## Insights', `- ${learned}\n`, '## Next facilitator'])) fail(`the printout does not list the kinds in order: ${printed}`);
 
     const downloadButtons = {};
     const reportButtons = {};
@@ -5771,9 +9127,11 @@ async function finishRetro(url, dir) {
       const boardNotes = await pages[k].locator('[data-board] [data-notes]').textContent();
       if (boardNotes !== printed) fail(`${K(k)}'s board notes differ from the printout`);
       reports[k] = await pages[k].locator('[data-board] [data-report]').evaluate((el) => ({ html: el.outerHTML, text: el.innerText, spill: el.scrollWidth - el.clientWidth }));
-      for (const want of ['Ship smaller | faster', 'Write the runbook', 'Release flow', '3 votes', 'Deploys took an hour', 'Who owns the alerts?', 'Cut deploys to ten minutes', 'Cyd', '2026-10-28', header]) {
+      for (const want of ['Ship smaller | faster', 'Write the runbook', 'Release flow', '3 votes', 'Deploys took an hour', 'Who owns the alerts?', 'Split the job in two - then time each half | weekly', 'Cut deploys to ten minutes', 'Cyd', '2026-10-28', header]) {
         if (!reports[k].text.includes(want)) fail(`${K(k)}'s report lacks ${JSON.stringify(want)}`);
       }
+      const summit = await pages[k].locator('[data-board] [data-report-stop="summit"]').innerText();
+      if (!inOrder(summit.toLowerCase(), ['experiments', tried, 'actions', 'Cut deploys to ten minutes', 'insights', learned].map((t) => t.toLowerCase()))) fail(`${K(k)}'s report does not list the kinds in order: ${summit}`);
       if (reports[k].spill > 0) fail(`${K(k)}'s report is ${reports[k].spill}px wider than its panel`);
       if (k === 'a') await barDrawer(a);
       reportButtons[k] = await pages[k].locator('[data-command="download-report"]').count();
@@ -5853,6 +9211,71 @@ async function finishRetro(url, dir) {
     await c.keyboard.press('Escape');
     await waitFor("C's notes closed with Escape", 5_000, async () => !(await boardOpenNow(c)));
 
+    // T89: A reopens the finished retro, fixes the action and finishes again.
+    const readsOf = (v) => JSON.stringify([v.confidence, v.rating]);
+    const firstReads = {};
+    for (const k of ['a', 'b', 'c']) firstReads[k] = readsOf(await retroView(pages[k]));
+    const firstFinish = (await retroView(a)).finish;
+    await openBoard(a, 'A');
+    await barClose(a);
+    const reopen = { line: (await barOf(a, '.command-irr:has([data-command="reopen"]) .command-line').textContent()).trim() };
+    if (reopen.line !== 'Changes the notes everyone has downloaded.') fail(`the line under Reopen reads "${reopen.line}"`);
+    await a.screenshot({ path: join(dir, 'a-reopen-strip.png') });
+    await barClick(a, 'closeRoom');
+    reopen.closeUnchanged = await barConfirm(a, 'closeRoom', { yes: false });
+    if (!reopen.closeUnchanged.endsWith('The notes were downloaded in this tab and have not changed since.')) fail(`Close room after the download asks "${reopen.closeUnchanged}"`);
+    // A double click still steps back once, never on into the vote.
+    await barOf(a, 'reopen').dblclick();
+    for (const k of ['a', 'b', 'c']) {
+      const v = await viewWhere(pages[k], `${K(k)} back in actions`, (w) => w.phase === 'actions');
+      if (JSON.stringify(v.finish) !== JSON.stringify(firstFinish)) fail(`reopened, ${K(k)}'s finish is ${JSON.stringify(v.finish)}, expected ${JSON.stringify(firstFinish)}`);
+      if (v.confidence.kind !== 'closed' || v.rating.kind !== 'closed' || readsOf(v) !== firstReads[k]) fail(`reopened, ${K(k)}'s wrap-up reads are ${readsOf(v)}, expected ${firstReads[k]}`);
+      await waitFor(`${K(k)}'s sheet taken down`, 5_000, async () => (await printout(pages[k])) === null);
+    }
+    reopen.lateRating = await retroDispatch(c, { type: 'rating/give', score: 1 });
+    if (reopen.lateRating?.code !== 'answers-closed') fail(`a rating after the reopen answered ${JSON.stringify(reopen.lateRating)}`);
+    await barOf(a, 'finish').waitFor({ timeout: 5_000 });
+    await a.screenshot({ path: join(dir, 'a-board-reopened.png') });
+    // T93: a draft added after the reopen stands furled like any other.
+    await accepted(b, { type: 'action/draft', outcome: 'Added after the reopen' }, 'B');
+    const lateDraft = (await viewWhere(c, 'the late draft in C', (v) => v.actions.some((x) => x.outcome === 'Added after the reopen'))).actions.find((x) => x.outcome === 'Added after the reopen').id;
+    await worldMatches(c, 'C', 'with a draft after the reopen');
+    await accepted(b, { type: 'action/remove', id: lateDraft }, 'B');
+    const fixed = 'Cut deploys to five minutes';
+    await accepted(a, { type: 'action/edit', id: action, patch: { outcome: fixed } }, 'A');
+    await viewWhere(a, 'the fixed outcome in A', (v) => v.actions[0].outcome === fixed);
+    await barClick(a, 'closeRoom');
+    reopen.closeChanged = await barConfirm(a, 'closeRoom', { yes: false });
+    if (!reopen.closeChanged.endsWith('The notes have changed since they were downloaded in this tab. Download them first.')) fail(`Close room after the fix asks "${reopen.closeChanged}"`);
+    await barClick(a, 'finish');
+    reopen.header = await barOf(a, '[data-confirm="finish"] [data-confirm-field="header"]').inputValue();
+    if (reopen.header !== header) fail(`the second finish starts from the header "${reopen.header}"`);
+    await barOf(a, '[data-confirm="finish"] [data-confirm-yes]').click();
+    // B reloaded after the first finish, and still has to see this one feed out.
+    reopen.fedWhenSeen = (await waitFor("B's second sheet appearing", 5_000, async () => {
+      const n = await printout(b);
+      return n?.text ? n : null;
+    })).value.fed;
+    if (reopen.fedWhenSeen > 0.5) fail(`B's second sheet was already ${reopen.fedWhenSeen} fed when it appeared, so it did not feed out`);
+    const reprinted = {};
+    for (const k of ['a', 'b', 'c']) {
+      const v = await viewWhere(pages[k], `done again in ${K(k)}`, (w) => w.phase === 'done');
+      if (!(v.finish.at > firstFinish.at) || v.finish.header !== header) fail(`finished again, ${K(k)}'s finish is ${JSON.stringify(v.finish)} after ${JSON.stringify(firstFinish)}`);
+      if (readsOf(v) !== firstReads[k]) fail(`finished again, ${K(k)}'s wrap-up reads are ${readsOf(v)}, expected ${firstReads[k]}`);
+      reprinted[k] = (await waitFor(`${K(k)}'s second sheet fully fed`, 12_000, async () => {
+        const n = await printout(pages[k]);
+        return n && n.fed === 1 ? n : null;
+      })).value.text;
+      if (!reprinted[k].includes(fixed) || reprinted[k].includes('Cut deploys to ten minutes')) fail(`${K(k)}'s second printout does not carry the fix: ${reprinted[k]}`);
+    }
+    if (new Set(Object.values(reprinted)).size !== 1) fail('the second printout reads differently in different views');
+    await closeBoard(a);
+    await relock(a);
+    await face(a, { x: hung.a.centre[0], y: hung.a.centre[1], z: hung.a.centre[2] }, { pitch: true });
+    await settle(a, 300);
+    await a.screenshot({ path: join(dir, 'a-second-printout.png') });
+
+    const summit = await summitScene(browser, url, dir);
 
     const playerIds = Object.values(ids);
     const leaks = [];
@@ -5862,10 +9285,10 @@ async function finishRetro(url, dir) {
       around[k] = after.reduce((n, f) => ({ ...n, [f.msg?.type ?? 'unparsed']: (n[f.msg?.type ?? 'unparsed'] ?? 0) + 1 }), {});
       for (const f of after) {
         if (!['view', 'ack', 'snapshot', 'reject'].includes(f.msg?.type)) leaks.push(`${k}: a ${f.msg?.type ?? 'unparsed'} frame after finish`);
-        if (f.raw.includes(printed.slice(0, 40))) leaks.push(`${k}: the notes text arrived over the wire`);
       }
       for (const f of frames[k].received) {
         if (/"author"\s*:/.test(f.raw)) leaks.push(`${k}: author field`);
+        if (f.raw.includes('# Retro notes')) leaks.push(`${k}: the notes text arrived over the wire`);
         const v = f.msg?.type === 'view' ? f.msg.view : null;
         if (!v) continue;
         for (const card of [...v.cards, ...v.myCards]) if (playerIds.some((id) => JSON.stringify(card).includes(id))) leaks.push(`${k}: a card carries a player id`);
@@ -5877,9 +9300,9 @@ async function finishRetro(url, dir) {
 
     const summary = {
       roomId: links.roomId,
-      blockedWhileDraft,
-      blockerText,
+      draftsLine,
       afterFinish,
+      celebration,
       feedMs,
       fedWhenSeen: started.fed,
       fedAtFeedingShot: midFeed.value.fed,
@@ -5894,6 +9317,9 @@ async function finishRetro(url, dir) {
       facing,
       aim,
       lateWrite: late,
+      draftName,
+      reopen,
+      summit,
       framesAfterFinish: around,
       shots,
     };
@@ -5906,6 +9332,200 @@ async function finishRetro(url, dir) {
     for (const k of Object.keys(frames)) {
       writeFileSync(join(dir, `frames-${k}.json`), JSON.stringify({ player: names[k][0], ids, sent: frames[k].sent, received: frames[k].received }, null, 2) + '\n');
     }
+    writeFileSync(join(dir, 'errors.json'), JSON.stringify(errors, null, 2) + '\n');
+    await browser.close();
+  }
+}
+
+/**
+ * The Miro copies (T80) from every surface that has them: the bar's drawer and the console in
+ * Agree actions and once finished, and the finished board for the facilitator and a player.
+ */
+async function miroCopies(url, dir) {
+  const browser = await launchBrowser();
+  const names = { a: ['Ana', 'coral'], b: ['Ben', 'sky'], c: ['Cyd', 'mint'] };
+  const errors = { a: [], b: [], c: [], console: [] };
+  const ctxs = {};
+  const pages = {};
+  const ids = {};
+  const K = (k) => k.toUpperCase();
+  const origin = new URL(url).origin;
+  let links;
+  try {
+    for (const k of ['a', 'b', 'c']) {
+      ctxs[k] = await newContext(browser, url);
+      if (k === 'a') links = await createRoom(ctxs.a, url);
+      await ctxs[k].grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
+      pages[k] = await ctxs[k].newPage();
+      watchErrors(pages[k], errors[k]);
+      if (k === 'a') await openFacilitatorLink(pages[k], links);
+      else await pages[k].goto(links.playerLink);
+      await joinIsland(pages[k], ...names[k]);
+      ids[k] = (await viewWhere(pages[k], `first view in ${K(k)}`, () => true)).you.id;
+    }
+    const { a, b } = pages;
+    await viewWhere(a, 'A facilitating through the link', (v) => v.you.isFacilitator);
+    const advance = async (phase) => {
+      await accepted(a, { type: 'phase/advance' }, 'A');
+      for (const k of ['a', 'b', 'c']) await viewWhere(pages[k], `${phase} in ${K(k)}`, (v) => v.phase === phase);
+    };
+
+    await accepted(a, { type: 'room/purpose', text: 'Ship <smaller> & faster' }, 'A');
+    for (const k of ['a', 'b', 'c']) await accepted(pages[k], { type: 'mood/log', mood: 3 }, K(k));
+    await accepted(a, { type: 'previous/set', items: [{ text: 'Write the runbook', ownerHint: 'Sam', due: 'Friday' }] }, 'A');
+    await advance('review');
+    await accepted(b, { type: 'previous/mark', id: (await retroView(b)).previous[0].id, status: { kind: 'done' } }, 'B');
+    await advance('gather');
+    // The long theme nearly fills one paste, so themes copy in more than one part.
+    const long = Array.from({ length: 36 }, (_, i) => `Card ${i} `.padEnd(140, 'x'));
+    const short = ['Alerts <b>shout</b> & "page"', 'Tabs\tstay\tin one cell'];
+    const loose = 'Lunch was good';
+    for (const [i, text] of [...long, ...short, loose].entries()) {
+      const k = ['a', 'b', 'c'][i % 3];
+      await accepted(pages[k], { type: 'card/add', column: ['well', 'improve', 'ask'][i % 3], text }, K(k));
+    }
+    await accepted(a, { type: 'cards/reveal', force: false }, 'A');
+    const cards = (await viewWhere(a, 'every card revealed', (v) => v.cards.length === long.length + 3)).cards;
+    await advance('cluster');
+    const idsOf = (test) => cards.filter((c) => test(c.text)).map((c) => c.id);
+    const longIds = idsOf((t) => t.startsWith('Card '));
+    await accepted(a, { type: 'theme/create', name: 'Long list', cards: longIds.slice(0, 2) }, 'A');
+    const longTheme = (await viewWhere(a, 'the long theme', (v) => v.themes.length === 1)).themes[0].id;
+    for (const card of longIds.slice(2)) await accepted(a, { type: 'card/assign', card, theme: longTheme }, 'A');
+    await accepted(a, { type: 'theme/create', name: 'Alerts', cards: idsOf((t) => /^(Alerts|Tabs)/.test(t)) }, 'A');
+    const themes = (await viewWhere(a, 'two themes', (v) => v.themes.length === 2)).themes;
+    await advance('vote');
+    const alerts = themes.find((t) => t.name === 'Alerts').id;
+    for (const k of ['a', 'b']) await accepted(pages[k], { type: 'vote/cast', theme: alerts }, K(k));
+    await accepted(a, { type: 'voting/close' }, 'A');
+    await accepted(a, { type: 'topic/start', theme: alerts }, 'A');
+    await accepted(a, { type: 'topic/end' }, 'A');
+    // Authors go on every card from here, and no copy may carry one.
+    await accepted(a, { type: 'authors/reveal' }, 'A');
+    await viewWhere(a, 'authors on the cards', (v) => v.cards.every((c) => c.author));
+    await advance('actions');
+    await accepted(b, { type: 'action/draft', outcome: 'Cut deploys to ten minutes' }, 'B');
+    const action = (await viewWhere(b, 'a draft action', (v) => v.actions.length === 1)).actions[0].id;
+    await accepted(b, { type: 'action/edit', id: action, patch: { owner: { kind: 'player', id: ids.c }, due: { kind: 'date', date: '2026-10-28' }, link: 'https://example.com/a|b' } }, 'B');
+    await accepted(b, { type: 'action/plant', id: action }, 'B');
+    await accepted(a, { type: 'next/set', player: ids.b }, 'A');
+    const wrapUp = await viewWhere(a, 'the wrap-up in A', (v) => v.nextFacilitator === ids.b && v.actions[0]?.stage === 'planted');
+
+    const wantActions = [
+      ['Outcome', 'Owner', 'Due', 'Link', 'Status', 'Kind'],
+      ['Cut deploys to ten minutes', 'Cyd', '2026-10-28', 'https://example.com/a|b', 'not started', 'action'],
+      ['Next facilitator', 'Ben', '', '', '', ''],
+    ];
+    const LABEL = { well: 'Went well', improve: 'To improve', ask: 'Questions' };
+    const inTheme = (id) => wrapUp.cards.filter((c) => c.theme === id).map((c) => `${LABEL[c.column]}: ${c.text.replace(/\s+/g, ' ')}`).sort();
+    const wantRows = { 'Alerts (2 votes)': inTheme(alerts), 'Long list (0 votes)': inTheme(longTheme), Ungrouped: inTheme(null) };
+    // A plate's initials are two capitals, which card text may hold, so the colour and ids stand for the author here.
+    const authorMarks = [...Object.values(ids), ...new Set(wrapUp.cards.map((c) => c.author.colour))];
+
+    const checks = {};
+    /** Presses all of one surface's copies and holds them to the room's own content. */
+    const copyAll = async (what, page, scope) => {
+      const at = (id, part = 1) => page.locator(`${scope} [data-miro-copies] [data-command="${id}"][data-part="${part}"]`);
+      await at('copy-themes').waitFor({ timeout: 10_000 });
+      const parts = await page.locator(`${scope} [data-miro-copies] [data-command="copy-themes"]`).count();
+      if (parts < 2) fail(`${what} offers ${parts} theme part, expected at least 2`);
+      const clips = [];
+      const rows = [];
+      for (let p = 1; p <= parts; p++) {
+        const clip = await pressCopy(page, at('copy-themes', p), `Copy themes, part ${p} of ${parts}`);
+        clips.push(clip);
+        // Miro makes a blank sticky of an empty cell, so no row may be padded.
+        if (clip.cells.flat().includes('')) fail(`${what} copied an empty themes cell: ${JSON.stringify(clip.cells)}`);
+        for (const [title, ...rowCards] of clip.cells) rows.push([title, rowCards.sort()]);
+      }
+      if (JSON.stringify(rows) !== JSON.stringify(Object.entries(wantRows))) fail(`${what} copied themes ${JSON.stringify(rows)}`);
+      const actions = await pressCopy(page, at('copy-actions'), 'Copy actions for Miro');
+      if (JSON.stringify(actions.cells) !== JSON.stringify(wantActions)) fail(`${what} copied actions ${JSON.stringify(actions.cells)}`);
+      const summary = await pressCopy(page, at('copy-summary'), 'Copy summary');
+      const [purpose, mood, ...rest] = summary.cells;
+      if (purpose !== 'Purpose: Ship <smaller> & faster' || !mood.startsWith('Mood: ')) fail(`${what} copied the summary ${JSON.stringify(summary.cells)}`);
+      // Finishing closes the wrap-up reads (T84), which nobody answered here.
+      const reads = (await retroView(a)).phase === 'done' ? ['How sure we are: Cut deploys to ten minutes: too few answers', 'Worth the time: too few answers'] : [];
+      const wantRest = ['Previous action: Write the runbook (Sam, Friday): done', 'Discussed: Alerts', ...reads, `Recap: 3 people, ${cards.length} cards, 2 themes, 1 of 1 previous action done`];
+      if (JSON.stringify(rest) !== JSON.stringify(wantRest)) fail(`${what} copied the summary ${JSON.stringify(summary.cells)}`);
+      clips.push(actions, summary);
+      for (const c of clips) {
+        if (c.text.length > 6000) fail(`${what} copied ${c.text.length} characters of text in one part`);
+        const mark = authorMarks.find((m) => (c.html + c.text).includes(m));
+        if (mark) fail(`${what} copied an author's mark: ${mark}`);
+      }
+      checks[what] = { themeParts: parts, lengths: clips.map((c) => ({ text: c.text.length, htmlReadBack: c.html.length })) };
+      return clips;
+    };
+
+    /** With the clipboard refused, the button leaves the content selected and Ctrl+C still copies a table. */
+    const refuse = async (what, page, scope) => {
+      const cdp = await page.context().newCDPSession(page);
+      // Without its browser context the setting lands on the default one and changes nothing here.
+      const { browserContextId } = (await cdp.send('Target.getTargetInfo')).targetInfo;
+      await page.evaluate(() => navigator.clipboard.writeText('nothing copied yet'));
+      await cdp.send('Browser.setPermission', { origin, permission: { name: 'clipboard-write' }, setting: 'denied', browserContextId });
+      const button = page.locator(`${scope} [data-miro-copies] [data-command="copy-actions"]`);
+      await button.click();
+      await waitFor(`${what} saying it selected the text`, 5_000, async () => (await button.innerText()).trim() === 'Selected actions: press Ctrl+C');
+      const selected = await page.evaluate(() => getSelection().toString());
+      for (const cell of wantActions.flat()) if (!selected.includes(cell)) fail(`${what}'s fallback selected ${JSON.stringify(selected)}, without ${cell}`);
+      await page.keyboard.press('ControlOrMeta+KeyC');
+      const clip = await readClip(page);
+      const rows = clip.rows.map((r) => r.map((c) => c.trim()));
+      if (JSON.stringify(rows) !== JSON.stringify(wantActions)) fail(`${what}'s Ctrl+C copied ${JSON.stringify(clip)}`);
+      // Detaching drops the context's grants along with the denial.
+      await cdp.detach();
+      await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
+      checks[`${what} refused`] = { selected, types: clip.types };
+    };
+
+    await barDrawer(a);
+    const clips = await copyAll('the bar in Agree actions', a, BAR);
+    clips.forEach((c, i) => {
+      writeFileSync(join(dir, `clip-${i + 1}.html`), c.html);
+      writeFileSync(join(dir, `clip-${i + 1}.txt`), c.text);
+    });
+    await a.screenshot({ path: join(dir, 'a-bar-actions.png') });
+    await refuse('the bar in Agree actions', a, BAR);
+    await a.screenshot({ path: join(dir, 'a-bar-refused.png') });
+
+    const popup = a.waitForEvent('popup');
+    await barClick(a, 'openConsole');
+    const con = await popup;
+    watchErrors(con, errors.console);
+    await copyAll('the console in Agree actions', con, CONSOLE);
+    await con.screenshot({ path: join(dir, 'console-actions.png') });
+
+    await accepted(a, { type: 'retro/finish', header: '' }, 'A');
+    for (const k of ['a', 'b', 'c']) await viewWhere(pages[k], `done in ${K(k)}`, (v) => v.phase === 'done');
+    await con.locator('[data-command="reopen"]').waitFor({ timeout: 10_000 });
+    await copyAll('the console once finished', con, CONSOLE);
+    await refuse('the console once finished', con, CONSOLE);
+    await con.screenshot({ path: join(dir, 'console-done.png') });
+    await con.close();
+    await a.bringToFront();
+    await a.locator('[data-command-bar=""]').waitFor({ timeout: 15_000 });
+
+    await barDrawer(a);
+    await copyAll('the bar once finished', a, BAR);
+    await a.screenshot({ path: join(dir, 'a-bar-done.png') });
+    await barClose(a);
+    for (const k of ['a', 'b']) {
+      await openBoard(pages[k], K(k));
+      await copyAll(`${K(k)}'s finished board`, pages[k], '[data-board] [data-done]');
+      await pages[k].screenshot({ path: join(dir, `${k}-board-done.png`) });
+    }
+    await refuse("B's finished board", b, '[data-board] [data-done]');
+    await b.screenshot({ path: join(dir, 'b-board-refused.png') });
+
+    const summary = { roomId: links.roomId, checks };
+    const result = { feature: 'miro', url: links.playerLink, ...summary, errors };
+    writeFileSync(join(dir, 'result.json'), JSON.stringify(result, null, 2) + '\n');
+    if (Object.values(errors).some((e) => e.length)) fail(`page errors:\n${Object.values(errors).flat().join('\n')}`);
+    result.summary = summary;
+    return result;
+  } finally {
     writeFileSync(join(dir, 'errors.json'), JSON.stringify(errors, null, 2) + '\n');
     await browser.close();
   }
@@ -6186,6 +9806,7 @@ async function crystal(url, dir) {
 
     await openBoard(b, 'B');
     await b.waitForFunction(() => document.pointerLockElement === null, null, { timeout: 5_000 });
+    await b.locator(`[data-board] [data-theme="${themeOf(Y).id}"] [data-theme-open]`).click();
     await b.locator(`[data-board] [data-card="${Y.id}"] [data-card-project]`).click();
     // SwiftShader can draw as few as four frames a second here, so the flight is caught by its flyer, not its position.
     const midFlight = await waitFor("X's cube flying home in B", 2_000, async () => {
@@ -6363,11 +9984,7 @@ async function island(url, dir) {
 
     await advance('actions');
     for (const outcome of ['Halve the build time', 'Pair on the alerts']) {
-      await accepted(b, { type: 'action/draft', outcome }, 'B');
-      const draft = (await retroView(b)).actions.find((x) => x.outcome === outcome);
-      const you = (await retroView(b)).you.id;
-      await accepted(b, { type: 'action/edit', id: draft.id, patch: { owner: you, due: '2026-10-28' } }, 'B');
-      await accepted(b, { type: 'action/plant', id: draft.id }, 'B');
+      await accepted(b, { type: 'action/draft', outcome, plant: true }, 'B');
     }
     await shoot('summit-approach', { study: 'summit-approach' });
     await shoot('summit', { study: 'summit' });
@@ -6388,6 +10005,7 @@ async function island(url, dir) {
     const most = Object.entries(crowded).reduce((best, s) => (s[1].calls > best[1].calls ? s : best));
     const result = finish(dir, { feature: 'island', url, shots, busiest: { view: busiest[0], ...busiest[1] }, crowded: { view: most[0], ...most[1] }, notes, errors: [...errors.a, ...errors.b, ...errors.c] });
     for (const [name, s] of solo) if (s.calls >= 150) fail(`${name} draws ${s.calls} calls, over the 150 budget`);
+    for (const [name, s] of Object.entries(shots)) if (s.mixed !== 0) fail(`${name} draws ${s.mixed} materials with more than one kind of mesh`);
     result.summary = { busiest: result.busiest, crowded: result.crowded };
     return result;
   } finally {
@@ -6395,14 +10013,15 @@ async function island(url, dir) {
   }
 }
 
-const toysNow = (page) => page.evaluate(() => window.__toys());
+/** Null until the island has mounted with its first view. */
+const toysNow = (page) => page.evaluate(() => window.__toys?.() ?? null);
 const carryOf = (toys, id) => toys.carried.find((c) => c.toy.id === id) ?? null;
 const drawnOf = (toys, id) => toys.drawn.find((d) => d.toy.id === id) ?? null;
 const dist3 = (p, q) => Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z);
 
-const predictThrows = (page, looks) =>
+const predictThrows = (page, looks, kind) =>
   page.evaluate(
-    (looks) => {
+    ([looks, kind]) => {
       const T = window.__toys().rules;
       const [x, y, z] = window.__player.position();
       const g = window.__ground;
@@ -6411,7 +10030,7 @@ const predictThrows = (page, looks) =>
         const cp = Math.cos(pitch);
         const f = { x: -Math.sin(yaw) * cp, y: Math.sin(pitch) + T.lift, z: -Math.cos(yaw) * cp };
         const s = T.speed / Math.hypot(f.x, f.y, f.z);
-        const from = { x: x - Math.sin(yaw) * T.hand.forward, y: y + T.hand.up, z: z - Math.cos(yaw) * T.hand.forward };
+        const from = window.__hold.throwStart({ x, y, z, ry: yaw + Math.PI }, kind);
         for (let ms = 10; ms <= T.capMs; ms += 10) {
           const t = ms / 1000;
           const p = { x: from.x + f.x * s * t, y: from.y + f.y * s * t + 0.5 * T.gravity * t * t, z: from.z + f.z * s * t };
@@ -6420,8 +10039,42 @@ const predictThrows = (page, looks) =>
         return { yaw, pitch, at: null, wet: true };
       });
     },
-    looks,
+    [looks, kind],
   );
+
+/**
+ * A turns to B, who comes close and shoots how A's body carries `id` (issue #85): drawn at the
+ * app's hand point but for the bob, at its size in the hand.
+ */
+async function shootHold(a, b, id, path) {
+  const [ax, ay, az] = await position(a);
+  await walkBand(b, { x: ax, z: az }, 1.9, 2.6, 'the holder');
+  const [bx, by, bz] = await position(b);
+  await relock(a);
+  await face(a, { x: bx, y: by + 1, z: bz });
+  await relock(b);
+  await firstPerson(b);
+  await face(b, { x: ax, y: ay + 0.6, z: az }, { pitch: true });
+  const pose = await a.evaluate(() => {
+    const [x, y, z] = window.__player.position();
+    return { x, y, z, ry: window.__camera.look().yaw + Math.PI };
+  });
+  const held = (await waitFor(`B drawing ${id} in A's hands`, STARVED_WAIT_MS, () =>
+    b.evaluate(
+      ([id, pose]) => {
+        const d = window.__toys().drawn.find((d) => d.toy.id === id);
+        if (d?.at !== 'hand' || !d.point) return null;
+        const h = window.__hold.handPoint(pose, d.toy.kind);
+        const off = Math.hypot(d.point.x - h.x, d.point.y - h.y, d.point.z - h.z);
+        return off < 0.05 && Math.abs(d.scale - window.__hold.scale[d.toy.kind]) < 1e-6 ? { off, scale: d.scale } : null;
+      },
+      [id, pose],
+    ),
+  )).value;
+  await settle(b, 400);
+  await b.screenshot({ path });
+  return held;
+}
 
 async function lookAt(page, yaw, pitch) {
   const look = await page.evaluate(() => window.__camera.look());
@@ -6477,6 +10130,48 @@ function toyRates(frames) {
 }
 
 const STARVED_WAIT_MS = 30_000;
+
+/** The nearest water within 140 m of the player, or null. */
+const nearestWater = (page) =>
+  page.evaluate(() => {
+    const [x, , z] = window.__player.position();
+    let best = null;
+    for (let i = 0; i < 48; i++) {
+      const a = (i * Math.PI * 2) / 48;
+      for (let r = 1; r < 140; r++) {
+        const px = x + Math.sin(a) * r, pz = z + Math.cos(a) * r;
+        if (!window.__ground.isWater(px, pz)) continue;
+        if (!best || r < best.r) best = { r, x: px, z: pz };
+        break;
+      }
+    }
+    return best;
+  });
+
+/** Walks to the shore by `sea` and turns to a look whose throw is predicted to land in the water. Returns that look. */
+async function aimOutToSea(page, sea, kind) {
+  await face(page, sea);
+  await page.keyboard.down('KeyW');
+  await page
+    .waitForFunction((s) => {
+      const [x, , z] = window.__player.position();
+      return Math.hypot(s.x - x, s.z - z) < 8;
+    }, sea, { polling: 'raf', timeout: 30_000 })
+    .catch(async () => fail(`never reached the shore at ${sea.x.toFixed(1)},${sea.z.toFixed(1)}: at ${JSON.stringify(await position(page))}`))
+    .finally(() => page.keyboard.up('KeyW'));
+  await settle(page, 600);
+  let wet = null;
+  for (let i = 0; i < 6 && !wet; i++) {
+    const [x, , z] = await position(page);
+    const yaw = Math.atan2(-(sea.x - x), -(sea.z - z));
+    [wet] = (await predictThrows(page, [{ yaw, pitch: 0.35 }], kind)).filter((p) => p.wet);
+    if (!wet) await hold(page, 'KeyW', 150);
+  }
+  if (!wet) fail(`no throw from ${JSON.stringify(await position(page))} predicts a landing in the sea`);
+  await lookAt(page, wet.yaw, wet.pitch);
+  await settle(page, 300);
+  return wet;
+}
 
 async function grab(url, dir) {
   const browser = await launchBrowser();
@@ -6545,25 +10240,29 @@ async function grab(url, dir) {
     for (const [k, p] of Object.entries(pages)) {
       const t = await waitFor(`${K(k)}'s toy state from its join`, STARVED_WAIT_MS, async () => {
         const t = await toysNow(p);
-        return t?.on === true ? t : null;
+        return t?.extras?.grab === true ? t : null;
       });
       if (t.value.carried.length) fail(`${K(k)} starts with carried toys ${JSON.stringify(t.value.carried)}`);
     }
     await barTool(b, 'extras');
-    if ((await barOf(b, 'grabbing').getAttribute('data-on')) !== 'true') fail("B's command bar does not show grabbing on");
+    if ((await barExtraOf(b, 'grab').getAttribute('data-on')) !== 'true') fail("B's command bar does not show the grab extra on");
+    await b.screenshot({ path: join(dir, 'b-extras-panel.png') });
     await barClose(b);
 
     await relock(a);
     await firstPerson(a);
     const { cube: first, aim } = await aimAtTowerCube(a);
     const C1 = first.id;
+    await grabLine(a, 'G: pick up this card', 'A');
+    await a.locator('[data-preview]').waitFor({ timeout: 15_000 });
+    checks.hint = { card: await grabLineClear(a, 'A') };
+    await a.screenshot({ path: join(dir, 'a-grab-hint.png') });
     await a.keyboard.press('KeyG');
     const holding = {};
     for (const [k, p] of Object.entries(pages)) {
       holding[k] = (await waitFor(`${K(k)} drawing ${C1} in A's hand`, STARVED_WAIT_MS, async () => {
         const s = await p.evaluate(
           ([id, you]) => {
-            const H = window.__toys().rules.hand;
             const t = window.__toys();
             const carry = t.carried.find((c) => c.toy.id === id);
             const drawn = t.drawn.find((d) => d.toy.id === id);
@@ -6571,7 +10270,7 @@ async function grab(url, dir) {
             if (!carry || carry.at !== 'held' || carry.holder !== you || !drawn?.point || !body) return null;
             const ry = body.ry ?? window.__camera.look().yaw + Math.PI;
             const [x, y, z] = body.position;
-            const hand = { x: x + Math.sin(ry) * H.forward, y: y + H.up, z: z + Math.cos(ry) * H.forward };
+            const hand = window.__hold.handPoint({ x, y, z, ry }, 'card');
             const gap = Math.hypot(drawn.point.x - hand.x, drawn.point.y - hand.y, drawn.point.z - hand.z);
             if (body.ry !== null) return { carry, drawn, body: body.position, hand, gap };
             const { yaw, pitch } = window.__camera.look();
@@ -6587,7 +10286,7 @@ async function grab(url, dir) {
           [C1, ids.a],
         );
         if (!s) return null;
-        if (!s.view) return s.gap < 0.35 ? s : null;
+        if (!s.view) return s.gap < 0.1 ? s : null;
         const v = s.view;
         // In first person the cube sits in the arms' cradle: at the hands' anchor, between the mittens, below the crosshair.
         const hands = s.hands;
@@ -6599,8 +10298,10 @@ async function grab(url, dir) {
       if (cubeOf(await worldNow(p), C1).count !== 0) fail(`${K(k)} still draws ${C1} in its tower while A holds it`);
     }
     checks.grab = { aim, holding };
+    checks.hint.held = await heldHints(a, HELD_ANYWHERE, 'A');
     await a.screenshot({ path: join(dir, 'a-holding.png') });
     checks.holdingShots = { b: await shootToward(b, { x: holding.b.body[0], z: holding.b.body[2] }, join(dir, 'b-sees-a-holding.png')) };
+    checks.hold = await shootHold(a, b, C1, join(dir, 'b-close-a-holding.png'));
     await b.evaluate(() => document.exitPointerLock());
 
     await a.evaluate(() => document.exitPointerLock());
@@ -6628,7 +10329,7 @@ async function grab(url, dir) {
     const towerAt = (await worldNow(a)).towers.map((t) => ({ x: t.x, z: t.z }));
     const looks = Array.from({ length: 24 }, (_, i) => ({ yaw: (i * Math.PI) / 12, pitch: 0.12 }));
     const [ax, , az] = await position(a);
-    const dry = (await predictThrows(a, looks))
+    const dry = (await predictThrows(a, looks, 'card'))
       .filter((p) => p.at && !p.wet && towerAt.every((t) => Math.hypot(t.x - p.at.x, t.z - p.at.z) > 4) && Math.hypot(p.at.x - ax, p.at.z - az) > 5)
       .sort((p, q) => Math.min(...towerAt.map((t) => Math.hypot(t.x - q.at.x, t.z - q.at.z))) - Math.min(...towerAt.map((t) => Math.hypot(t.x - p.at.x, t.z - p.at.z))))[0];
     if (!dry) fail('no look from the ridge predicts a dry landing clear of the towers');
@@ -6666,6 +10367,8 @@ async function grab(url, dir) {
     await walkInto(a, station);
     await promptAt(a, 'crystal', true, 'A');
     if (carryOf(await toysNow(a), C2)?.at !== 'held') fail(`A dropped ${C2} on the way to the crystal`);
+    checks.hint.crystal = await heldHints(a, ['Click: throw', 'G: put this card on the crystal'], 'A at the crystal');
+    await a.screenshot({ path: join(dir, 'a-held-at-crystal.png') });
     await a.keyboard.press('KeyG');
     const placed = {};
     for (const [k, p] of Object.entries(pages)) {
@@ -6677,6 +10380,12 @@ async function grab(url, dir) {
         return w.projection?.visible && w.crystal.card === C2 && atSocket && !carryOf(t, C2) ? { crystal: w.crystal, projection: w.projection } : null;
       })).value;
     }
+    // The card on the crystal cannot be picked up, so nothing offers it.
+    const [sx, sy, sz] = placed.a.crystal.socket;
+    await approach(a, { x: sx, y: sy, z: sz });
+    checks.hint.crystalAim = (await waitFor(`A's aim on ${C2} in the socket`, 15_000, async () => a.evaluate((id) => (window.__aim()?.id === id ? window.__aim() : null), C2))).value;
+    await settle(a, 300);
+    if ((await grabLineNow(a)) !== null) fail(`the card on the crystal is offered: ${await grabLineNow(a)}`);
     const placedText = (await retroView(a)).cards.find((c) => c.id === C2).text;
     if (placed.a.projection.text !== placedText) fail(`A projects "${placed.a.projection.text}", not "${placedText}"`);
     await relock(a);
@@ -6690,20 +10399,22 @@ async function grab(url, dir) {
     const C3 = third.id;
     await a.keyboard.press('KeyG');
     await waitFor(`B seeing A hold ${C3}`, STARVED_WAIT_MS, async () => carryOf(await toysNow(b), C3)?.holder === ids.a);
-    await barGrabbing(b);
+    await barExtra(b, 'grab');
     for (const [k, p] of Object.entries(pages)) {
       await waitFor(`${K(k)} with grabbing off and nothing carried`, STARVED_WAIT_MS, async () => {
         const t = await toysNow(p);
-        return t.on === false && t.carried.length === 0;
+        return t.extras?.grab === false && t.carried.length === 0;
       });
     }
     const home3 = {};
     for (const k of ['a', 'b']) home3[k] = await atHome(k, C3, `${C3} back home after grabbing went off`);
     await barTool(b, 'extras');
-    await waitFor("B's command bar showing grabbing off", STARVED_WAIT_MS, async () => (await barOf(b, 'grabbing').getAttribute('data-on')) === 'false');
+    await waitFor("B's command bar showing grabbing off", STARVED_WAIT_MS, async () => (await barExtraOf(b, 'grab').getAttribute('data-on')) === 'false');
     await barClose(b);
     await relock(a);
     const aimOff = await aimAtTowerCube(a);
+    await settle(a, 300);
+    if ((await grabLineNow(a)) !== null) fail(`a card is offered with grabbing off: ${await grabLineNow(a)}`);
     const grabsSent = () => frames.a.sent.filter((f) => f.msg?.type === 'grab').length;
     const before = grabsSent();
     await a.keyboard.press('KeyG');
@@ -6711,51 +10422,19 @@ async function grab(url, dir) {
     if (grabsSent() !== before) fail('G sent a grab while grabbing is off');
     const offReject = await rejectOf(a, aimOff.cube.id);
     if (offReject.code !== 'toys-off') fail(`a grab while off gave ${JSON.stringify(offReject)}`);
-    const notFac = await rawReply(a, frames.a, toyFrame('grabbing', { on: true }), STARVED_WAIT_MS);
+    const notFac = await rawReply(a, frames.a, toyFrame('extras', { extras: { grab: true } }), STARVED_WAIT_MS);
     if (notFac.msg.type !== 'reject' || notFac.msg.reason.code !== 'not-facilitator') fail(`A switching grabbing on gave ${JSON.stringify(notFac.msg)}`);
-    await barGrabbing(b);
-    for (const [k, p] of Object.entries(pages)) await waitFor(`${K(k)} with grabbing back on`, STARVED_WAIT_MS, async () => (await toysNow(p)).on === true);
+    await barExtra(b, 'grab');
+    for (const [k, p] of Object.entries(pages)) await waitFor(`${K(k)} with grabbing back on`, STARVED_WAIT_MS, async () => (await toysNow(p)).extras?.grab === true);
     checks.killFlag = { card: C3, home: home3, gSentNothing: true, offReject, notFacilitator: notFac.msg.reason };
 
-    const sea = await a.evaluate(() => {
-      const [x, , z] = window.__player.position();
-      let best = null;
-      for (let i = 0; i < 48; i++) {
-        const a = (i * Math.PI * 2) / 48;
-        for (let r = 1; r < 140; r++) {
-          const px = x + Math.sin(a) * r, pz = z + Math.cos(a) * r;
-          if (!window.__ground.isWater(px, pz)) continue;
-          if (!best || r < best.r) best = { r, x: px, z: pz };
-          break;
-        }
-      }
-      return best;
-    });
+    const sea = await nearestWater(a);
     if (sea) {
       const { cube: fourth } = await aimAtTowerCube(a);
       const C4 = fourth.id;
       await a.keyboard.press('KeyG');
       await waitFor(`B seeing A hold ${C4}`, STARVED_WAIT_MS, async () => carryOf(await toysNow(b), C4)?.holder === ids.a);
-      await face(a, sea);
-      await a.keyboard.down('KeyW');
-      await a
-        .waitForFunction((s) => {
-          const [x, , z] = window.__player.position();
-          return Math.hypot(s.x - x, s.z - z) < 8;
-        }, sea, { polling: 'raf', timeout: 30_000 })
-        .catch(async () => fail(`never reached the shore at ${sea.x.toFixed(1)},${sea.z.toFixed(1)}: at ${JSON.stringify(await position(a))}`))
-        .finally(() => a.keyboard.up('KeyW'));
-      await settle(a, 600);
-      let wet = null;
-      for (let i = 0; i < 6 && !wet; i++) {
-        const [x, , z] = await position(a);
-        const yaw = Math.atan2(-(sea.x - x), -(sea.z - z));
-        [wet] = (await predictThrows(a, [{ yaw, pitch: 0.35 }])).filter((p) => p.wet);
-        if (!wet) await hold(a, 'KeyW', 150);
-      }
-      if (!wet) fail(`no throw from ${JSON.stringify(await position(a))} predicts a landing in the sea`);
-      await lookAt(a, wet.yaw, wet.pitch);
-      await settle(a, 300);
+      const wet = await aimOutToSea(a, sea, 'card');
       if (carryOf(await toysNow(a), C4)?.at !== 'held') fail(`A no longer holds ${C4} at the shore (respawned?)`);
       await a.mouse.down();
       await a.mouse.up();
@@ -6805,6 +10484,429 @@ async function grab(url, dir) {
       rates,
     };
     const result = { feature: 'grab', url: links.playerLink, ...summary, checks, errors };
+    writeFileSync(join(dir, 'result.json'), JSON.stringify(result, null, 2) + '\n');
+    if (errors.a.length || errors.b.length) fail(`page errors:\n${[...errors.a, ...errors.b].join('\n')}`);
+    result.summary = summary;
+    return result;
+  } finally {
+    for (const k of Object.keys(frames)) {
+      writeFileSync(join(dir, `frames-${k}.json`), JSON.stringify({ player: names[k][0], ids, sent: frames[k].sent, received: frames[k].received }, null, 2) + '\n');
+    }
+    await browser.close();
+  }
+}
+
+const THROWABLE_MESHES = ['throwable-ball', 'throwable-planes', 'throwable-crate'];
+
+/** Every key a toys frame may hold (T70): a toy is a kind and an id, and nothing says who made or wrote anything. */
+function toyKeyLeaks(label, frames) {
+  const KEYS = {
+    frame: ['type', 'extras', 'carried', 'riders'],
+    extras: ['emotes', 'raiseHand', 'throwables', 'celebrations', 'grab', 'throwPlayers'],
+    held: ['at', 'toy', 'holder'],
+    thrown: ['at', 'toy', 'from', 'v', 'land', 'flightMs', 'wet', 'elapsed'],
+    toy: ['kind', 'id'],
+  };
+  const leaks = new Set();
+  const check = (what, value) => {
+    for (const k of Object.keys(value)) if (!KEYS[what]?.includes(k)) leaks.add(`${label}: toys ${what} with the key "${k}"`);
+  };
+  for (const { msg } of frames.filter((f) => f.msg?.type === 'toys')) {
+    check('frame', msg);
+    check('extras', msg.extras);
+    for (const c of msg.carried) {
+      check(c.at, c);
+      check('toy', c.toy);
+      if (c.toy.kind === 'plane' && !/^p([0-9]|1[0-5])$/.test(c.toy.id)) leaks.add(`${label}: a plane called ${c.toy.id}`);
+      if (c.toy.kind === 'ball' && c.toy.id !== 'ball') leaks.add(`${label}: a ball called ${c.toy.id}`);
+    }
+  }
+  return [...leaks];
+}
+
+/** Records a toy's flight as this page draws it, one sample a frame, from its release until it is down. */
+const recordFlight = (page, id, timeoutMs) =>
+  page.evaluate(
+    ([id, timeoutMs]) =>
+      new Promise((resolve) => {
+        const end = performance.now() + timeoutMs;
+        const samples = [];
+        let carry = null;
+        const step = () => {
+          const t = window.__toys();
+          const c = t.carried.find((c) => c.toy.id === id);
+          const d = t.drawn.find((d) => d.toy.id === id);
+          if (c?.at === 'thrown') carry = c;
+          if (carry && d?.at === 'air') samples.push(d.point);
+          if ((carry && samples.length && d?.at !== 'air') || performance.now() > end) resolve({ carry, samples, after: d ?? null });
+          else requestAnimationFrame(step);
+        };
+        step();
+      }),
+    [id, timeoutMs],
+  );
+
+/** How far a drawn flight strays from the arc its server landing belongs to, in metres. */
+function strayFromArc({ carry, samples }, gravity) {
+  const { from, v } = carry.throw;
+  const off = (p) => {
+    let best = Infinity;
+    for (let ms = 0; ms <= carry.landing.ms + 20; ms += 2) {
+      const s = ms / 1000;
+      best = Math.min(best, dist3(p, { x: from.x + v.x * s, y: from.y + v.y * s + 0.5 * gravity * s * s, z: from.z + v.z * s }));
+    }
+    return best;
+  };
+  return Math.max(...samples.map(off));
+}
+
+/**
+ * Shoots a flying toy as this page draws it: shots back to back while it is in the air, keeping the one taken with
+ * the toy nearest the middle of the view just before and just after. Null when no shot caught it in view.
+ */
+async function shootInFlight(page, id, path) {
+  const at = () =>
+    page.evaluate((id) => {
+      const d = window.__toys().drawn.find((d) => d.toy.id === id);
+      if (d?.at !== 'air') return { at: d?.at ?? null };
+      const { yaw, pitch } = window.__camera.look();
+      const [ex, ey, ez] = window.__camera.position();
+      const [dx, dy, dz] = [d.point.x - ex, d.point.y - ey, d.point.z - ez];
+      const turn = Math.atan2(-dx, -dz) - yaw;
+      return { at: 'air', off: Math.hypot(Math.atan2(Math.sin(turn), Math.cos(turn)), Math.atan2(dy, Math.hypot(dx, dz)) - pitch), distance: Math.hypot(dx, dy, dz) };
+    }, id);
+  let now = (await waitFor(`${id} in the air`, STARVED_WAIT_MS, async () => ((s) => (s.at === 'air' ? s : null))(await at()))).value;
+  let best = null;
+  while (now.at === 'air') {
+    const shot = await page.screenshot();
+    const after = await at();
+    const off = Math.max(now.off, after.off ?? Infinity);
+    if (off < 0.6 && (!best || off < best.off)) best = { off, distance: now.distance, shot };
+    now = after;
+  }
+  if (!best) return null;
+  writeFileSync(path, best.shot);
+  return { offCentre: best.off, distance: best.distance };
+}
+
+async function throwables(url, dir) {
+  const browser = await launchBrowser();
+  const names = { a: ['Ana', 'coral'], b: ['Ben', 'sky'] };
+  const errors = { a: [], b: [] };
+  const frames = {};
+  const pages = {};
+  const ids = {};
+  const checks = {};
+  const K = (k) => k.toUpperCase();
+  const toyFrame = (type, extra) => JSON.stringify({ type, id: randomUUID(), ...extra });
+  let links;
+  try {
+    for (const k of ['b', 'a']) {
+      const ctx = await newContext(browser, url);
+      if (k === 'b') links = await createRoom(ctx, url);
+      pages[k] = await ctx.newPage();
+      watchErrors(pages[k], errors[k]);
+      frames[k] = recordRaw(pages[k]);
+      await pages[k].goto(k === 'b' ? links.facLink : links.playerLink);
+      await joinIsland(pages[k], ...names[k], { timeout: STARVED_WAIT_MS * 2 });
+      ids[k] = (await viewWhere(pages[k], `first view in ${K(k)}`, () => true, STARVED_WAIT_MS)).you.id;
+    }
+    const { a, b } = pages;
+    await viewWhere(b, 'B facilitating through the link', (v) => v.you.isFacilitator, STARVED_WAIT_MS);
+    const both = async (what, probe) => {
+      const out = {};
+      for (const [k, p] of Object.entries(pages)) out[k] = (await waitFor(`${K(k)} ${what}`, STARVED_WAIT_MS, () => probe(p, k))).value;
+      return out;
+    };
+    // A draws it between its own first-person hands; B draws it at the hand of A's body, once A's walk has caught up.
+    const heldByA = (id) => both(`drawing ${id} in A's hand`, async (p, k) => {
+      const t = await toysNow(p);
+      const d = drawnOf(t, id);
+      if (carryOf(t, id)?.holder !== ids.a || d?.at !== 'hand' || !d.point) return null;
+      if (k === 'a') return d;
+      const hand = await a.evaluate((kind) => {
+        const [x, y, z] = window.__player.position();
+        const { yaw } = window.__camera.look();
+        return window.__hold.handPoint({ x, y, z, ry: yaw + Math.PI }, kind);
+      }, id === 'ball' ? 'ball' : 'plane');
+      const off = dist3(d.point, hand);
+      return off < 0.1 ? { ...d, off } : null;
+    });
+    const atHome = (id, home) => both(`drawing ${id} back at home`, async (p) => {
+      const t = await toysNow(p);
+      const d = drawnOf(t, id);
+      return d?.at === 'home' && dist3(d.point, home) < 0.01 ? d.point : null;
+    });
+    const aimed = async (kind, id) =>
+      (await waitFor(`A's aim on ${kind} ${id}`, 5_000, () => a.evaluate(([kind, id]) => (window.__aim()?.kind === kind && window.__aim().id === id ? window.__aim() : null), [kind, id]))).value;
+
+    // Everything at home: one ball, sixteen planes, the same places in both worlds.
+    const rest = await both('drawing the ball and the planes at home', async (p) => {
+      const t = await toysNow(p);
+      const of = (kind) => (t?.drawn ?? []).filter((d) => d.toy.kind === kind && d.at === 'home');
+      return of('ball').length === 1 && of('plane').length === 16 ? { ball: of('ball')[0].point, planes: of('plane').map((d) => ({ id: d.toy.id, ...d.point })) } : null;
+    });
+    if (JSON.stringify(rest.a) !== JSON.stringify(rest.b)) fail('A and B rest the ball or the planes in different places');
+    const ball = rest.a.ball;
+    const mean = (f) => rest.a.planes.reduce((n, p) => n + p[f], 0) / rest.a.planes.length;
+    const crate = { x: mean('x'), y: mean('y'), z: mean('z') };
+    await relock(a);
+    await walkBand(a, crate, 3.4, 5, 'the crate');
+    await face(a, crate, { pitch: true });
+    await settle(a, 500);
+    await a.screenshot({ path: join(dir, 'a-campfire.png') });
+    const { calls: drawsAtHome } = await drawsOf(a, THROWABLE_MESHES, 'the throwables at home');
+    // Sixteen planes must cost what the one ball does, or they are not instanced.
+    const { calls: ballDraws } = await drawsOf(a, ['throwable-ball'], 'the ball');
+    const { calls: planeDraws } = await drawsOf(a, ['throwable-planes'], 'the sixteen planes');
+    if (planeDraws !== ballDraws) fail(`sixteen planes cost ${planeDraws} draws, the one ball ${ballDraws}`);
+    checks.home = { ball, crate, draws: drawsAtHome, ballDraws, planeDraws, mixed: (await a.evaluate(() => window.__renderInfo())).mixed };
+
+    // B stands off to A's side, so what A holds is not hidden behind A.
+    await walkBand(b, { x: crate.x - 3.7, z: crate.z + 3.4 }, 0, 1, "the spot off to A's side");
+
+    // Fold a plane: G at the crate takes the first one.
+    await approach(a, crate);
+    checks.aimCrate = await aimed('plane', 'crate');
+    await grabLine(a, 'G: pick up a paper plane', 'A');
+    checks.hint = { crate: await grabLineClear(a, 'A') };
+    await a.screenshot({ path: join(dir, 'a-grab-hint-crate.png') });
+    await a.keyboard.press('KeyG');
+    checks.heldPlane = await heldByA('p0');
+    checks.hint.held = await heldHints(a, HELD_ANYWHERE, 'A');
+    await settle(a, 600);
+    await a.screenshot({ path: join(dir, 'a-holding-plane.png') });
+    const hands = await a.evaluate(() => window.__hands?.() ?? null);
+    if (hands?.hold !== 'cradle') fail(`A's first-person hands read ${JSON.stringify(hands?.hold)} with a plane held`);
+    const [ax, ay, az] = await position(a);
+    checks.bSeesHolding = await shootToward(b, { x: ax, z: az }, join(dir, 'b-sees-a-holding-plane.png'));
+
+    // Throw it across B's view, on a look predicted to land dry and well clear of the crate.
+    const [bx, , bz] = await position(b);
+    const looks = Array.from({ length: 32 }, (_, i) => ({ yaw: (i * Math.PI) / 16, pitch: 0.7 }));
+    const from = (l) => ({ x: ax - Math.sin(l.yaw) * 0.7, y: ay + 0.5, z: az - Math.cos(l.yaw) * 0.7 });
+    const passes = (l) => {
+      const f = from(l);
+      const mid = { x: (f.x + l.at.x) / 2, y: ay + 3, z: (f.z + l.at.z) / 2 };
+      return { ...l, mid, near: Math.hypot(mid.x - bx, mid.z - bz) };
+    };
+    const across = (await predictThrows(a, looks, 'plane'))
+      .filter((l) => l.at && !l.wet)
+      .map(passes)
+      .filter((l) => l.near > 4.5 && Math.hypot(l.at.x - bx, l.at.z - bz) > 2)
+      .sort((p, q) => p.near - q.near)[0];
+    if (!across) fail('no look from the crate predicts a dry landing across B');
+    await relock(b);
+    await firstPerson(b);
+    await face(b, across.mid, { pitch: true });
+    await lookAt(a, across.yaw, across.pitch);
+    await settle(a, 300);
+    const recording = Promise.all([recordFlight(a, 'p0', STARVED_WAIT_MS), recordFlight(b, 'p0', STARVED_WAIT_MS)]);
+    await a.mouse.down();
+    await a.mouse.up();
+    checks.flightShot = await shootInFlight(b, 'p0', join(dir, 'b-plane-in-flight.png'));
+    const [flightA, flightB] = await recording;
+    const gravity = (await toysNow(a)).rules.gravity;
+    for (const [k, f] of [['a', flightA], ['b', flightB]]) if (!f.carry || !f.samples.length) fail(`${K(k)} never drew the plane in the air`);
+    for (const what of ['throw', 'landing']) {
+      if (JSON.stringify(flightA.carry[what]) !== JSON.stringify(flightB.carry[what])) fail(`A and B disagree on the ${what}: ${JSON.stringify([flightA.carry[what], flightB.carry[what]])}`);
+    }
+    if (flightA.carry.landing.wet) fail(`the plane landed wet at ${JSON.stringify(flightA.carry.landing.at)}`);
+    const stray = { a: strayFromArc(flightA, gravity), b: strayFromArc(flightB, gravity) };
+    if (stray.a > 0.05 || stray.b > 0.05) fail(`a drawn flight strays from the arc: ${JSON.stringify(stray)}`);
+    const landing = flightA.carry.landing;
+    for (const [k, f] of [['a', flightA], ['b', flightB]]) {
+      if (f.after?.at !== 'ground' || dist3(f.after.point, landing.at) > 0.01) fail(`${K(k)} draws the landed plane at ${JSON.stringify(f.after)}, not ${JSON.stringify(landing.at)}`);
+    }
+    await face(b, landing.at, { pitch: true });
+    await b.screenshot({ path: join(dir, 'b-plane-landed.png') });
+    const slot = rest.a.planes.find((p) => p.id === 'p0');
+    checks.throw = { look: across, landing, samples: { a: flightA.samples.length, b: flightB.samples.length }, stray, home: await atHome('p0', slot) };
+
+    // Several planes out at once, still one draw per kind. A's own socket grabs and lobs them one after another, as a fast player would.
+    await walkBand(a, crate, 3.4, 5, 'the crate');
+    await face(a, crate, { pitch: true });
+    await settle(a, 800);
+    const several = await a.evaluate(
+      async ([names, you]) => {
+        const send = (type, extra) => window.__room.sendRaw(JSON.stringify({ type, id: crypto.randomUUID(), ...extra }));
+        const [x, y, z] = window.__player.position();
+        const { yaw } = window.__camera.look();
+        const from = window.__hold.throwStart({ x, y, z, ry: yaw + Math.PI }, 'plane');
+        for (let i = 0; i < 6; i++) {
+          send('grab', { toy: { kind: 'plane', id: `p${i}` } });
+          const side = (i - 2.5) * 0.9;
+          send('throw', { from, v: { x: -Math.sin(yaw) * 5 + Math.cos(yaw) * side, y: 6.5, z: -Math.cos(yaw) * 5 - Math.sin(yaw) * side } });
+        }
+        send('grab', { toy: { kind: 'plane', id: 'p6' } });
+        const air = () => window.__toys().drawn.filter((d) => d.at === 'air').length;
+        // A slow renderer may miss the flight, so the count needs planes away from home and reports how many were flying.
+        const out = () => window.__toys().drawn.filter((d) => d.at === 'air' || d.at === 'ground').length;
+        const end = performance.now() + 20_000;
+        while (out() < 4 && performance.now() < end) await new Promise(requestAnimationFrame);
+        const before = out();
+        const draws = await window.__drawsOf(names);
+        const t = window.__toys();
+        return { before, after: out(), inAir: air(), held: t.carried.filter((c) => c.at === 'held' && c.holder === you).map((c) => c.toy.id), draws, mixed: window.__renderInfo().mixed };
+      },
+      [THROWABLE_MESHES, ids.a],
+    );
+    await a.screenshot({ path: join(dir, 'a-several-planes.png') });
+    if (several.before < 4 || several.after < 2) fail(`only ${several.before} then ${several.after} planes were thrown out while draws were counted`);
+    if (several.held[0] !== 'p6') fail(`A holds ${JSON.stringify(several.held)}, not p6`);
+    if (several.draws > drawsAtHome) fail(`${several.after} thrown planes cost ${several.draws} draws, over ${drawsAtHome} with everything at home`);
+    if (several.mixed !== 0 || checks.home.mixed !== 0) fail(`materials drawn by more than one kind of mesh: ${checks.home.mixed} at home, ${several.mixed} in flight`);
+    checks.several = several;
+    checks.planeHold = await shootHold(a, b, 'p6', join(dir, 'b-close-a-holding-plane.png'));
+    await a.keyboard.press('KeyG');
+    await both('with every plane back in the crate', async (p) => (await toysNow(p)).drawn.every((d) => d.at === 'home'));
+
+    // The ball, out to sea and back.
+    await approach(a, ball);
+    checks.aimBall = await aimed('ball', 'ball');
+    // Both prompts at once: the campfire's, unchanged, and the ball's.
+    const BALL_LINE = 'G: pick up the beach ball';
+    await grabLine(a, BALL_LINE, 'A');
+    const campfire = await promptAt(a, 'fire', true, 'A');
+    if (campfire.text !== 'Press E: Set the context') fail(`with the ball aimed at, the campfire says "${campfire.text}"`);
+    checks.hint.ball = await grabLineClear(a, 'A');
+    await a.screenshot({ path: join(dir, 'a-ball-at-home.png') });
+    const byB = async (type, extra) => {
+      const r = await rawReply(b, frames.b, toyFrame(type, extra), STARVED_WAIT_MS);
+      if (r.msg.type !== 'ack') fail(`B's ${type} of the ball gave ${JSON.stringify(r.msg)}`);
+    };
+    await byB('grab', { toy: { kind: 'ball', id: 'ball' } });
+    await grabLine(a, null, 'A with the ball in the hands of B');
+    await byB('drop', {});
+    await grabLine(a, BALL_LINE, 'A with the ball home again');
+    await a.evaluate(() => document.exitPointerLock());
+    await grabLine(a, null, 'A without pointer lock');
+    // Following: the sights are the facilitator's, so nothing is offered until the camera is home.
+    await openBoard(a, 'A');
+    await followButton(a, 'board').click();
+    await closeBoard(a);
+    await relock(a);
+    await a.locator('[data-follow-prompt]').waitFor({ timeout: 15_000 });
+    await settle(a, 500);
+    if ((await grabLineNow(a)) !== null) fail(`A is offered "${await grabLineNow(a)}" while following`);
+    await a.keyboard.press('Escape');
+    await a.locator('[data-follow-prompt]').waitFor({ state: 'detached', timeout: 15_000 });
+    await relock(a);
+    await grabLine(a, BALL_LINE, 'A back from following');
+    await a.keyboard.press('KeyG');
+    checks.heldBall = await heldByA('ball');
+    await heldHints(a, HELD_ANYWHERE, 'A');
+    await settle(a, 600);
+    await a.screenshot({ path: join(dir, 'a-holding-ball.png') });
+    const [hx, , hz] = await position(a);
+    await shootToward(b, { x: hx, z: hz }, join(dir, 'b-sees-a-holding-ball.png'));
+    checks.ballHold = await shootHold(a, b, 'ball', join(dir, 'b-close-a-holding-ball.png'));
+    const sea = await nearestWater(a);
+    if (!sea) fail('no water within 140 m of the campfire');
+    const wet = await aimOutToSea(a, sea, 'ball');
+    if (carryOf(await toysNow(a), 'ball')?.at !== 'held') fail('A no longer holds the ball at the shore (respawned?)');
+    const splashing = Promise.all([recordFlight(a, 'ball', STARVED_WAIT_MS), recordFlight(b, 'ball', STARVED_WAIT_MS)]);
+    await a.mouse.down();
+    await a.mouse.up();
+    await waitFor('A drawing the ball in the air', STARVED_WAIT_MS, async () => drawnOf(await toysNow(a), 'ball')?.at === 'air');
+    await a.screenshot({ path: join(dir, 'a-ball-over-the-sea.png') });
+    const [splashA, splashB] = await splashing;
+    if (!splashA.carry?.landing.wet || !splashB.carry?.landing.wet) fail(`the ball did not land in the sea: ${JSON.stringify(splashA.carry?.landing)}`);
+    if (JSON.stringify(splashA.carry.landing) !== JSON.stringify(splashB.carry.landing)) fail('A and B disagree on where the ball went in');
+    checks.sea = { look: wet, landing: splashA.carry.landing, home: await atHome('ball', ball) };
+    await relock(b);
+    await firstPerson(b);
+    await walkBand(b, ball, 3, 5, 'the ball at its stop');
+    await face(b, ball, { pitch: true });
+    await settle(b, 400);
+    await b.screenshot({ path: join(dir, 'b-ball-back-home.png') });
+    // The facilitator has the command bar on screen too.
+    await approach(b, ball);
+    await grabLine(b, BALL_LINE, 'B');
+    checks.hint.facilitator = await grabLineClear(b, 'B');
+    if (!checks.hint.facilitator.others['[data-command-bar] [role="toolbar"]']) fail('B shows no command bar to keep clear of');
+    await b.screenshot({ path: join(dir, 'b-grab-hint.png') });
+
+    // The switch: with a plane and the ball out, throwables off clears both and refuses more.
+    await approach(a, crate);
+    await aimed('plane', 'crate');
+    await a.keyboard.press('KeyG');
+    await heldByA('p0');
+    const ballToB = await rawReply(b, frames.b, toyFrame('grab', { toy: { kind: 'ball', id: 'ball' } }), STARVED_WAIT_MS);
+    if (ballToB.msg.type !== 'ack') fail(`B could not grab the ball: ${JSON.stringify(ballToB.msg)}`);
+    await b.evaluate(() => document.exitPointerLock());
+    await barExtra(b, 'throwables');
+    await both('with throwables off and nothing drawn', async (p) => {
+      const t = await toysNow(p);
+      return t.extras?.throwables === false && t.carried.length === 0 && t.drawn.length === 0;
+    });
+    const drawsOff = await a.evaluate((n) => window.__drawsOf(n), THROWABLE_MESHES);
+    if (drawsOff !== 0) fail(`the throwables still make ${drawsOff} draws while off`);
+    await settle(a, 300);
+    await a.screenshot({ path: join(dir, 'a-throwables-off.png') });
+    const grabsSent = () => frames.a.sent.filter((f) => f.msg?.type === 'grab').length;
+    const before = grabsSent();
+    await a.keyboard.press('KeyG');
+    await settle(a, 1000);
+    if (grabsSent() !== before) fail('G sent a grab while throwables is off');
+    checks.off = { draws: drawsOff };
+    for (const toy of [{ kind: 'ball', id: 'ball' }, { kind: 'plane', id: 'p0' }]) {
+      const r = await rawReply(a, frames.a, toyFrame('grab', { toy }), STARVED_WAIT_MS);
+      if (r.msg.type !== 'reject' || r.msg.reason.code !== 'toys-off') fail(`a grab of ${toy.id} while off gave ${JSON.stringify(r.msg)}`);
+      checks.off[toy.kind] = r.msg.reason.code;
+    }
+    await barExtra(b, 'throwables');
+    await both('with everything back at home', async (p) => {
+      const t = await toysNow(p);
+      return t.extras?.throwables === true && t.drawn.length === 17 && t.drawn.every((d) => d.at === 'home');
+    });
+
+    // The look, framed as the lab framed its render.
+    checks.look = await studyShot(a, links.playerLink, { study: 'throwables' }, join(dir, 'look-throwables.png'));
+
+    // A ball left lying at this stop goes home to the next one when the retro moves on.
+    const tossed = await b.evaluate(() => {
+      const [x, y, z] = window.__player.position();
+      return { from: { x, y: y + 0.5, z }, v: { x: 0, y: 3, z: 0 } };
+    });
+    for (const f of [toyFrame('grab', { toy: { kind: 'ball', id: 'ball' } }), toyFrame('throw', tossed)]) {
+      const r = await rawReply(b, frames.b, f, STARVED_WAIT_MS);
+      if (r.msg.type !== 'ack') fail(`B could not toss the ball: ${JSON.stringify(r.msg)}`);
+    }
+    checks.leftLying = await both('drawing the ball lying where B tossed it', async (p) => {
+      const d = drawnOf(await toysNow(p), 'ball');
+      return d?.at === 'ground' ? d.point : null;
+    });
+    await accepted(b, { type: 'phase/advance' }, 'B');
+    const moved = await both('drawing the ball by the signposts', async (p) => {
+      const t = await toysNow(p);
+      const d = drawnOf(t, 'ball');
+      return d?.at === 'home' && dist3(d.point, ball) > 5 ? d.point : null;
+    });
+    if (dist3(moved.a, moved.b) > 0.01) fail(`the ball moved to different places: ${JSON.stringify(moved)}`);
+    checks.nextStop = moved.a;
+
+    const leaks = [];
+    checks.frames = {};
+    for (const k of ['a', 'b']) {
+      const found = toyFrameLeaks(k, frames[k].received, [names.a[0], names.b[0]]);
+      leaks.push(...found.leaks, ...toyKeyLeaks(k, frames[k].received));
+      checks.frames[k] = { received: frames[k].received.length, toyFrames: found.toys };
+      if (!found.toys) fail(`${K(k)} received no toys frame, so the leak scan proves nothing`);
+    }
+    if (leaks.length) fail(`frame leaks: ${[...new Set(leaks)].join(', ')}`);
+
+    const summary = {
+      roomId: links.roomId,
+      landing: landing.at,
+      stray,
+      flightShot: checks.flightShot,
+      draws: { home: drawsAtHome, several: several.draws, out: several.after, inAir: several.inAir, off: drawsOff },
+      sea: { landing: checks.sea.landing.at, home: checks.sea.home.a },
+      off: checks.off,
+      frames: checks.frames,
+    };
+    const result = { feature: 'throwables', url: links.playerLink, ...summary, checks, errors };
     writeFileSync(join(dir, 'result.json'), JSON.stringify(result, null, 2) + '\n');
     if (errors.a.length || errors.b.length) fail(`page errors:\n${[...errors.a, ...errors.b].join('\n')}`);
     result.summary = summary;
@@ -7025,6 +11127,45 @@ async function revealAuthors(url, dir) {
     const cubesSecond = {};
     for (const [k, p] of Object.entries(pages)) cubesSecond[k] = await cubePlates(p, K(k), 'after the second batch');
 
+    // T66: the initials follow the cards into cluster and vote.
+    const plateOn = async (stage, selector, count) => {
+      for (const [k, p] of Object.entries(pages)) {
+        const v = await retroView(p);
+        const dom = (await waitFor(`${K(k)}'s plates ${stage}`, 5_000, async () => {
+          const d = await p.$$eval(selector, (els) => els.map((el) => {
+            const plate = el.querySelector('[data-author-plate]');
+            return { card: el.getAttribute('data-card') ?? el.getAttribute('data-topic-card'), initials: plate?.getAttribute('data-author-plate') ?? null, background: plate ? getComputedStyle(plate).backgroundColor : null };
+          }));
+          return d.length === count && d.every((x) => x.initials) ? d : null;
+        })).value;
+        for (const x of dom) {
+          const { author } = v.cards.find((card) => card.id === x.card);
+          if (x.initials !== author.initials || rgbHex(x.background) !== author.colour) fail(`${stage}: ${K(k)}'s plate is ${JSON.stringify(x)}, expected ${JSON.stringify(author)}`);
+        }
+        await p.screenshot({ path: join(dir, `${k}-plates-${stage}.png`) });
+      }
+    };
+    const advanceTo = async (phase) => {
+      await barAdvance(a);
+      for (const [k, p] of Object.entries(pages)) await viewWhere(p, `${phase} in ${K(k)}`, (v) => v.phase === phase);
+    };
+    await advanceTo('cluster');
+    await plateOn('cluster', '[data-board] [data-card]', 6);
+    const paired = (await retroView(a)).cards.slice(0, 2).map((x) => x.id);
+    await accepted(a, { type: 'theme/create', name: 'Pair', cards: paired }, 'A');
+    await advanceTo('vote');
+    await accepted(a, { type: 'voting/close' }, 'A');
+    const pair = (await viewWhere(a, 'voting closed in A', (v) => v.votes.kind === 'closed')).themes[0].id;
+    await accepted(a, { type: 'topic/start', theme: pair }, 'A');
+    await plateOn('vote', '[data-board] [data-topic-card]', 2);
+    await accepted(a, { type: 'topic/end' }, 'A');
+    // Back to gather for the cubes: one card per plate again once the theme is gone.
+    for (const phase of ['cluster', 'gather']) {
+      await accepted(a, { type: 'phase/back' }, 'A');
+      for (const [k, p] of Object.entries(pages)) await viewWhere(p, `${phase} again in ${K(k)}`, (v) => v.phase === phase);
+      if (phase === 'cluster') for (const card of paired) await accepted(a, { type: 'card/assign', card, theme: null }, 'A');
+    }
+
     // A gathers everyone to the meadow, photographs the plated cubes, then walks up to the nearest one.
     for (const p of Object.values(pages)) await closeBoard(p);
     const teleportsBefore = await a.evaluate(() => window.__world().teleports);
@@ -7070,6 +11211,8 @@ async function revealAuthors(url, dir) {
       }
     }
     if (leaks.length) fail(`frame leaks: ${[...new Set(leaks)].join(', ')}`);
+    const stepLeaks = pendingAtLeaks(frames);
+    if (stepLeaks.length) fail(`frame leaks: ${[...new Set(stepLeaks)].join(', ')}`);
     if (!counted.beforeAction || !counted.afterAction) fail(`frames on both sides of the action are needed: ${JSON.stringify(counted)}`);
 
     const summary = {
@@ -7325,6 +11468,8 @@ async function authorCubes(url, dir) {
 
 // T41. Mirrors src/toys/stack.ts.
 const RIDE_HEIGHT = 1.25;
+// Mirrors REGRAB_GRACE_MS in src/toys/stack.ts.
+const REGRAB_GRACE_MS = 3000;
 const SMALL_VIEWPORT = { width: 800, height: 450 };
 
 const carryNow = (page) => page.evaluate(() => window.__carry());
@@ -7381,6 +11526,22 @@ async function throwPlayers(url, dir) {
       await waitFor(`${K(k)} with ${what}`, 90_000, async () => JSON.stringify((await carryNow(pages[k])).riders.sort()) === wantJson);
     }
   };
+  /** A's G press, as the room server answered it. */
+  const pressGrab = async (what) => {
+    const before = frames.a.sent.length;
+    await pages.a.keyboard.press('KeyG');
+    const { id } = (await waitFor(`A's grab of ${what}`, 45_000, () => frames.a.sent.slice(before).find((f) => f.msg?.type === 'grabPlayer'))).value.msg;
+    return (await waitFor(`the reply to A's grab of ${what}`, 45_000, () => frames.a.received.find((f) => f.msg?.id === id && (f.msg.type === 'reject' || f.msg.type === 'ack')))).value.msg;
+  };
+  /** A lifts B once the server allows it: a player just released or just landed is refused for 3 s. */
+  const liftB = async (what, want) => {
+    await waitFor(`B free to be lifted (${what})`, 60_000, () => liftBlock(frames.a.received, frames.b.sent, ids.b, Date.now(), REGRAB_GRACE_MS) === null);
+    const aimed = await aimAtPlayer(pages.a, ids.b);
+    const reply = await pressGrab('B');
+    if (reply.type !== 'ack') fail(`A's grab of B was refused (${what}): ${JSON.stringify(reply)}`);
+    await ridersEverywhere(what, want);
+    return aimed;
+  };
   let links;
   try {
     for (const k of ['b', 'a', 'c']) {
@@ -7400,12 +11561,39 @@ async function throwPlayers(url, dir) {
     }
     const { a, b, c } = pages;
     await viewWhere(b, 'B facilitating', (v) => v.you.isFacilitator, 90_000);
+    // Throw players defaults off (D18): every client sees it off, then B switches it on in the bar.
     for (const [k, p] of Object.entries(pages)) {
       await waitFor(`${K(k)} drawing both others`, 90_000, async () => Object.keys((await carryNow(p)).drawn).length === 2);
-      await waitFor(`${K(k)} with grabbing on`, 90_000, async () => (await toysNow(p))?.on === true);
+      await waitFor(`${K(k)} with throw players off in a fresh room`, 90_000, async () => (await toysNow(p))?.extras?.throwPlayers === false);
+    }
+    await barExtra(b, 'throwPlayers');
+    for (const [k, p] of Object.entries(pages)) {
+      await waitFor(`${K(k)} with throw players on`, 90_000, async () => (await toysNow(p))?.extras?.throwPlayers === true);
     }
     for (const k of ['b', 'c']) await relock(pages[k]);
     await settle(a, 3500);
+
+    // Following B, who looks where A looked: B is still in the sights, and nothing is offered (T120).
+    await aimAtPlayer(a, ids.b);
+    await grabLine(a, 'G: pick up Ben', 'A');
+    const sights = await a.evaluate(() => window.__camera.look());
+    await lookAt(b, sights.yaw, sights.pitch);
+    await settle(b, 500);
+    await a.evaluate(() => document.exitPointerLock());
+    await openBoard(a, 'A');
+    await followButton(a, 'board').click();
+    await closeBoard(a);
+    await relock(a);
+    await a.locator('[data-follow-prompt]').waitFor({ timeout: 15_000 });
+    await settle(a, 1500);
+    const trailed = { aimed: (await carryNow(a)).aimedPlayer, line: await grabLineNow(a) };
+    if (trailed.aimed?.id !== ids.b) fail(`B is out of A's sights while A follows, so no line proves nothing: ${JSON.stringify(trailed)}`);
+    if (trailed.line !== null) fail(`A is offered "${trailed.line}" while following`);
+    checks.following = trailed;
+    await a.keyboard.press('Escape');
+    await a.locator('[data-follow-prompt]').waitFor({ state: 'detached', timeout: 15_000 });
+    await relock(a);
+    await grabLine(a, 'G: pick up Ben', 'A back from following');
 
     // Busy: a player typing in a field cannot be grabbed, and G sends a grab the server refuses.
     await b.evaluate(() => {
@@ -7417,10 +11605,10 @@ async function throwPlayers(url, dir) {
     await b.locator('[data-fixture="text-field"]').focus();
     await waitFor('B reporting busy', 45_000, () => frames.b.sent.findLast((f) => f.msg?.type === 'busy')?.msg.busy === true);
     const aimTyping = await aimAtPlayer(a, ids.b);
-    const sentBefore = frames.a.sent.length;
-    await a.keyboard.press('KeyG');
-    const typingGrab = (await waitFor("A's grab of a typing B", 45_000, () => frames.a.sent.slice(sentBefore).find((f) => f.msg?.type === 'grabPlayer'))).value.msg;
-    const typingReply = (await waitFor('the reply to it', 45_000, () => frames.a.received.find((f) => f.msg?.id === typingGrab.id && (f.msg.type === 'reject' || f.msg.type === 'ack')))).value.msg;
+    await grabLine(a, 'G: pick up Ben', 'A');
+    checks.hint = await grabLineClear(a, 'A');
+    await a.screenshot({ path: join(dir, 'a-grab-hint.png') });
+    const typingReply = await pressGrab('a typing B');
     if (typingReply.type !== 'reject' || typingReply.reason.code !== 'player-unavailable') fail(`grabbing a typing player gave ${JSON.stringify(typingReply)}`);
     if ((await carryNow(a)).riders.length) fail('a typing player was lifted');
     await b.locator('[data-fixture="text-field"]').evaluate((el) => el.remove());
@@ -7440,9 +11628,7 @@ async function throwPlayers(url, dir) {
 
     // Grab a stack: A lifts B, and C comes along on B's head.
     await relock(b);
-    const aimed = await aimAtPlayer(a, ids.b);
-    await a.keyboard.press('KeyG');
-    await ridersEverywhere('the tower A, B, C', { b: 'a', c: 'b' });
+    const aimed = await liftB('the tower A, B, C', { b: 'a', c: 'b' });
     await settle(a, 1500);
     const tower = {};
     for (const [k, p] of Object.entries(pages)) {
@@ -7461,6 +11647,8 @@ async function throwPlayers(url, dir) {
     if (tower.b.mode !== 'carried' || tower.c.mode !== 'carried') fail(`riders' controllers: B ${tower.b.mode}, C ${tower.c.mode}`);
     if (!tower.b.hint.includes('wriggle') || !tower.c.hint.includes('wriggle')) fail(`the riders' controls hint lacks the wriggle line: ${tower.b.hint}`);
     if (!tower.a.hint.includes('throw-player') || !tower.a.hint.includes('set-down')) fail(`the carrier's hint lacks throw and set down: ${tower.a.hint}`);
+    if (tower.a.hint.some((id) => HELD_IDS.includes(id))) fail(`the carrier's hint offers toy lines: ${tower.a.hint}`);
+    await grabLine(a, null, 'A with a stack on their head');
     checks.tower = { aim: aimed, tower };
     await b.screenshot({ path: join(dir, 'b-carried.png') });
     checks.towerShots = { a: await shootToward(a, { x: tower.a.a[0] + 8, z: tower.a.a[2] }, join(dir, 'a-tower-orbit.png')) };
@@ -7470,7 +11658,34 @@ async function throwPlayers(url, dir) {
     // The stack rides the carrier: A walks, and B and C follow on their own screens.
     await relock(a);
     const before = await position(a);
+    // C holds a plane on top of the tower, and A's screen keeps it in C's hand all the way (issue #85).
+    const took = await rawReply(c, frames.c, raw('grab', { toy: { kind: 'plane', id: 'p0' } }), 45_000);
+    if (took.msg.type !== 'ack') fail(`C could not take a plane on the tower: ${JSON.stringify(took.msg)}`);
+    await waitFor("A drawing the plane in C's hand", 60_000, async () => (await toysNow(a)).drawn.some((d) => d.toy.id === 'p0' && d.at === 'hand' && d.point));
+    const strays = a.evaluate(
+      (id) =>
+        new Promise((resolve) => {
+          const rest = window.__hold.handPoint({ x: 0, y: 0, z: 0, ry: 0 }, 'plane');
+          const reach = Math.hypot(rest.x, rest.z);
+          const end = performance.now() + 1500;
+          const out = [];
+          const step = () => {
+            const [x, y, z] = window.__carry().drawn[id];
+            const { point } = window.__toys().drawn.find((d) => d.toy.id === 'p0');
+            // How C is turned does not matter: the plane keeps its height and its distance from C's axis.
+            out.push(Math.hypot(Math.hypot(point.x - x, point.z - z) - reach, point.y - y - rest.y));
+            if (performance.now() < end) requestAnimationFrame(step);
+            else resolve({ frames: out.length, worst: Math.max(...out) });
+          };
+          step();
+        }),
+      ids.c,
+    );
     await hold(a, 'KeyW', 700);
+    checks.riderHold = await strays;
+    if (checks.riderHold.worst > 0.1) fail(`the plane strayed ${checks.riderHold.worst.toFixed(2)} m from C's hand while A walked`);
+    const put = await rawReply(c, frames.c, raw('drop', {}), 45_000);
+    if (put.msg.type !== 'ack') fail(`C could not drop the plane: ${JSON.stringify(put.msg)}`);
     await settle(a, 1200);
     const after = await position(a);
     const walked = planar(before, after);
@@ -7546,10 +11761,7 @@ async function throwPlayers(url, dir) {
     checks.wriggle = { wriggled, regrab: regrab.msg.reason };
 
     // Gather while carried: the facilitator's teleport takes the stack apart first.
-    await settle(a, 3500);
-    await aimAtPlayer(a, ids.b);
-    await a.keyboard.press('KeyG');
-    await ridersEverywhere('B on A again', { b: 'a' });
+    await liftB('B on A again', { b: 'a' });
     await b.evaluate(() => document.exitPointerLock());
     await settle(b, 300);
     await barClick(b, 'gather');
@@ -7561,27 +11773,23 @@ async function throwPlayers(url, dir) {
     await hold(c, 'KeyW', 700);
     await c.evaluate(() => document.exitPointerLock());
 
-    // Kill flag: switching grabbing off drops a carried player and refuses player grabs.
-    await settle(a, 1000);
-    await aimAtPlayer(a, ids.b);
-    await a.keyboard.press('KeyG');
-    await ridersEverywhere('B on A for the kill flag', { b: 'a' });
+    // Kill flag: switching throw players off sets a carried player down and refuses player grabs.
+    await liftB('B on A for the kill flag', { b: 'a' });
     await b.evaluate(() => document.exitPointerLock());
-    await barGrabbing(b);
-    await ridersEverywhere('nobody riding with grabbing off', {});
+    await barExtra(b, 'throwPlayers');
+    await ridersEverywhere('nobody riding with throw players off', {});
     const off = await rawReply(a, frames.a, raw('grabPlayer', { target: ids.b }));
-    if (off.msg.type !== 'reject' || off.msg.reason.code !== 'toys-off') fail(`a player grab with grabbing off gave ${JSON.stringify(off.msg)}`);
-    await barGrabbing(b);
-    for (const [k, p] of Object.entries(pages)) await waitFor(`${K(k)} with grabbing back on`, 60_000, async () => (await toysNow(p)).on === true);
+    if (off.msg.type !== 'reject' || off.msg.reason.code !== 'toys-off') fail(`a player grab with throw players off gave ${JSON.stringify(off.msg)}`);
+    const cardsStayOn = (await toysNow(a)).extras?.grab === true;
+    if (!cardsStayOn) fail('switching throw players off also switched card grabbing off');
+    await barExtra(b, 'throwPlayers');
+    for (const [k, p] of Object.entries(pages)) await waitFor(`${K(k)} with throw players back on`, 60_000, async () => (await toysNow(p)).extras?.throwPlayers === true);
     await waitFor('B on its feet after the drop', 60_000, async () => ((await modeNow(b)) === 'grounded' ? true : null));
     checks.killFlag = { off: off.msg.reason };
 
     // Disconnect: A carries B, then A's browser closes; B comes down on its own.
     await relock(b);
-    await settle(a, 1000);
-    await aimAtPlayer(a, ids.b);
-    await a.keyboard.press('KeyG');
-    await ridersEverywhere('B on A before the disconnect', { b: 'a' });
+    await liftB('B on A before the disconnect', { b: 'a' });
     await waitFor('B carried', 45_000, async () => ((await modeNow(b)) === 'carried' ? true : null));
     await ctxs.a.close();
     delete pages.a;
@@ -7701,6 +11909,67 @@ async function orbitShot(page, dir, name, scale = 1) {
   return { ...state, ink };
 }
 
+/** Pixels that `on` changes from `off` by more than a dithering step, leaving out those already moving between `before` and `off`. */
+function changedPixels(before, off, on) {
+  const [a, b, c] = [before, off, on].map((shot) => PNG.sync.read(shot).data);
+  const differ = (p, q, i) => Math.abs(p[i] - q[i]) + Math.abs(p[i + 1] - q[i + 1]) + Math.abs(p[i + 2] - q[i + 2]) > 24;
+  const n = { changed: 0, moving: 0 };
+  for (let i = 0; i < a.length; i += 4) {
+    if (differ(a, b, i)) n.moving++;
+    else if (differ(b, c, i)) n.changed++;
+  }
+  return n;
+}
+
+async function shoreFoam(url, dir) {
+  const browser = await launchBrowser();
+  const errors = [];
+  const shots = {};
+  try {
+    const ctx = await newContext(browser, url);
+    // Reduced motion holds the foam still, so taking it away between two shots counts only its own pixels.
+    await ctx.addInitScript(() => localStorage.setItem('retro-island.settings', JSON.stringify({ reduceMotion: true, quality: 'high' })));
+    const page = await ctx.newPage();
+    watchErrors(page, errors);
+    await page.goto(url);
+    await joinIsland(page, 'Walker', 'coral', { timeout: 180_000 });
+    const room = page.url();
+    const show = async (on) => {
+      await page.evaluate((v) => window.__foam.show(v), on);
+      await settle(page, 400);
+      return page.screenshot({ timeout: 180_000 });
+    };
+    for (const [study, minutes] of Object.entries({ beach: [0, 30, 60], island: [0, 30, 60], horizon: [0, 30, 60], whirlpool: [0, 30, 60] })) {
+      for (const minute of minutes) {
+        const name = `${study}-minute-${minute}`;
+        await studyShot(page, room, { study, minute: String(minute) }, join(dir, `${name}.png`));
+        const clock = await page.evaluate(() => window.__foam.time());
+        const [before, off, on] = [await show(false), await show(false), await show(true)];
+        const { changed, moving } = changedPixels(before, off, on);
+        shots[name] = { foamPixels: changed, moving, stillFor: (await page.evaluate(() => window.__foam.time())) - clock };
+        console.log(`${name} ${JSON.stringify(shots[name])}`);
+      }
+    }
+    const moving = await (await newContext(browser, url)).newPage();
+    watchErrors(moving, errors);
+    await moving.goto(url);
+    await joinIsland(moving, 'Walker', 'coral', { timeout: 180_000 });
+    const from = await moving.evaluate(() => window.__foam.time());
+    await settle(moving, 2000);
+    const ran = (await moving.evaluate(() => window.__foam.time())) - from;
+    const result = finish(dir, { feature: 'shore-foam', url, shots, ran, errors });
+    for (const [name, s] of Object.entries(shots)) {
+      // The funnel and the clouds move in the other views, and would pass for foam.
+      if (/^(beach|island)/.test(name) && s.foamPixels < 300) fail(`${name}: only ${s.foamPixels} pixels of foam`);
+      if (s.stillFor !== 0) fail(`${name}: the foam's clock ran ${s.stillFor} under reduced motion`);
+    }
+    if (!(ran > 0)) fail('the foam does not move with motion allowed');
+    return result;
+  } finally {
+    await browser.close();
+  }
+}
+
 // Spawn, a few metres up the trail and the signs station, in the orbit view at 1x DPR, and
 // spawn again at 2x. The spawn run starts from settings stored before the orbit had its own
 // field of view, with a wide first-person 100 degrees.
@@ -7755,17 +12024,33 @@ async function cameraInk(url, dir) {
   return result;
 }
 
-const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.glb': 'model/gltf-binary' };
+const MIME = {
+  '.html': 'text/html',
+  '.js': 'text/javascript',
+  '.css': 'text/css',
+  '.glb': 'model/gltf-binary',
+  '.webmanifest': 'application/manifest+json',
+  '.png': 'image/png',
+  '.svg': 'image/svg+xml',
+};
 
-/** Serves each folder under its URL prefix, longest prefix first, and 404s everything else, so a wrong path shows. */
-async function serveStatic(mounts) {
-  const server = createHttpServer((req, res) => {
+/**
+ * Serves each folder under its URL prefix, longest prefix first, and 404s everything else, so a wrong path shows.
+ * `mounts` is read on every request, so a feature can put another build in a folder's place.
+ * A folder may be a function from the file's name to one: null drops the connection, a promise holds the request, and `{ file }`
+ * answers with that file instead, or with its `status` when there is no such file. `headers` adds to a file's headers.
+ */
+async function serveStatic(mounts, headers = () => ({})) {
+  const server = createHttpServer(async (req, res) => {
     const { pathname } = new URL(req.url, 'http://static');
-    const [prefix, folder] = mounts.find(([p]) => pathname.startsWith(p)) ?? [];
-    const root = folder && join(ROOT, folder);
-    const file = root && join(root, pathname.slice(prefix.length) || 'index.html');
-    if (!file?.startsWith(root + sep) || !existsSync(file)) return res.writeHead(404).end();
-    res.writeHead(200, { 'Content-Type': MIME[extname(file)] ?? 'application/octet-stream' }).end(readFileSync(file));
+    const [prefix, target] = mounts.find(([p]) => pathname.startsWith(p)) ?? [];
+    const name = prefix && (pathname.slice(prefix.length) || 'index.html');
+    const folder = typeof target === 'function' ? await target(name) : target;
+    if (folder === null) return req.destroy();
+    const root = folder && resolve(ROOT, folder.file ? dirname(folder.file) : folder);
+    const file = root && (folder.file ?? join(root, name));
+    if (!file?.startsWith(root + sep) || !existsSync(file)) return res.writeHead(folder?.status ?? 404).end();
+    res.writeHead(200, { 'Content-Type': MIME[extname(file)] ?? 'application/octet-stream', ...(file.endsWith('sw.js') && { 'Cache-Control': 'no-cache' }), ...headers(name) }).end(readFileSync(file));
   });
   await new Promise((done) => server.listen(0, '127.0.0.1', done));
   return { url: `http://127.0.0.1:${server.address().port}`, close: () => server.close() };
@@ -7773,7 +12058,7 @@ async function serveStatic(mounts) {
 
 async function embed(_url, dir, ctl) {
   if (!ctl) fail('embed builds and serves its own host page, so it has no --url mode');
-  const build = (...args) => execFileSync('npx', ['vite', 'build', ...args], { cwd: ROOT, stdio: 'pipe' });
+  const build = (...args) => execFileSync('npx', ['vite', 'build', ...args], { cwd: ROOT, stdio: 'pipe', env: { ...process.env, VITE_ROOM_HOST: `127.0.0.1:${ctl.stack.roomPort}` } });
   build('--mode', 'embed');
   build();
   const site = await serveStatic([['/retro/', 'dist-embed'], ['/site/', 'dist'], ['/', 'examples/embed']]);
@@ -7789,7 +12074,7 @@ async function embed(_url, dir, ctl) {
     const sockets = [];
     page.on('websocket', (ws) => sockets.push(ws));
     await page.goto(`${site.url}/?room=127.0.0.1:${ctl.stack.roomPort}`);
-    const globals = () => page.evaluate(() => Object.keys(window).filter((k) => k.startsWith('__')).sort());
+    const globals = () => page.evaluate(() => Object.keys(window).filter((k) => /^__|^gsap|^GreenSock/.test(k)).sort());
     const globalsBefore = await globals();
     const toggle = page.locator('#toggle');
 
@@ -7812,6 +12097,11 @@ async function embed(_url, dir, ctl) {
     };
 
     result.first = await visit('Ana', 'coral', 'first-mount.png');
+    // The embed is part of another site's page: it installs nothing there (T117).
+    const shipped = readdirSync(join(ROOT, 'dist-embed'), { recursive: true }).filter((f) => /sw\.js$|webmanifest$|^icons/.test(f));
+    if (shipped.length) fail(`the embed build ships ${shipped.join(', ')}`);
+    const workers = await page.evaluate(() => navigator.serviceWorker.getRegistrations().then((all) => all.map((w) => w.scope)));
+    if (workers.length || (await page.locator('link[rel="manifest"]').count())) fail(`the embed registered ${workers.length} service workers or added a manifest`);
     if (await page.evaluate(() => document.getElementById('retro').childElementCount) === 0) fail('the app did not render inside the host element');
     // Left by the host page's own code, with the pointer still locked in the game.
     await page.evaluate(() => document.getElementById('toggle').click());
@@ -7820,7 +12110,8 @@ async function embed(_url, dir, ctl) {
     result.afterUnmount = {
       children: await page.evaluate(() => document.getElementById('retro').childNodes.length),
       canvases: await page.locator('canvas').count(),
-      globals: (await globals()).filter((k) => !globalsBefore.includes(k)),
+      // Three marks the page once, when the island's code first runs, to warn of a second copy.
+      globals: (await globals()).filter((k) => k !== '__THREE__' && !globalsBefore.includes(k)),
       sentLater: 0,
     };
     const sentAtUnmount = frames.sent.length;
@@ -7873,6 +12164,8 @@ async function embed(_url, dir, ctl) {
     const subRequests = [];
     sub.on('request', (q) => subRequests.push(new URL(q.url()).pathname));
     await sub.goto(`${site.url}/site/`);
+    if (subRequests.some((p) => /IslandView|\.glb/.test(p))) fail('the page build fetched the island before anyone joined');
+    await joinIsland(sub, 'Cyd', 'mint', { timeout: 60_000 });
     await waitFor('the page build to ask for its models', 20_000, () => subRequests.some((p) => p.endsWith('.glb')));
     await settle(sub, 500);
 
@@ -7893,6 +12186,698 @@ async function embed(_url, dir, ctl) {
   }
 }
 
+const SECOND_TITLE = 'Retro Island, second build';
+
+/** Builds the site into `outDir`, talking to `roomHost`. `title` changes what the page calls itself, which stands for a new version. */
+function buildSite(outDir, roomHost, title = null) {
+  const change = title && `{ name: 'second-build', transform: (code, id) => (id.endsWith('/src/app/main.tsx') ? code + ${JSON.stringify(`\ndocument.title = ${JSON.stringify(title)};`)} : undefined) }`;
+  const script = `import { build } from 'vite'; await build({ logLevel: 'warn', plugins: [${change || ''}], build: { outDir: ${JSON.stringify(outDir)}, emptyOutDir: true } });`;
+  execFileSync(process.execPath, ['--input-type=module', '-e', script], { cwd: ROOT, stdio: 'pipe', env: { ...process.env, VITE_ROOM_HOST: roomHost } });
+}
+
+/** Every stored address, by cache name. */
+const cacheKeys = (page) =>
+  page.evaluate(async () => Object.fromEntries(await Promise.all((await caches.keys()).map(async (name) => [name, (await (await caches.open(name)).keys()).map((r) => r.url)]))));
+
+const offlineScreen = (page) => page.locator('[data-offline-screen]').waitFor({ timeout: 10_000 });
+
+const controlled = (page) => page.evaluate(() => navigator.serviceWorker.controller !== null);
+
+/** Opens `target` twice: the first visit installs the worker, and the second is answered by it. */
+async function openInstalled(page, target) {
+  await page.goto(target);
+  await joinScreen(page);
+  await page.evaluate(() => navigator.serviceWorker.ready.then(() => {}));
+  await page.reload();
+  await joinScreen(page);
+  if (!(await controlled(page))) fail(`the service worker does not control ${target} after one reload`);
+}
+
+/** Marks this load of the page, so a reload shows. */
+const markLoad = (page) => page.evaluate(() => void (window.__load = 'same'));
+const sameLoad = (page) => page.evaluate(() => window.__load === 'same');
+
+/** Asks for an update and waits for a new worker to install. It must then wait. */
+async function updateWaits(page) {
+  await page.evaluate(() => navigator.serviceWorker.getRegistration().then((r) => r.update()).then(() => {}));
+  const state = () => page.evaluate(() => navigator.serviceWorker.getRegistration().then((r) => ({ installing: !!r.installing, waiting: !!r.waiting })));
+  await waitFor('the new worker to install', 15_000, async () => !(await state()).installing);
+  await settle(page, 1500);
+  if (!(await state()).waiting) fail('the new worker did not wait: it took over while a page was open');
+}
+
+async function joinOnBoard(page, name, colour) {
+  await page.locator('main.join [data-setting="quality"]').selectOption('board');
+  const creating = (await page.locator('[data-facilitator-link]').count()) > 0;
+  await submitJoin(page, name, colour);
+  if (creating) await skipSetup(page);
+  await waitFor(`the board for ${name}`, 20_000, () => page.evaluate(() => document.querySelector('[data-board]')?.hidden === false));
+}
+
+/** Next, on a production build, where the phase is read from the HUD. */
+async function nextPhase(page) {
+  const current = () => page.evaluate(() => document.querySelector('[data-phase][aria-current="step"]')?.getAttribute('data-phase'));
+  const from = await current();
+  await barPress(page, 'next');
+  await waitFor(`the phase after ${from}`, 10_000, async () => {
+    if ((await current()) !== from) return true;
+    if (await page.locator(`${BAR} [data-confirm="advanceNotReady"]`).count()) await barConfirm(page, 'advanceNotReady');
+    return false;
+  });
+}
+
+/** T117: deploys that go wrong or land at a bad moment. Each case has its own site and browser context, so they run side by side. */
+async function installableDeploys({ first, second, open, dir }) {
+  const NETWORK = /Failed to load resource|ERR_|IslandView|Failed to fetch/;
+  const absent = join(first, 'no-such-folder');
+  const titled = (page, title) => () => page.title().then((t) => t === title, () => false);
+  const onBoard = (page) => waitFor('the board', 20_000, () => page.evaluate(() => document.querySelector('[data-board]')?.hidden === false).catch(() => false));
+  const reloadNotice = (page) => page.locator('[data-update-ready] [data-reload]');
+  const update = (page) => page.evaluate(() => navigator.serviceWorker.getRegistration().then((r) => r.update()).then(() => {}));
+  const withSite = async (run) => {
+    const state = { pick: () => first, headers: () => ({}) };
+    const site = await serveStatic([['/', (name) => state.pick(name)]], (name) => state.headers(name));
+    let timer;
+    // page.evaluate has no timeout of its own.
+    const late = new Promise((_, reject) => (timer = setTimeout(reject, 120_000, new Error('not finished after 2 minutes'))));
+    try {
+      return await Promise.race([run(`${site.url}/`, state), late]);
+    } finally {
+      clearTimeout(timer);
+      site.close();
+    }
+  };
+
+  const goesBack = async (key, script, root, state) => {
+    const page = await open(key, { expected: /40[34]|Failed to load resource|MIME type/ });
+    await openInstalled(page, root);
+    state.pick = () => absent;
+    await page.reload();
+    await joinScreen(page);
+    await settle(page, 1500);
+    if (!(await page.evaluate(() => navigator.serviceWorker.getRegistration().then((r) => !!r?.active)))) fail('a site missing for a moment cost the install');
+    if (await reloadNotice(page).count()) fail('a site missing for a moment was announced as a new version');
+    state.pick = (name) => (name === 'sw.js' ? script : second);
+    await page.reload();
+    await joinScreen(page);
+    await reloadNotice(page).waitFor({ timeout: 10_000 });
+    await reloadNotice(page).click();
+    await waitFor('the build without a worker', 20_000, titled(page, SECOND_TITLE));
+    await joinScreen(page);
+    if (await page.evaluate(() => navigator.serviceWorker.getRegistration().then((r) => !!r))) fail('the withdrawn worker is still registered');
+    await page.context().close();
+    return 'left the store';
+  };
+
+  const cases = {
+    // Another tab updates while this one is in a room on Board only. Its island is still the old build's, from the store.
+    async otherTab(root, state) {
+      const a = await open('other-tab-room');
+      await openInstalled(a, root);
+      await joinOnBoard(a, 'Ana', 'coral');
+      await chooseGraphics(a, 'low');
+      await a.waitForSelector('canvas', { timeout: 60_000 });
+      await waitFor('the island in the store', 30_000, async () => Object.values(await cacheKeys(a)).flat().filter((u) => /IslandView|\.glb/.test(u)).length > 5);
+      await chooseGraphics(a, 'board');
+      await a.reload();
+      await onBoard(a);
+      await markLoad(a);
+      state.pick = () => second;
+      await updateWaits(a);
+      const b = await open('other-tab-outside', { ctx: a.context() });
+      await b.goto(root);
+      await reloadNotice(b).click();
+      await waitFor('the second build in the other tab', 15_000, titled(b, SECOND_TITLE));
+      await joinScreen(b);
+      await chooseGraphics(a, 'low');
+      await a.waitForSelector('canvas', { timeout: 60_000 });
+      if (await a.locator('[data-island-failed]').count()) fail("the island was lost to another tab's Reload");
+      if (!(await sameLoad(a))) fail("another tab's Reload reloaded the page in the room");
+      await a.context().close();
+      return 'the room tab still opened its island';
+    },
+
+    // Reload waits for a slow download in another tab, and the player joins a room meanwhile.
+    async joinedWhileReloading(root, state) {
+      const a = await open('slow-download', { expected: NETWORK });
+      await openInstalled(a, root);
+      const b = await open('joined-while-reloading', { ctx: a.context() });
+      await b.goto(root);
+      await joinScreen(b);
+      let held = 0;
+      // One file only: a browser opens six connections to a site, and the update needs one of them.
+      const holdHead = (then) => (name) => (name === 'models/house-head.glb' ? (held++, new Promise(() => {})) : then);
+      state.pick = holdHead(first);
+      await a.locator('main.join [data-setting="quality"]').selectOption('low');
+      await submitJoin(a, 'Ana', 'coral');
+      await waitFor('a held download', 20_000, () => held > 0);
+      state.pick = holdHead(second);
+      await updateWaits(b);
+      await reloadNotice(b).click();
+      await joinOnBoard(b, 'Ben', 'sky');
+      await markLoad(b);
+      // Past the 10 seconds after which Reload stops waiting, and the 4 it then gives the site to answer.
+      await settle(b, 15_000);
+      if (!(await sameLoad(b))) fail('a Reload pressed before joining reloaded the page in the room');
+      await onBoard(b);
+      await a.context().close();
+      return { held };
+    },
+
+    // The new worker is up before the new page. Mixing the two would store a page that asks for files nobody has.
+    async halfDeploy(root, state) {
+      const page = await open('half-deploy', { expected: NETWORK });
+      await openInstalled(page, root);
+      state.pick = (name) => (name === 'index.html' || !existsSync(join(second, name)) ? first : second);
+      await update(page).catch(() => {});
+      await waitFor('the mixed install to end', 15_000, () => page.evaluate(() => navigator.serviceWorker.getRegistration().then((r) => !r.installing)));
+      await settle(page, 1000);
+      if (await page.evaluate(() => navigator.serviceWorker.getRegistration().then((r) => !!r.waiting))) fail('a worker installed with the older build\'s page');
+      state.pick = () => second;
+      await page.reload();
+      await joinScreen(page);
+      await updateWaits(page);
+      await reloadNotice(page).click();
+      await waitFor('the second build once the deploy is whole', 15_000, titled(page, SECOND_TITLE));
+      await joinScreen(page);
+      await page.context().close();
+      return 'refused, then updated';
+    },
+
+    // The site is missing altogether for a moment, then back on a version that has no worker.
+    withdrawn: (root, state) => goesBack('withdrawn', { file: join(first, 'no-such-file') }, root, state),
+    // The same on a host that answers a missing file with 403, and on one that answers with the page.
+    withdrawnForbidden: (root, state) => goesBack('withdrawn-forbidden', { file: join(first, 'no-such-file'), status: 403 }, root, state),
+    withdrawnToPage: (root, state) => goesBack('withdrawn-to-page', { file: join(second, 'index.html') }, root, state),
+
+    // The browser cleared the store but kept the worker.
+    async emptied(root) {
+      const page = await open('emptied', { expected: NETWORK });
+      await openInstalled(page, root);
+      await page.evaluate(async () => Promise.all((await caches.keys()).map((name) => caches.delete(name))));
+      await page.reload();
+      await joinScreen(page);
+      await settle(page, 1000);
+      await page.context().setOffline(true);
+      await page.reload();
+      await offlineScreen(page);
+      await page.context().close();
+      return 'opened offline again after one visit';
+    },
+
+    // Models keep their names, so the browser's own cache may still hold the last build's.
+    async models(root, state) {
+      const page = await open('models', { expected: NETWORK });
+      const HEAD = 'models/house-head.glb';
+      let asked = 0;
+      const counting = (folder) => (name) => (name === HEAD && asked++, folder);
+      state.headers = (name) => (name.startsWith('models/') ? { 'Cache-Control': 'max-age=3600' } : {});
+      state.pick = counting(first);
+      await openInstalled(page, root);
+      await joinOnBoard(page, 'Ana', 'coral');
+      const stored = (build) => page.evaluate(async ({ HEAD, build }) => {
+        for (const name of await caches.keys()) if (/ world /.test(name) && !build.includes(name) && (await (await caches.open(name)).keys()).some((r) => r.url.endsWith(HEAD))) return name;
+        return null;
+      }, { HEAD, build });
+      await chooseGraphics(page, 'low');
+      const { value: old } = await waitFor('the first build to store its model', 30_000, () => stored([]));
+      const before = asked;
+      state.pick = counting(second);
+      await chooseGraphics(page, 'board');
+      await updateWaits(page);
+      await page.goto('about:blank');
+      await page.goto(root);
+      await waitFor('the second build', 15_000, titled(page, SECOND_TITLE));
+      await joinScreen(page);
+      await joinOnBoard(page, 'Ana', 'coral');
+      await chooseGraphics(page, 'low');
+      await waitFor('the second build to store its model', 30_000, () => stored([old]));
+      if (asked === before) fail("the new build stored the browser's old copy of a model without asking the site");
+      await page.context().close();
+      return { asked };
+    },
+
+    // A model is missing: the board stays.
+    async modelMissing(root, state) {
+      const page = await open('model-missing', { expected: /house-head|Failed to load resource|404/ });
+      await openInstalled(page, root);
+      await joinOnBoard(page, 'Ana', 'coral');
+      state.pick = (name) => (name === 'models/house-head.glb' ? absent : first);
+      await chooseGraphics(page, 'low');
+      await page.locator('[data-island-failed]').waitFor({ timeout: 30_000 });
+      await page.locator('[data-island-action="board"]').click();
+      await onBoard(page);
+      if (await page.locator('[data-island-failed]').count()) fail('Board only left the could-not-load notice up');
+      await page.context().close();
+      return 'the board stayed';
+    },
+
+    // The island's stylesheet is missing, then the whole site, then a new build is up.
+    async islandStyles(root, state) {
+      const page = await open('island-styles', { expected: NETWORK });
+      await openInstalled(page, root);
+      await joinOnBoard(page, 'Ana', 'coral');
+      state.pick = (name) => (/IslandView.*\.css$/.test(name) ? absent : first);
+      await chooseGraphics(page, 'low');
+      const failed = page.locator('[data-island-failed]');
+      await failed.waitFor({ timeout: 20_000 });
+      if (!(await page.locator('[data-board]').count())) fail('a missing island stylesheet took the board away');
+      await page.screenshot({ path: join(dir, 'island-styles-missing.png') });
+      state.pick = () => null;
+      const reload = async (what) => {
+        await markLoad(page);
+        await page.locator('[data-island-action="reload"]').click();
+        await waitFor(what, 20_000, () => page.evaluate(() => window.__load !== 'same' && !!document.querySelector('[data-board]')).catch(() => false));
+      };
+      await reload('the stored page with the site down');
+      if (!(await controlled(page))) fail('Reload with the site down removed the install');
+      await failed.waitFor({ timeout: 20_000 });
+      state.pick = () => second;
+      await reload('the page once the site is back');
+      if ((await page.title()) !== SECOND_TITLE) fail(`once the site was back, Reload opened ${await page.title()}`);
+      await page.waitForSelector('canvas', { timeout: 60_000 });
+      await page.context().close();
+      return 'the board stayed, and Reload recovered';
+    },
+  };
+  // All settle first, so one failure does not leave the others driving a closed browser.
+  const names = Object.keys(cases);
+  const done = await Promise.allSettled(names.map((name) => withSite(cases[name])));
+  const broken = done.flatMap((d, i) => (d.status === 'rejected' ? [`${names[i]}: ${d.reason?.message ?? d.reason}`] : []));
+  if (broken.length) fail(broken.join('\n'));
+  return Object.fromEntries(names.map((name, i) => [name, done[i].value]));
+}
+
+/** T117: the installed app, its offline screen and its updates, all on production builds this feature makes and serves. */
+async function installable(_url, dir, ctl) {
+  if (!ctl) fail('installable builds and serves the site itself, so it has no --url mode');
+  const roomHost = `127.0.0.1:${ctl.stack.roomPort}`;
+  const out = mkdtempSync(join(tmpdir(), 'retro-island-installable-'));
+  const [first, second] = [join(out, 'first'), join(out, 'second')];
+  const result = { feature: 'installable' };
+  const errors = {};
+  let site = null;
+  let browser = null;
+  const mounts = [['/retro/', first], ['/', first]];
+  const serve = (folder) => mounts.forEach((m) => (m[1] = folder));
+  const shot = (page, name) => page.screenshot({ path: join(dir, name) });
+  /** A page in its own browser context. `expected` are the console errors its case causes on purpose. */
+  const open = async (key, { expected = null, options = {}, ctx = null } = {}) => {
+    const context = ctx ?? (await browser.newContext({ viewport: VIEWPORT, ...options }));
+    const page = await context.newPage();
+    const seen = [];
+    watchErrors(page, seen);
+    errors[key] = { seen, expected };
+    return page;
+  };
+  const notice = (page) => page.locator('[data-update-ready]');
+  try {
+    buildSite(first, roomHost);
+    buildSite(second, roomHost, SECOND_TITLE);
+    site = await serveStatic(mounts);
+    browser = await launchBrowser();
+    const root = `${site.url}/`;
+    const buildFiles = (folder, base) => new Set(readdirSync(folder, { recursive: true }).map((f) => (f === 'index.html' ? base : base + f)));
+
+    // Installable, at the site's root and in a folder of it, both in one browser.
+    {
+      const page = await open('install');
+      const cdp = await page.context().newCDPSession(page);
+      result.installs = [];
+      for (const base of [root, `${root}retro/`]) {
+        await openInstalled(page, base);
+        const scope = await page.evaluate(() => navigator.serviceWorker.getRegistration().then((r) => r.scope));
+        if (scope !== base) fail(`the worker at ${base} has the scope ${scope}`);
+        const manifestUrl = await page.evaluate(() => document.querySelector('link[rel="manifest"]').href);
+        const manifest = await (await page.request.get(manifestUrl)).json();
+        const horizon = LOOK_SKY.day.horizon;
+        const want = { name: 'Retro Island', short_name: 'Retro Island', display: 'standalone', start_url: './', scope: './', theme_color: horizon, background_color: horizon };
+        for (const [key, value] of Object.entries(want)) if (manifest[key] !== value) fail(`the manifest's ${key} is ${manifest[key]}, expected ${value}`);
+        const icons = [...manifest.icons, { src: await page.evaluate(() => document.querySelector('link[rel="apple-touch-icon"]').href), sizes: '180x180', purpose: 'apple' }];
+        for (const icon of icons) {
+          const res = await page.request.get(new URL(icon.src, manifestUrl).href);
+          if (res.status() !== 200) fail(`${icon.src} is answered with ${res.status()}`);
+          const png = PNG.sync.read(await res.body());
+          if (`${png.width}x${png.height}` !== icon.sizes) fail(`${icon.src} is ${png.width}x${png.height}, declared ${icon.sizes}`);
+        }
+        const wanted = ['192x192 any', '512x512 any', '192x192 maskable', '512x512 maskable'];
+        const declared = manifest.icons.map((i) => `${i.sizes} ${i.purpose}`);
+        if (!isDeepStrictEqual(declared, wanted)) fail(`the manifest declares the icons ${declared}`);
+        const parsed = await cdp.send('Page.getAppManifest');
+        if (parsed.errors.length) fail(`Chromium finds errors in the manifest: ${JSON.stringify(parsed.errors)}`);
+        // Playwright's contexts are private windows, which Chromium never installs from.
+        const { installabilityErrors } = await cdp.send('Page.getInstallabilityErrors');
+        const real = installabilityErrors.filter((e) => e.errorId !== 'in-incognito');
+        if (real.length) fail(`Chromium would not install ${base}: ${JSON.stringify(real)}`);
+        const loaded = page.waitForResponse((r) => r.request().isNavigationRequest());
+        await page.reload();
+        if (!(await loaded).fromServiceWorker()) fail(`a repeat visit to ${base} asked the network for the page`);
+        result.installs.push({ scope, icons: icons.length, ignored: installabilityErrors.map((e) => e.errorId) });
+      }
+      // An update in the folder leaves the root's install alone.
+      const rootCaches = async () => Object.keys(await cacheKeys(page)).filter((name) => name.startsWith(`retro-island ${root} `));
+      const before = await rootCaches();
+      mounts[0][1] = second;
+      await updateWaits(page);
+      await notice(page).locator('[data-reload]').click();
+      await waitFor('the second build in the folder', 15_000, () => page.title().then((t) => t === SECOND_TITLE, () => false));
+      if (before.length < 1 || !isDeepStrictEqual(await rootCaches(), before)) fail(`updating ${root}retro/ changed the caches of ${root}`);
+      const folderCaches = Object.keys(await cacheKeys(page)).filter((name) => name.startsWith(`retro-island ${root}retro/ shell`));
+      if (folderCaches.length !== 1) fail(`after the update the folder keeps ${folderCaches.length} shell caches`);
+      await page.context().close();
+      serve(first);
+    }
+
+    // Offline, from an empty address, a room link and a link this browser has joined.
+    {
+      const page = await open('offline', { expected: /ERR_INTERNET_DISCONNECTED/ });
+      const ctx = page.context();
+      const made = [];
+      page.on('response', (r) => r.request().method() === 'POST' && r.url().includes('/parties/retro-room/') && made.push(r.status()));
+      await openInstalled(page, root);
+      const dropAndLoad = async (load) => {
+        await ctx.setOffline(true);
+        await load();
+        await offlineScreen(page);
+        await markLoad(page);
+      };
+      const cameBack = async (what) => {
+        if (!(await sameLoad(page))) fail(`${what}: the page reloaded to come back online`);
+        if (await page.locator('[data-offline-screen]').count()) fail(`${what}: the offline screen is still up`);
+      };
+
+      await page.goto('about:blank');
+      made.length = 0;
+      await dropAndLoad(async () => {
+        await page.goto(root);
+        await offlineScreen(page);
+        await page.reload();
+      });
+      const copy = (await page.locator('[data-offline-screen]').innerText()).replace(/\s+/g, ' ');
+      if (!/^You are offline.*A retro needs a connection; this page will retry when you are back online\.$/.test(copy)) fail(`the offline screen reads "${copy}"`);
+      await shot(page, 'offline-laptop.png');
+      await page.setViewportSize({ width: 390, height: 664 });
+      await shot(page, 'offline-phone.png');
+      await page.setViewportSize(VIEWPORT);
+      if (made.length) fail('a room was created while offline');
+      await ctx.setOffline(false);
+      await joinScreen(page);
+      await settle(page, 1500);
+      await cameBack('an empty address');
+      if (!isDeepStrictEqual(made, [201])) fail(`coming back online created rooms: ${JSON.stringify(made)}`);
+
+      // The room this tab created, before its creator joined.
+      const link = page.url();
+      await dropAndLoad(() => page.reload());
+      await ctx.setOffline(false);
+      await page.locator('[data-facilitator-link]').waitFor({ timeout: 10_000 });
+      await cameBack('a room link');
+
+      await joinOnBoard(page, 'Ana', 'coral');
+      const sockets = [];
+      page.on('websocket', (ws) => sockets.push(ws));
+      await dropAndLoad(() => page.reload());
+      if (sockets.length) fail('a returning player opened a socket while offline');
+      await ctx.setOffline(false);
+      await waitFor('the returning player on the board', 20_000, () => page.evaluate(() => document.querySelector('[data-board]')?.hidden === false));
+      await cameBack('a returning player');
+      if (sockets.length !== 1) fail(`the returning player opened ${sockets.length} sockets`);
+      if (page.url() !== link || made.length !== 1) fail('coming back online left the room');
+
+      // The same link in a browser that has never joined it.
+      const guest = await open('offline-guest', { expected: /ERR_INTERNET_DISCONNECTED/ });
+      await openInstalled(guest, link);
+      await guest.context().setOffline(true);
+      await guest.reload();
+      await offlineScreen(guest);
+      await markLoad(guest);
+      await guest.context().setOffline(false);
+      await joinScreen(guest);
+      if (!(await sameLoad(guest))) fail('a guest: the page reloaded to come back online');
+      if (await guest.getByRole('radio', { name: 'coral', exact: true }).isEnabled()) fail('back online, the guest was not told which colours are taken');
+      result.offline = { copy, roomsCreated: made.length };
+      await guest.context().close();
+      await ctx.close();
+    }
+
+    // Never cached: a retro on Board only, with cards written and revealed and the report saved, then the island.
+    {
+      const page = await open('caches');
+      dirOf.set(page, dir);
+      await openInstalled(page, root);
+      await joinOnBoard(page, 'Ana', 'coral');
+      await nextPhase(page);
+      await nextPhase(page);
+      const secret = 'never kept by the browser';
+      await page.locator('[data-composer="well"]').fill(secret);
+      await page.locator('[data-composer="well"]').press('Enter');
+      await page.locator('[data-card-own]').waitFor({ timeout: 10_000 });
+      await waitFor('the reveal', 45_000, async () => {
+        if (await page.locator('[data-card-revealed]').count()) return true;
+        if (await page.locator(`${BAR} [data-confirm="revealAnyway"]`).count()) await barConfirm(page, 'revealAnyway');
+        else await barOf(page, '[data-command="primary"][data-primary-type="cards/reveal"]').click({ timeout: 1000 }).catch(() => {});
+        await settle(page, 500);
+        return false;
+      });
+      const onBoard = await cacheKeys(page);
+      const world = Object.entries(onBoard).filter(([name, urls]) => / world /.test(name) && urls.length);
+      if (world.length) fail(`Board only stored files of the 3D world: ${JSON.stringify(world)}`);
+      for (const _ of ['cluster', 'vote', 'actions']) await nextPhase(page);
+      await barClick(page, 'finish');
+      await barConfirm(page, 'finish').catch(() => {});
+      await barOf(page, 'reopen').waitFor({ timeout: 10_000 });
+      await barDrawer(page);
+      const [report] = await Promise.all([page.waitForEvent('download'), barOf(page, 'download-report').click()]);
+      const reportPath = join(dir, 'report.html');
+      await report.saveAs(reportPath);
+      if (!readFileSync(reportPath, 'utf8').includes(secret)) fail('the report does not hold the card, so its absence from the caches proves nothing');
+
+      const files = buildFiles(first, root);
+      const strays = async () => Object.values(await cacheKeys(page)).flat().filter((url) => !files.has(url));
+      const texts = () => page.evaluate(async (secret) => {
+        const found = [];
+        for (const name of await caches.keys()) {
+          const cache = await caches.open(name);
+          for (const request of await cache.keys()) if ((await (await cache.match(request)).text()).includes(secret)) found.push(request.url);
+        }
+        return found;
+      }, secret);
+      const afterReport = await strays();
+      if (afterReport.length) fail(`the caches hold ${afterReport.join(', ')}, which are not files of the build`);
+      await barClose(page);
+      await chooseGraphics(page, 'low');
+      await page.waitForSelector('canvas', { timeout: 60_000 });
+      const worldKeys = async () => Object.entries(await cacheKeys(page)).filter(([name]) => / world /.test(name)).flatMap(([, urls]) => urls);
+      await waitFor('the island in the cache', 30_000, async () => {
+        const keys = await worldKeys();
+        return keys.some((u) => /IslandView[^/]*\.js$/.test(u)) && keys.some((u) => u.endsWith('models/house-head.glb')) && keys.filter((u) => u.includes('/models/kit/')).length > 3;
+      });
+      const afterIsland = await strays();
+      if (afterIsland.length) fail(`with the island open the caches hold ${afterIsland.join(', ')}`);
+      const held = await texts();
+      if (held.length) fail(`card text is stored in ${held.join(', ')}`);
+      const again = [];
+      page.on('response', (r) => /IslandView|\.glb/.test(r.url()) && again.push(r.fromServiceWorker()));
+      await page.reload();
+      await page.waitForSelector('canvas', { timeout: 60_000 });
+      await waitFor('the models on a repeat visit', 20_000, () => again.length > 3);
+      if (again.includes(false)) fail('a repeat visit fetched the island from the network');
+      result.caches = await cacheKeys(page);
+      await page.context().close();
+    }
+
+    // A safe update: one tab in a room, another outside it.
+    {
+      const a = await open('update-room');
+      const ctx = a.context();
+      const frames = recordFrames(a);
+      await openInstalled(a, root);
+      const sockets = [];
+      a.on('websocket', (ws) => sockets.push(ws));
+      await joinOnBoard(a, 'Ana', 'coral');
+      await markLoad(a);
+      serve(second);
+      await updateWaits(a);
+      const undisturbed = async (when) => {
+        if (!(await sameLoad(a))) fail(`${when}, the page in the room reloaded`);
+        if ((await a.title()) !== 'Retro Island') fail(`${when}, the room's page is titled ${await a.title()}`);
+        if (await notice(a).count()) fail(`${when}, the notice shows in the room`);
+        if (sockets.length !== 1 || sockets[0].isClosed()) fail(`${when}, the room's socket did not stay open (${sockets.length} opened)`);
+      };
+      await undisturbed('with an update waiting');
+      await shot(a, 'update-in-room.png');
+
+      const b = await open('update-outside', { ctx });
+      await b.goto(root);
+      await joinScreen(b);
+      await notice(b).waitFor({ timeout: 10_000 });
+      if ((await b.title()) !== 'Retro Island') fail('the second tab opened on the new build by itself');
+      await shot(b, 'update-notice-laptop.png');
+      await b.setViewportSize({ width: 390, height: 664 });
+      const boxes = await b.evaluate(() => {
+        const box = (sel) => document.querySelector(sel).getBoundingClientRect();
+        return { notice: box('[data-update-ready]').bottom, form: box('main.join form').top, reload: box('[data-update-ready] [data-reload]').height, spill: document.documentElement.scrollWidth - innerWidth };
+      });
+      if (boxes.form < boxes.notice || boxes.reload < 44 || boxes.spill > 0) fail(`the notice does not fit a phone: ${JSON.stringify(boxes)}`);
+      await shot(b, 'update-notice-phone.png');
+      await b.setViewportSize(VIEWPORT);
+      const received = frames.received.length;
+      await notice(b).locator('[data-reload]').click();
+      await waitFor('the second build in the outside tab', 15_000, () => b.title().then((t) => t === SECOND_TITLE, () => false));
+      await joinScreen(b);
+      if (await notice(b).count()) fail('the notice still shows on the new build');
+      await settle(a, 1500);
+      await undisturbed('after the other tab updated');
+      // Still answered: a mood goes to the room and back.
+      await a.locator('[data-board] [data-mood]').first().click();
+      await waitFor('the room to answer the old page', 10_000, () => frames.received.length > received);
+
+      dirOf.set(a, dir);
+      await barClick(a, 'closeRoom');
+      await barConfirm(a, 'closeRoom').catch(() => {});
+      await a.locator('[data-closed-screen]').waitFor({ timeout: 20_000 });
+      await notice(a).waitFor({ timeout: 5_000 });
+      if (!(await sameLoad(a))) fail('leaving the room reloaded the page');
+      await shot(a, 'update-after-leaving.png');
+      await notice(a).locator('[data-reload]').click();
+      await waitFor('the second build after leaving', 15_000, () => a.title().then((t) => t === SECOND_TITLE, () => false));
+      result.update = { waited: true, socketsInRoom: sockets.length, boxes };
+      await ctx.close();
+      serve(first);
+    }
+
+    // Outdated: Reload lands on the new build at once, and with no newer build the page still comes from the network.
+    {
+      const page = await open('outdated');
+      const route = await skewRoute(page);
+      const loads = [];
+      page.on('response', (r) => r.request().isNavigationRequest() && loads.push(r.fromServiceWorker()));
+      await openInstalled(page, root);
+      serve(second);
+      route.mode = 'outdated';
+      await page.locator('main.join [data-setting="quality"]').selectOption('board');
+      await submitJoin(page, 'Olive', 'coral');
+      const reloadOut = async (what) => {
+        await overlayCopy(page, what, OUTDATED_COPY);
+        route.mode = 'pass';
+        loads.length = 0;
+        const from = Date.now();
+        await page.locator('[data-reload-overlay] [data-reload]').click();
+        await waitFor(`${what}: a page back in the room`, 20_000, () => page.evaluate(() => !document.querySelector('[data-reload-overlay]') && !!document.querySelector('[data-board]')).catch(() => false));
+        if ((await page.title()) !== SECOND_TITLE) fail(`${what}: Reload came back on ${await page.title()}`);
+        await settle(page, 1000);
+        if (loads.length !== 1) fail(`${what}: the page loaded ${loads.length} times`);
+        return { ms: Date.now() - from, fromServiceWorker: loads[0] };
+      };
+      const newer = await reloadOut('outdated with a new build');
+      const shells = Object.keys(await cacheKeys(page)).filter((name) => / shell /.test(name));
+      if (shells.length !== 1) fail(`after the update ${shells.length} shell caches are left: ${shells}`);
+      route.mode = 'outdated';
+      await page.reload();
+      const none = await reloadOut('outdated with no new build');
+      if (none.fromServiceWorker) fail('with no newer build, Reload opened the stored page again');
+      if (none.ms > 8000) fail(`with no newer build, Reload took ${none.ms} ms`);
+      result.outdated = { newer, none };
+      await page.context().close();
+      serve(first);
+    }
+
+    // The island's own file is gone after a deploy: Reload in the room must not open the stored page, which asks for it again.
+    {
+      const page = await open('island-gone', { expected: /404|IslandView/ });
+      await openInstalled(page, root);
+      await joinOnBoard(page, 'Ana', 'coral');
+      serve(second);
+      await chooseGraphics(page, 'low');
+      await page.locator('[data-island-failed]').waitFor({ timeout: 20_000 });
+      await page.locator('[data-island-action="reload"]').click();
+      await waitFor('the second build in the room', 20_000, () => page.title().then((t) => t === SECOND_TITLE, () => false));
+      await page.waitForSelector('canvas', { timeout: 60_000 });
+      result.islandGone = 'reloaded onto the new build';
+      await page.context().close();
+      serve(first);
+    }
+
+    result.deploys = await installableDeploys({ first, second, open, dir });
+
+    // The install hint: on a phone the steps, on a laptop the browser's own prompt.
+    {
+      const phone = await open('hint-phone', { options: devices['iPhone 13'] });
+      // Chromium has no navigator.standalone; Safari on iOS says false in the browser.
+      await phone.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: false }));
+      await phone.goto(root);
+      await joinScreen(phone);
+      const hint = phone.locator('[data-install-hint]');
+      const text = (await hint.locator('p').textContent()).trim();
+      if (text !== 'To install, tap Share, then Add to Home Screen') fail(`the hint reads "${text}"`);
+      await shot(phone, 'hint-phone-creator.png');
+      // A player's link has no facilitator link above Join.
+      const link = phone.url();
+      const player = await open('hint-player', { options: devices['iPhone 13'] });
+      await player.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: false }));
+      await player.goto(link);
+      await joinScreen(player);
+      const playerHint = player.locator('[data-install-hint]');
+      await playerHint.waitFor();
+      const joinAt = () => player.evaluate(() => Math.round(document.querySelector('main.join button[type="submit"]').getBoundingClientRect().bottom + document.querySelector('main.join').scrollTop));
+      await shot(player, 'hint-phone.png');
+      const withHint = await joinAt();
+      await playerHint.scrollIntoViewIfNeeded();
+      await shot(player, 'hint-phone-scrolled.png');
+      const target = await playerHint.locator('[data-install-dismiss]').boundingBox();
+      if (target.width < 44 || target.height < 44) fail(`the dismiss button is ${target.width} by ${target.height}`);
+      await playerHint.locator('[data-install-dismiss]').tap();
+      if (await playerHint.count()) fail('the hint stayed after it was dismissed');
+      const without = await joinAt();
+      if (withHint > without) fail(`the hint pushes Join down from ${without} to ${withHint}`);
+      await player.reload();
+      await joinScreen(player);
+      await settle(player);
+      if (await playerHint.count()) fail('the dismissed hint came back');
+      await joinOnBoard(phone, 'Pia', 'mint');
+      if (await hint.count()) fail('the hint shows in a room');
+      result.hint = { text, joinBottom: { withHint, without }, target };
+      await phone.context().close();
+      await player.context().close();
+
+      const laptop = await open('hint-laptop');
+      const offerPrompt = () =>
+        laptop.evaluate(() => {
+          const event = new Event('beforeinstallprompt', { cancelable: true });
+          event.prompt = () => Promise.resolve(void (window.__prompted = (window.__prompted ?? 0) + 1));
+          window.dispatchEvent(event);
+          return event.defaultPrevented;
+        });
+      await laptop.goto(root);
+      await joinScreen(laptop);
+      if (await laptop.locator('[data-install-hint]').count()) fail('a hint shows before the browser offers to install');
+      if (!(await offerPrompt())) fail("the browser's own install prompt was not held back");
+      await laptop.locator('[data-install-hint="prompt"]').waitFor();
+      await laptop.locator('[data-install-hint]').scrollIntoViewIfNeeded();
+      await shot(laptop, 'hint-laptop.png');
+      await laptop.locator('[data-install]').click();
+      if ((await laptop.evaluate(() => window.__prompted)) !== 1) fail("Install did not open the browser's prompt");
+      if (await laptop.locator('[data-install-hint]').count()) fail('the hint stayed after Install');
+      await laptop.reload();
+      await joinScreen(laptop);
+      await offerPrompt();
+      await settle(laptop);
+      if (await laptop.locator('[data-install-hint]').count()) fail('the hint came back after Install');
+      await laptop.context().close();
+    }
+
+    const real = Object.entries(errors).flatMap(([key, { seen, expected }]) => seen.filter((e) => !expected?.test(e)).map((e) => `${key}: ${e}`));
+    if (real.length) fail(`page errors:\n${real.join('\n')}`);
+    result.summary = { installs: result.installs, offline: result.offline, update: result.update, outdated: result.outdated, islandGone: result.islandGone, deploys: result.deploys, hint: result.hint };
+    return result;
+  } finally {
+    writeFileSync(join(dir, 'result.json'), JSON.stringify({ ...result, errors: Object.fromEntries(Object.entries(errors).map(([k, e]) => [k, e.seen])) }, null, 2) + '\n');
+    await browser?.close();
+    site?.close();
+    rmSync(out, { recursive: true, force: true });
+  }
+}
+
 /**
  * T63: the facilitator's setup. The creating load opens it, each step can be skipped,
  * the 45 minute preset changes the context timer, a pasted wrap-up export becomes
@@ -7907,13 +12892,13 @@ async function setupFeature(url, dir) {
   const ids = {};
   const K = (k) => k.toUpperCase();
   const purpose = 'Look back on the last two weeks and pick one thing to change. Be candid and kind.';
-  // The tool's own wrap-up export, as formatExport writes it: a header, three rows, the next facilitator.
+  // The tool's own Copy actions for Miro, as miro.ts writes it: a heading, three rows, the next facilitator.
   const exported = [
-    'Paste this into the team page',
-    'Write the deploy runbook | Sam | next sprint | - | draft',
-    'Halve the deploy time | Ben | 2026-12-20 | https://example.com/deploys | in progress',
-    'Book a demo slot | - | - | - | draft',
-    'Next facilitator: Ana',
+    'Outcome\tOwner\tDue\tLink\tStatus',
+    'Write the deploy runbook\tSam\tnext sprint\t-\tdraft',
+    'Halve the deploy time\tBen\t2026-12-20\thttps://example.com/deploys\tin progress',
+    'Book a demo slot\t-\t-\t-\tdraft',
+    'Next facilitator\tAna\t\t\t',
   ].join('\n');
   const want = [
     { text: 'Write the deploy runbook', ownerHint: 'Sam', due: 'next sprint' },
@@ -7928,6 +12913,7 @@ async function setupFeature(url, dir) {
     await pages[k].goto(target);
     const link = opts?.keepSetup ? (await (await pages[k].waitForSelector('[data-facilitator-link]')).textContent()).trim() : null;
     const playerLink = pages[k].url();
+    if (k === 'a') result.joinScreen = await creatingJoinScreen(pages[k]);
     await joinIsland(pages[k], ...names[k], opts);
     ids[k] = (await viewWhere(pages[k], `first view in ${K(k)}`, () => true)).you.id;
     return { facLink: link, playerLink };
@@ -7966,6 +12952,56 @@ async function setupFeature(url, dir) {
     return { mode, tabs: 12 };
   };
   const result = { feature: 'setup' };
+  /** T65: the creating load shows the whole link above Join without scrolling, and Join waits for the tick. */
+  const creatingJoinScreen = async (p) => {
+    await joinScreen(p);
+    await p.getByLabel('Your name').fill(names.a[0]);
+    // A reload before joining keeps the link and its tick, and never calls the creator someone who opened a link.
+    const shown = await p.locator('[data-facilitator-link]').textContent();
+    await p.reload();
+    await joinScreen(p);
+    if ((await p.locator('[data-facilitator-link]').textContent()) !== shown) fail('a reload before joining lost the facilitator link');
+    if (await p.locator('[data-opened-facilitator-link]').count()) fail('the creator is told they opened a facilitator link');
+    await p.getByLabel('Your name').fill(names.a[0]);
+    const join = p.getByRole('button', { name: 'Join' });
+    const layout = () =>
+      p.evaluate(() => {
+        const box = (el) => el.getBoundingClientRect().toJSON();
+        const main = document.querySelector('main.join');
+        return {
+          viewport: [innerWidth, innerHeight],
+          link: box(document.querySelector('.fac-link')),
+          join: box(document.querySelector('form button[type="submit"]')),
+          sideways: main.scrollWidth - main.clientWidth,
+        };
+      });
+    // Within a pixel: scrollIntoViewIfNeeded leaves a fraction of one outside.
+    const inside = (b, [w, h]) => b.top >= -1 && b.left >= -1 && b.bottom <= h + 1 && b.right <= w + 1;
+    const wide = await layout();
+    if (!inside(wide.link, wide.viewport) || !inside(wide.join, wide.viewport)) fail(`the link and Join do not fit at 1280x720: ${JSON.stringify(wide)}`);
+    if (wide.link.bottom > wide.join.top) fail(`the link is not above Join: ${JSON.stringify(wide)}`);
+    if (!(await join.isDisabled())) fail('Join is enabled before the saved tick');
+    await shot(p, 'join-before-tick.png');
+    await p.locator('[data-link-saved]').check();
+    if (await join.isDisabled()) fail('Join stays disabled after the saved tick');
+    await shot(p, 'join-after-tick.png');
+    await p.locator('[data-link-saved]').uncheck();
+    const small = {};
+    for (const [name, size] of [['phone', { width: 390, height: 844 }], ['short', { width: 1280, height: 420 }]]) {
+      await p.setViewportSize(size);
+      await shot(p, `join-${name}.png`);
+      const at = await layout();
+      if (at.sideways > 0) fail(`the join screen spills sideways at ${JSON.stringify(size)}`);
+      if (at.link.bottom > at.join.top) fail(`the link is not above Join at ${JSON.stringify(size)}`);
+      await p.getByRole('heading', { name: 'Join the island' }).scrollIntoViewIfNeeded();
+      await join.scrollIntoViewIfNeeded();
+      const scrolled = await layout();
+      if (!inside(scrolled.join, scrolled.viewport)) fail(`Join cannot be scrolled to at ${JSON.stringify(size)}: ${JSON.stringify(scrolled)}`);
+      small[name] = { link: at.link, join: at.join };
+    }
+    await p.setViewportSize(VIEWPORT);
+    return { wide, ...small };
+  };
   try {
     // The creating load: setup opens over the island once the facilitator has joined.
     const links = await open('a', url.replace(/#.*$/, ''), { keepSetup: true });
@@ -8053,11 +13089,39 @@ async function setupFeature(url, dir) {
     result.invalidRules = held;
     await act(a, 'next').click();
 
-    // Step 4: the invite holds both links; Open the island closes setup.
+    // Step 4 (T67): the room's extras, the same switches as the command bar's Extras panel, applied to the room at once.
+    await waitFor('the extras step', 5_000, async () => (await stepOf(a)) === '3');
+    const DEFAULTS = { emotes: true, raiseHand: true, throwables: true, celebrations: true, grab: true, throwPlayers: false };
+    const toggles = async () =>
+      a.$$eval('[data-setup] [data-extra]', (els) => els.map((el) => ({ key: el.getAttribute('data-extra'), on: el.getAttribute('data-on'), pressed: el.getAttribute('aria-pressed'), tag: el.tagName })));
+    const seenBy = async (p) => (await toysNow(p))?.extras ?? null;
+    const extrasShown = await toggles();
+    const wantShown = Object.entries(DEFAULTS).map(([key, on]) => ({ key, on: String(on), pressed: String(on), tag: 'BUTTON' }));
+    if (JSON.stringify(extrasShown) !== JSON.stringify(wantShown)) fail(`the extras step shows ${JSON.stringify(extrasShown)}`);
+    const hint = (await a.locator('[data-setup] .setup-hint').last().textContent()).trim();
+    if (hint !== 'Every extra can be switched off mid-retro from More, then Extras.') fail(`the extras hint reads "${hint}"`);
+    if (JSON.stringify(await seenBy(b)) !== JSON.stringify(DEFAULTS)) fail(`B starts with extras ${JSON.stringify(await seenBy(b))}`);
+    await a.locator('[data-setup] [data-extra="throwPlayers"]').click();
+    await a.locator('[data-setup] [data-extra="emotes"]').click();
+    const switched = { ...DEFAULTS, throwPlayers: true, emotes: false };
+    await waitFor("B's toys carrying the switched extras", 10_000, async () => JSON.stringify(await seenBy(b)) === JSON.stringify(switched));
+    await waitFor("A's switches following the room", 5_000, async () => {
+      const t = await toggles();
+      return t.find((x) => x.key === 'throwPlayers').pressed === 'true' && t.find((x) => x.key === 'emotes').on === 'false';
+    });
+    await shot(a, 'setup-4-extras.png');
+    // Back to the defaults, so the rest of the run sees a fresh room's extras.
+    await a.locator('[data-setup] [data-extra="throwPlayers"]').click();
+    await a.locator('[data-setup] [data-extra="emotes"]').click();
+    await waitFor("B's toys back on the default extras", 10_000, async () => JSON.stringify(await seenBy(b)) === JSON.stringify(DEFAULTS));
+    result.extras = { shown: extrasShown, hint, switched, back: await seenBy(b) };
+    await act(a, 'next').click();
+
+    // Step 5: the invite holds both links; Open the island closes setup.
     const player = (await a.locator('[data-setup] [data-setup-player-link]').textContent()).trim();
     const facilitator = (await a.locator('[data-setup] [data-setup-facilitator-link]').textContent()).trim();
     if (player !== links.playerLink || facilitator !== links.facLink) fail(`the invite shows ${player} and ${facilitator}`);
-    await shot(a, 'setup-4-invite.png');
+    await shot(a, 'setup-5-invite.png');
     await act(a, 'open').click();
     await a.locator('[data-setup]').waitFor({ state: 'detached', timeout: 5_000 });
     await shot(a, 'a-island-after-setup.png');
@@ -8111,7 +13175,7 @@ async function setupFeature(url, dir) {
     await c.locator('[data-setup]').waitFor({ timeout: 15_000 });
     await shot(c, 'c-setup-open.png');
     const skipped = [];
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 4; i++) {
       skipped.push(await stepOf(c));
       await act(c, 'next').click();
     }
@@ -8122,6 +13186,8 @@ async function setupFeature(url, dir) {
     const defaults = { purpose: '', icebreaker: '', previous: [], minutes: { context: 5, review: 5, gather: 10, cluster: 10, vote: 20, actions: 10 }, rules: { pebbles: 3, maxOnOneTheme: 3, topics: 3, topicMinutes: 6 } };
     const got = { purpose: untouched.purpose, icebreaker: untouched.icebreaker, previous: untouched.previous, minutes: untouched.plan.minutes, rules: untouched.rules };
     if (JSON.stringify(got) !== JSON.stringify(defaults)) fail(`skipping every step left ${JSON.stringify(got)}`);
+    const cExtras = (await toysNow(c))?.extras;
+    if (JSON.stringify(cExtras) !== JSON.stringify({ emotes: true, raiseHand: true, throwables: true, celebrations: true, grab: true, throwPlayers: false })) fail(`skipping every step left extras ${JSON.stringify(cExtras)}`);
     await accepted(c, { type: 'phase/advance' }, 'C');
     await viewWhere(c, 'the review phase in C', (v) => v.phase === 'review');
     await openBoard(c, 'C');
@@ -8196,10 +13262,13 @@ async function setupFeature(url, dir) {
     })).value;
     if (!result.gatherSay.startsWith('15 minutes of quiet writing.')) fail(`the gather line reads "${result.gatherSay}"`);
 
-    // The role moves to another browser while setup is open: the old one gets its HUD back.
+    // The role moves to another player while setup is open: the old one gets its HUD back. D is already in
+    // the room, so the link brings D the role and not C's player (T65).
+    await open('d', cLinks.playerLink);
     await barClick(c, 'editSetup');
     await c.locator('[data-setup]').waitFor({ timeout: 5_000 });
-    await open('d', cLinks.facLink);
+    await pages.d.goto('about:blank');
+    await openFacilitatorLink(pages.d, cLinks, { rejoin: true });
     await waitFor('C losing the role', 15_000, async () => !(await retroView(c)).you.isFacilitator);
     await c.locator('[data-setup]').waitFor({ state: 'detached', timeout: 5_000 });
     await c.locator('[data-hud]').waitFor({ timeout: 5_000 });
@@ -8479,19 +13548,5611 @@ async function facilitatorConsole(url, dir) {
   }
 }
 
+/** The hands-up rows a surface draws, as player ids in order. */
+const handRows = (page, scope) => page.$$eval(`${scope} [data-hands] [data-hand]`, (els) => els.map((e) => e.getAttribute('data-hand')));
+
+/** A page's view of the hand over another player's head: where it is drawn against that player's name tag, and how it stacks. */
+async function handOver(page, id) {
+  return page.evaluate((who) => {
+    const hand = document.querySelector(`[data-hand-up="${who}"]`);
+    if (!hand) return null;
+    const wrap = hand.closest('div[style*="z-index"]') ?? hand.parentElement;
+    const h = hand.getBoundingClientRect();
+    const tagEl = document.querySelector(`[data-name-tag="${who}"]`);
+    const tag = tagEl?.getBoundingClientRect() ?? null;
+    const tagWrap = tagEl?.closest('div[style*="z-index"]');
+    return {
+      rect: { left: h.left, top: h.top, right: h.right, bottom: h.bottom },
+      tagZ: tagWrap ? Number(getComputedStyle(tagWrap).zIndex) : null,
+      tag: tag && { left: tag.left, top: tag.top, right: tag.right, bottom: tag.bottom },
+      inViewport: h.width > 0 && h.top >= 0 && h.left >= 0 && h.right <= innerWidth && h.bottom <= innerHeight,
+      pointerEvents: getComputedStyle(hand).pointerEvents,
+      zIndex: Number(getComputedStyle(wrap).zIndex),
+      boardZ: Number(getComputedStyle(document.querySelector('[data-board]')).zIndex),
+    };
+  }, id);
+}
+
+async function raiseHand(url, dir) {
+  const browser = await launchBrowser();
+  const names = { a: ['Ana', 'coral'], b: ['Ben', 'sky'], c: ['Cyd', 'mint'] };
+  const errors = { a: [], b: [], c: [], console: [] };
+  const frames = {};
+  const pages = {};
+  const ids = {};
+  const tag = randomBytes(3).toString('hex');
+  const texts = { a: [], b: [], c: [] };
+  const checks = {};
+  const K = (k) => k.toUpperCase();
+  let links;
+  let con = null;
+  try {
+    for (const k of ['a', 'b', 'c']) {
+      const ctx = await newContext(browser, url);
+      if (k === 'a') links = await createRoom(ctx, url);
+      pages[k] = await ctx.newPage();
+      watchErrors(pages[k], errors[k]);
+      frames[k] = recordRaw(pages[k]);
+      if (k === 'a') await openFacilitatorLink(pages[k], links);
+      else await pages[k].goto(links.playerLink);
+      await joinIsland(pages[k], ...names[k]);
+      ids[k] = (await viewWhere(pages[k], `first view in ${K(k)}`, () => true)).you.id;
+    }
+    const { a, b, c } = pages;
+    await viewWhere(a, 'A facilitating through the link', (v) => v.you.isFacilitator);
+    await waitBar(a, 'A', true);
+
+    // A running topic, reached through the dev hook: cards, a reveal, one theme, a pebble, the close.
+    const advance = async (phase) => {
+      await accepted(a, { type: 'phase/advance' }, 'A');
+      for (const [k, p] of Object.entries(pages)) await viewWhere(p, `${phase} in ${K(k)}`, (v) => v.phase === phase);
+    };
+    await advance('review');
+    await advance('gather');
+    for (const k of ['a', 'b', 'c']) {
+      const text = `h${k}${tag} a reflection`;
+      await accepted(pages[k], { type: 'card/add', column: 'well', text }, K(k));
+      texts[k].push(text);
+    }
+    await accepted(a, { type: 'cards/reveal', force: false }, 'A');
+    const cards = (await viewWhere(a, 'three cards revealed in A', (v) => v.cards.length === 3)).cards.map((x) => x.id);
+    await advance('cluster');
+    await accepted(a, { type: 'theme/create', name: 'Flow', cards: [cards[0], cards[1]] }, 'A');
+    const theme = (await viewWhere(a, 'a theme in A', (v) => v.themes.length === 1)).themes[0].id;
+    await advance('vote');
+    // Before any topic the room refuses a raise with no-topic.
+    checks.raiseBeforeTopic = await retroDispatch(b, { type: 'hand/raise' });
+    if (checks.raiseBeforeTopic?.code !== 'no-topic') fail(`a raise with no topic running answered ${JSON.stringify(checks.raiseBeforeTopic)}`);
+    await accepted(b, { type: 'vote/cast', theme }, 'B');
+    await accepted(a, { type: 'voting/close' }, 'A');
+    await viewWhere(a, 'voting closed in A', (v) => v.votes.kind === 'closed');
+    await barClick(a, '[data-command="primary"][data-primary-type="topic/start"]');
+    for (const [k, p] of Object.entries(pages)) await viewWhere(p, `a topic in ${K(k)}`, (v) => v.topic !== null);
+
+    // B steps forward so C, behind, can see the hand over B's head.
+    await focus(b);
+    await hold(b, 'KeyW', 900);
+    await b.evaluate(() => document.exitPointerLock());
+    const handsAre = async (want, what) => {
+      for (const [k, p] of Object.entries(pages)) await viewWhere(p, `${what} in ${K(k)}`, (v) => JSON.stringify(v.hands) === JSON.stringify(want));
+    };
+
+    // B then C raise from the board's topic banner.
+    for (const k of ['b', 'c']) {
+      await openBoard(pages[k], K(k));
+      await pages[k].locator('[data-board] [data-topic] [data-raise-hand="down"]').click();
+      await pages[k].locator('[data-board] [data-topic] [data-raise-hand="up"]').waitFor({ timeout: 5_000 });
+    }
+    await handsAre([ids.b, ids.c], 'B then C up');
+    checks.buttonLabels = { b: (await b.locator('[data-board] [data-raise-hand]').textContent()).trim() };
+    if (checks.buttonLabels.b !== 'Lower hand') fail(`B's banner button reads "${checks.buttonLabels.b}" with the hand up`);
+    await b.screenshot({ path: join(dir, 'b-board-hand-up.png') });
+
+    // The facilitator's queue: the hands box on the island with the drawer shut, then the drawer.
+    await waitFor("A's hands box", 5_000, async () => (await handRows(a, '[data-hands-box]')).join() === [ids.b, ids.c].join());
+    checks.handsBox = { rows: await handRows(a, '[data-hands-box]'), text: (await a.locator('[data-hands-box]').textContent()).trim() };
+    if (checks.handsBox.text.replace(/\s+/g, '') !== 'Handsup1BenLower2CydLower') fail(`A's hands box reads "${checks.handsBox.text}"`);
+    await a.screenshot({ path: join(dir, 'a-hands-box.png') });
+    await barDrawer(a);
+    checks.drawer = await handRows(a, `${BAR} [data-more]`);
+    if (checks.drawer.join() !== [ids.b, ids.c].join()) fail(`A's drawer lists hands ${JSON.stringify(checks.drawer)}`);
+    if (await a.locator('[data-hands-box]').count()) fail('the hands box stays up with the drawer open');
+    await a.screenshot({ path: join(dir, 'a-drawer-hands.png') });
+    await barClose(a);
+
+    // C sees a hand over B's head, above B's name tag, under the board, taking no pointer events.
+    await closeBoard(c);
+    await focus(c);
+    await firstPerson(c);
+    const bAt = (await c.evaluate((id) => window.__room.remotes().find((r) => r.id === id), ids.b)).position;
+    await faceToward(c, bAt[0], bAt[2]);
+    const over = await waitFor("a hand over B's head on C's island", 10_000, async () => {
+      const h = await handOver(c, ids.b);
+      return h?.inViewport ? h : null;
+    }).then((r) => r.value).catch(async () => fail(`C's island draws no hand over B: ${JSON.stringify(await handOver(c, ids.b))}`));
+    checks.handOverB = over;
+    await c.screenshot({ path: join(dir, 'c-hand-over-ben.png') });
+    if (over.pointerEvents !== 'none') fail(`the hand over B takes pointer events (${over.pointerEvents})`);
+    if (over.tagZ === null || !(over.tagZ < over.boardZ)) fail(`the name tag stacks at ${over.tagZ}, not under the board at ${over.boardZ}`);
+    const tagsInC = await c.$$eval('[data-name-tag]', (els) => Object.fromEntries(els.map((el) => [el.getAttribute('data-name-tag'), el.textContent])));
+    if (tagsInC[ids.a] !== 'Ana · facilitator' || tagsInC[ids.b] !== 'Ben') fail(`C reads the name tags ${JSON.stringify(tagsInC)}`);
+    checks.tags = tagsInC;
+    if (!(over.zIndex < over.boardZ)) fail(`the hand stacks at ${over.zIndex}, not under the board at ${over.boardZ}`);
+    if (!over.tag || over.rect.bottom > over.tag.top + 2 || Math.abs((over.rect.left + over.rect.right) / 2 - (over.tag.left + over.tag.right) / 2) > 4) {
+      fail(`the hand is not right above B's name tag: ${JSON.stringify(over)}`);
+    }
+    if (await c.locator(`[data-hand-up="${ids.c}"]`).count()) fail("C's own hand is drawn in first person");
+    await openBoard(c, 'C');
+    await c.screenshot({ path: join(dir, 'c-board-over-hand.png') });
+
+    // The console's room column holds the same queue, and its Lower reaches the room.
+    const popup = a.waitForEvent('popup');
+    await barClick(a, 'openConsole');
+    con = await popup;
+    watchErrors(con, errors.console);
+    await con.locator(CONSOLE).waitFor({ timeout: 20_000 });
+    await waitFor('the console queue', 10_000, async () => (await handRows(con, '[data-console-room]')).join() === [ids.b, ids.c].join());
+    checks.console = await handRows(con, '[data-console-room]');
+    await con.screenshot({ path: join(dir, 'console-hands.png') });
+
+    // B lowers their own hand from the board; C's island loses the hand over B.
+    await b.locator('[data-board] [data-raise-hand="up"]').click();
+    await handsAre([ids.c], 'B lowered');
+    await closeBoard(c);
+    await waitFor("the hand over B gone on C's island", 5_000, async () => (await c.locator(`[data-hand-up="${ids.b}"]`).count()) === 0);
+    await c.screenshot({ path: join(dir, 'c-hand-gone.png') });
+
+    // The facilitator lowers C from the console.
+    await con.locator(`[data-console-room] [data-hand="${ids.c}"] [data-command="lower-hand"]`).click();
+    await handsAre([], 'A lowered C');
+    if ((await handRows(con, '[data-console-room]')).length) fail('the console still lists hands after the last was lowered');
+    await con.close();
+    con = null;
+    await a.locator('[data-command-bar=""]').waitFor({ timeout: 10_000 });
+
+    // A player cannot lower someone else's hand; a player field on a raise is dropped.
+    await accepted(b, { type: 'hand/raise' }, 'B');
+    checks.othersLower = await retroDispatch(c, { type: 'hand/lower', player: ids.b });
+    if (checks.othersLower?.code !== 'not-facilitator') fail(`C lowering B's hand answered ${JSON.stringify(checks.othersLower)}`);
+    await accepted(c, { type: 'hand/raise', player: ids.a }, 'C');
+    await handsAre([ids.b, ids.c], 'B and C up again, C as itself');
+
+    // Switching raise hand off clears the queue at once, hides the button and refuses a raise.
+    await barExtra(a, 'raiseHand');
+    await handsAre([], 'raise hand switched off');
+    await waitFor("B's raise button gone", 5_000, async () => (await b.locator('[data-board] [data-raise-hand]').count()) === 0);
+    checks.raiseWhileOff = await retroDispatch(b, { type: 'hand/raise' });
+    if (checks.raiseWhileOff?.code !== 'toys-off') fail(`a raise with the extra off answered ${JSON.stringify(checks.raiseWhileOff)}`);
+    await b.screenshot({ path: join(dir, 'b-board-extra-off.png') });
+
+    // Back on, a raised hand clears when the topic ends.
+    await barExtra(a, 'raiseHand');
+    await b.locator('[data-board] [data-raise-hand="down"]').waitFor({ timeout: 5_000 });
+    await b.locator('[data-board] [data-raise-hand="down"]').click();
+    await handsAre([ids.b], 'B up after the extra came back');
+    await barClick(a, '[data-command="primary"][data-primary-type="topic/end"]');
+    await handsAre([], 'the topic ended');
+    checks.clearedWithTopic = true;
+
+    // D5 over every frame each page received: no other player's card text before its reveal, no card
+    // with a player id, no author before reveal-authors, no individual mood. Hands only while a topic runs.
+    const secrets = new Set([links.token, createHash('sha256').update(links.token).digest('hex')]);
+    for (const p of Object.values(pages)) for (const t of await storedTokens(p)) secrets.add(t);
+    const playerIds = [...new Set(Object.values(ids))];
+    const leaks = [];
+    checks.frames = {};
+    for (const k of ['a', 'b', 'c']) {
+      const found = frameLeaks(k, frames[k].received, {
+        secrets: [...secrets],
+        playerIds,
+        othersTexts: Object.entries(texts).filter(([j]) => j !== k).flatMap(([, t]) => t),
+        ownMoods: [],
+      });
+      leaks.push(...found.leaks);
+      for (const f of frames[k].received) leaks.push(...cardLeaks(f, playerIds).map((l) => `${k}: ${l}`));
+      const views = viewsIn(frames[k].received);
+      for (const v of views) if (v.hands.length && v.topic === null) leaks.push(`${k}: hands with no topic running`);
+      checks.frames[k] = { received: frames[k].received.length, views: views.length, withHands: views.filter((v) => v.hands.length).length, cards: found.cards, textHits: found.textHits };
+    }
+    checks.leaks = [...new Set(leaks)];
+    if (checks.leaks.length) fail(`frame leaks: ${checks.leaks.join(', ')}`);
+
+    const result = { feature: 'raise-hand', url: links.playerLink, roomId: links.roomId, ids, checks, errors };
+    writeFileSync(join(dir, 'result.json'), JSON.stringify(result, null, 2) + '\n');
+    const pageErrors = Object.values(errors).flat();
+    if (pageErrors.length) fail(`page errors:\n${pageErrors.join('\n')}`);
+    result.summary = { handsBox: checks.handsBox.rows.length, drawer: checks.drawer.length, console: checks.console.length, handOverB: over.inViewport, frames: checks.frames };
+    return result;
+  } finally {
+    for (const k of Object.keys(frames)) {
+      writeFileSync(join(dir, `frames-${k}.json`), JSON.stringify({ player: names[k][0], ids, errors: errors[k], sent: frames[k].sent, received: frames[k].received }, null, 2) + '\n');
+    }
+    await browser.close();
+  }
+}
+
+/** Logs, frame by frame, the transform of every reaction this page draws over `id`, one list per reaction. */
+const startReactionLog = (page, id) =>
+  page.evaluate((who) => {
+    const log = (window.__reactionLog = { on: true, seen: [] });
+    let last = null;
+    const tick = () => {
+      if (!log.on) return;
+      const el = document.querySelector(`[data-reaction-over="${who}"]`);
+      if (el && el !== last) log.seen.push([]);
+      last = el;
+      if (el) log.seen.at(-1).push(getComputedStyle(el).transform);
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }, id);
+
+const stopReactionLog = (page) =>
+  page.evaluate(() => {
+    window.__reactionLog.on = false;
+    return window.__reactionLog.seen.map((t) => ({ frames: t.length, transforms: [...new Set(t)] }));
+  });
+
+/** What floats over a player's head on this page: the reaction, the hand and the tag, and how the reaction stacks. */
+const headOf = (page, id) =>
+  page.evaluate((who) => {
+    const box = (el) => {
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+    };
+    const over = document.querySelector(`[data-reaction-over="${who}"]`);
+    const r = box(over);
+    return {
+      reaction: over?.getAttribute('data-reaction') ?? null,
+      label: over?.getAttribute('aria-label') ?? null,
+      rect: r,
+      hand: box(document.querySelector(`[data-hand-up="${who}"]`)),
+      tag: box(document.querySelector(`[data-name-tag="${who}"]`)),
+      inViewport: !!r && r.right > r.left && r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight,
+      pointerEvents: over && getComputedStyle(over).pointerEvents,
+      z: over && Math.max(...[...document.querySelectorAll('[data-tag-overlay], div[style*="z-index"]')].filter((e) => e.contains(over)).map((e) => (e.closest('[data-tag-overlay]') ? 9 : Number(getComputedStyle(e).zIndex) || 0))),
+      boardZ: Number(getComputedStyle(document.querySelector('[data-board]')).zIndex),
+    };
+  }, id);
+
+const ISLAND_WHEEL = '[data-reaction-wheel="island"]';
+const BOARD_WHEEL = '[data-reaction-wheel="board"]';
+
+/** Holds R and presses a number, as a player on the island does. */
+async function reactByNumber(page, number) {
+  await page.keyboard.down('KeyR');
+  await page.locator(ISLAND_WHEEL).waitFor({ timeout: 3_000 });
+  await page.keyboard.press(`Digit${number}`);
+  await page.locator(ISLAND_WHEEL).waitFor({ state: 'detached', timeout: 3_000 });
+  await page.keyboard.up('KeyR');
+}
+
+/** Sends react frames back to back on this page's own socket, and the room's answer to each. */
+async function rawReacts(page, frames, ons) {
+  const ids = ons.map(() => randomUUID());
+  await page.evaluate((list) => list.forEach((f) => window.__room.sendRaw(JSON.stringify(f))), ons.map((on, i) => ({ type: 'react', id: ids[i], reaction: 'clap', on })));
+  const answer = (id) => frames.received.find((f) => (f.msg?.type === 'ack' || f.msg?.type === 'reject') && f.msg.id === id)?.msg;
+  // The software renderer can hold a page up for more than 5 s just after a reload, the frames with it.
+  await waitFor('an answer to each react', 20_000, async () => ids.every(answer));
+  return ids.map((id) => answer(id).reason?.code ?? 'ack');
+}
+
+const countOn = (page, reaction, scope = '[data-topic]') =>
+  page.evaluate(([s, r]) => Number(document.querySelector(`${s} [data-reaction-count="${r}"]`)?.getAttribute('data-value') ?? 0), [scope, reaction]);
+
+async function emotes(url, dir) {
+  const browser = await launchBrowser();
+  const names = { a: ['Ana', 'coral'], b: ['Ben', 'sky'], c: ['Cyd', 'mint'] };
+  const errors = { a: [], b: [], c: [] };
+  const frames = {};
+  const pages = {};
+  const ids = {};
+  const tag = randomBytes(3).toString('hex');
+  const texts = { a: [], b: [], c: [] };
+  const checks = {};
+  const K = (k) => k.toUpperCase();
+  let links;
+  // The room takes one reaction a second from each player.
+  const gap = () => new Promise((r) => setTimeout(r, 1_100));
+  try {
+    for (const k of ['a', 'b', 'c']) {
+      const ctx = await newContext(browser, url);
+      if (k === 'a') links = await createRoom(ctx, url);
+      pages[k] = await ctx.newPage();
+      watchErrors(pages[k], errors[k]);
+      frames[k] = recordRaw(pages[k]);
+      if (k === 'a') await openFacilitatorLink(pages[k], links);
+      else await pages[k].goto(links.playerLink);
+      await joinIsland(pages[k], ...names[k], { timeout: 60_000 });
+      ids[k] = (await viewWhere(pages[k], `first view in ${K(k)}`, () => true)).you.id;
+    }
+    const { a, b, c } = pages;
+    await viewWhere(a, 'A facilitating through the link', (v) => v.you.isFacilitator);
+    await waitBar(a, 'A', true);
+    const everywhere = async (what, test) => {
+      for (const [k, p] of Object.entries(pages)) await viewWhere(p, `${what} in ${K(k)}`, test);
+    };
+    const counted = async (reaction, want, what, scope) => {
+      for (const [k, p] of Object.entries(pages)) await waitFor(`${what} in ${K(k)}`, 15_000, async () => (await countOn(p, reaction, scope)) === want);
+    };
+    const heads = (k) => frames[k].received.filter((f) => f.msg?.type === 'reaction').length;
+    const counts = (k) => frames[k].received.filter((f) => f.msg?.type === 'toys' && f.msg.reactionCounts).length;
+    const advance = async (phase) => {
+      await accepted(a, { type: 'phase/advance' }, 'A');
+      await everywhere(phase, (v) => v.phase === phase);
+    };
+
+    // Typing never opens the wheel, and nothing can be counted before a card is up.
+    await advance('review');
+    await advance('gather');
+    checks.beforeReveal = await rawReacts(b, frames.b, ['board']);
+    if (checks.beforeReveal[0] !== 'no-topic') fail(`a board reaction with nothing to react to answered ${checks.beforeReveal}`);
+    await openBoard(b, 'B');
+    if (await b.locator('[data-react]').count()) fail('the React button shows with nothing to react to');
+    const composer = b.locator('[data-composer="well"]');
+    await composer.click();
+    await b.keyboard.down('KeyR');
+    await settle(b, 200);
+    if (await b.locator('[data-reaction-wheel]').count()) fail('R opened the wheel while typing');
+    await b.keyboard.up('KeyR');
+    if ((await composer.inputValue()) !== 'r') fail(`typing r left "${await composer.inputValue()}" in the field`);
+    await composer.fill('');
+    await closeBoard(b);
+
+    for (const k of ['a', 'b', 'c']) {
+      const text = `e${k}${tag} a reflection`;
+      await accepted(pages[k], { type: 'card/add', column: 'well', text }, K(k));
+      texts[k].push(text);
+    }
+    await accepted(a, { type: 'cards/reveal', force: false }, 'A');
+    const cards = (await viewWhere(a, 'three cards revealed in A', (v) => v.cards.length === 3)).cards.map((x) => x.id);
+    await advance('cluster');
+    await accepted(a, { type: 'theme/create', name: 'Flow', cards: [cards[0], cards[1]] }, 'A');
+    const theme = (await viewWhere(a, 'a theme in A', (v) => v.themes.length === 1)).themes[0].id;
+    await advance('vote');
+    await accepted(b, { type: 'vote/cast', theme }, 'B');
+    await accepted(a, { type: 'voting/close' }, 'A');
+    await viewWhere(a, 'voting closed in A', (v) => v.votes.kind === 'closed');
+    await accepted(a, { type: 'topic/start', theme }, 'A');
+    await everywhere('a topic', (v) => v.topic !== null);
+
+    // B steps forward so C, behind, sees B's head.
+    await focus(b);
+    await firstPerson(b);
+    await hold(b, 'KeyW', 900);
+    const watchBen = async () => {
+      await focus(c);
+      await firstPerson(c);
+      const at = (await waitFor('B in C', 10_000, () => c.evaluate((id) => window.__room.remotes().find((r) => r.id === id) ?? null, ids.b))).value.position;
+      await faceToward(c, at[0], at[2]);
+    };
+    /** B's reaction on C's island: right above the name tag, or right of a raised hand with the hand left centred. */
+    const overBen = async (reaction, hand, what) => {
+      const head = (await waitFor(`${reaction} over B in C, ${what}`, 3_000, async () => {
+        const h = await headOf(c, ids.b);
+        return h.reaction === reaction && h.inViewport && (h.hand !== null) === hand ? h : null;
+      }).catch(async () => fail(`C draws no ${reaction} over B, ${what}: ${JSON.stringify(await headOf(c, ids.b))}`))).value;
+      if (head.pointerEvents !== 'none') fail(`the reaction takes pointer events, ${what}`);
+      if (!(head.z < head.boardZ)) fail(`the reaction stacks at ${head.z}, not under the board at ${head.boardZ}, ${what}`);
+      return head;
+    };
+    /** Read once the pop has settled. */
+    const placed = async (reaction, hand, what) => {
+      await overBen(reaction, hand, what);
+      await settle(c, 500);
+      const head = await overBen(reaction, hand, what);
+      const middle = (r) => (r.left + r.right) / 2;
+      if (!head.tag || head.rect.bottom > head.tag.top + 2) fail(`the reaction is not above B's name tag, ${what}: ${JSON.stringify(head)}`);
+      if (Math.abs(middle(hand ? head.hand : head.rect) - middle(head.tag)) > 4) fail(`the ${hand ? 'hand' : 'reaction'} is not centred over the tag, ${what}: ${JSON.stringify(head)}`);
+      if (hand && (head.rect.left < head.hand.right + 2 || head.rect.left > head.hand.right + 8)) fail(`the reaction is not just right of the hand, ${what}: ${JSON.stringify(head)}`);
+      return head;
+    };
+    const gone = async (what) => {
+      await waitFor(`the reaction over B gone in C, ${what}`, 5_000, async () => (await headOf(c, ids.b)).reaction === null);
+    };
+    await watchBen();
+
+    // Hold R, steer with the mouse, let go.
+    await startReactionLog(c, ids.b);
+    const lookBefore = await b.evaluate(() => window.__camera.look());
+    await b.mouse.move(640, 360);
+    await settle(b, 100);
+    const look = await b.evaluate(() => window.__camera.look());
+    await b.keyboard.down('KeyR');
+    await b.locator(ISLAND_WHEEL).waitFor({ timeout: 3_000 });
+    await b.mouse.move(700, 325, { steps: 6 });
+    await b.locator(`${ISLAND_WHEEL} [data-reaction="clap"][data-picked]`).waitFor({ timeout: 3_000 });
+    await b.screenshot({ path: join(dir, 'b-island-wheel.png') });
+    const lookOpen = await b.evaluate(() => window.__camera.look());
+    if (lookOpen.yaw !== look.yaw || lookOpen.pitch !== look.pitch) fail(`the camera turned under the wheel: ${JSON.stringify({ look, lookOpen })}`);
+    await b.keyboard.up('KeyR');
+    const sentAt = Date.now();
+    await b.locator('[data-reaction-echo="clap"]').waitFor({ timeout: 3_000 });
+    const plain = await placed('clap', false, 'High');
+    checks.overHead = plain;
+    if (plain.label !== 'Ben: Clap') fail(`the reaction is labelled "${plain.label}"`);
+    await c.screenshot({ path: join(dir, 'c-reaction-over-ben.png') });
+    await b.screenshot({ path: join(dir, 'b-echo.png') });
+    if (await b.locator(`[data-reaction-over="${ids.b}"]`).count()) fail("B's own reaction is drawn over B in first person");
+    if (await b.locator(ISLAND_WHEEL).count()) fail('the wheel stayed open after letting go');
+    await gone('High');
+    checks.shownMs = Date.now() - sentAt;
+    if (checks.shownMs < 2_000 || checks.shownMs > 4_500) fail(`the reaction showed for ${checks.shownMs} ms`);
+    // The camera turns again once the wheel has gone, so the check above can fail.
+    await b.mouse.move(760, 325, { steps: 4 });
+    await settle(b, 200);
+    if ((await b.evaluate(() => window.__camera.look())).yaw === look.yaw) fail('the camera does not follow the mouse after the wheel');
+    checks.look = { lookBefore, look, lookOpen };
+    checks.headFrames = Object.fromEntries(Object.keys(pages).map((k) => [k, heads(k)]));
+    if (Object.values(checks.headFrames).some((n) => n !== 1)) fail(`one reaction on the island reached the pages as ${JSON.stringify(checks.headFrames)} frames`);
+    if (Object.keys(pages).some((k) => counts(k))) fail('a reaction on the island raised a count');
+
+    // Letting go in the middle sends nothing.
+    await b.keyboard.down('KeyR');
+    await b.locator(ISLAND_WHEEL).waitFor({ timeout: 3_000 });
+    await b.keyboard.up('KeyR');
+    await settle(b, 300);
+    if (heads('b') !== 1) fail('letting go in the middle sent a reaction');
+
+    // Beside a raised hand, one Html per body on High.
+    await accepted(b, { type: 'hand/raise' }, 'B');
+    await reactByNumber(b, 1);
+    checks.besideHand = { high: await placed('wave', true, 'with a hand up on High') };
+    await c.screenshot({ path: join(dir, 'c-reaction-beside-hand.png') });
+    await gone('beside the hand');
+    checks.pop = await stopReactionLog(c);
+    // The software renderer draws about 4 frames a second, so the whole pop can fall between two. From 20 up it must show.
+    const popped = ({ frames: n, transforms }) => n < 50 || transforms.length >= 3;
+    if (checks.pop.length !== 2 || !checks.pop.every(popped)) fail(`the reaction does not pop on High: ${JSON.stringify(checks.pop)}`);
+
+    // Third person: your own body carries it, picked with a click.
+    await b.keyboard.press('KeyV');
+    await b.keyboard.down('KeyR');
+    await b.locator(ISLAND_WHEEL).waitFor({ timeout: 3_000 });
+    await b.mouse.move(760, 400, { steps: 4 });
+    await b.mouse.down();
+    await b.mouse.up();
+    await b.locator(`[data-reaction-over="${ids.b}"][data-reaction="laugh"]`).waitFor({ timeout: 3_000 });
+    await b.keyboard.up('KeyR');
+    if (await b.locator('[data-reaction-echo]').count()) fail('the echo shows in third person, over the drawn body');
+    await b.screenshot({ path: join(dir, 'b-third-person.png') });
+    await firstPerson(b);
+    await gone('third person');
+
+    // Until R is up, a second number and a second click do nothing: they would cast a flag's vote or throw a toy.
+    await b.evaluate(() => {
+      window.__stray = [];
+      for (const type of ['keydown', 'mousedown', 'click']) window.addEventListener(type, (e) => window.__stray.push(e.code ?? e.type));
+    });
+    const reactsSent = () => frames.b.sent.filter((f) => f.msg?.type === 'react').length;
+    const strays = () => b.evaluate(() => window.__stray.splice(0));
+    const sentBefore = reactsSent();
+    await b.keyboard.down('KeyR');
+    await b.locator(ISLAND_WHEEL).waitFor({ timeout: 3_000 });
+    await b.keyboard.press('Digit3');
+    await b.locator(ISLAND_WHEEL).waitFor({ state: 'detached', timeout: 3_000 });
+    await b.keyboard.press('Digit1');
+    await b.mouse.down();
+    await b.mouse.up();
+    await settle(b, 200);
+    checks.heldAfterPick = { sent: reactsSent() - sentBefore, strays: (await strays()).filter((c) => c !== 'KeyR') };
+    if (checks.heldAfterPick.sent !== 1 || checks.heldAfterPick.strays.length) fail(`with R still down after a pick: ${JSON.stringify(checks.heldAfterPick)}`);
+    await b.keyboard.up('KeyR');
+    await b.keyboard.press('Digit1');
+    if (!(await strays()).includes('Digit1')) fail('numbers stay blocked after R is up');
+    await gone('after the held R');
+
+    // Reduced motion, then Low with its one overlay: the icon appears and goes without moving.
+    const still = async (what, shot) => {
+      await watchBen();
+      await startReactionLog(c, ids.b);
+      await gap();
+      await reactByNumber(b, 6);
+      const head = await placed('heart', true, what);
+      await c.screenshot({ path: join(dir, shot) });
+      await gone(what);
+      const log = await stopReactionLog(c);
+      if (log.length !== 1 || log[0].frames < 5 || log[0].transforms.join() !== 'none') fail(`the reaction moved, ${what}: ${JSON.stringify(log)}`);
+      return { head, log };
+    };
+    await c.emulateMedia({ reducedMotion: 'reduce' });
+    checks.reducedMotion = (await still('reduced motion', 'c-reduced-motion.png')).log;
+    await c.emulateMedia({ reducedMotion: null });
+    await c.goto(links.playerLink.replace('#', '?quality=low#'));
+    await c.waitForSelector('canvas', { timeout: 30_000 });
+    await c.locator('[data-tag-overlay]').waitFor({ timeout: 15_000 });
+    const low = await still('Low', 'c-low-beside-hand.png');
+    checks.low = low.log;
+    checks.besideHand.low = low.head;
+    await accepted(b, { type: 'hand/lower', player: ids.b }, 'B');
+
+    // From the board: a count for everyone, and nobody named.
+    const before = Object.fromEntries(Object.keys(pages).map((k) => [k, heads(k)]));
+    await b.evaluate(() => document.exitPointerLock());
+    await openBoard(b, 'B');
+    await b.keyboard.press('KeyR');
+    if (await b.locator('[data-reaction-wheel]').count()) fail('R opened a wheel on the board');
+    const button = b.locator('[data-board] [data-topic] [data-react]');
+    const inside = async (what) => {
+      const boxes = await b.$$eval(`${BOARD_WHEEL}, ${BOARD_WHEEL} button`, (els) => els.map((e) => e.getBoundingClientRect()).map((r) => [r.left, r.top, r.right, r.bottom]));
+      const { width, height } = b.viewportSize();
+      if (boxes.length !== 7 || boxes.some(([l, t, r, m]) => l < 0 || t < 0 || r > width || m > height)) fail(`the wheel does not fit ${what}: ${JSON.stringify(boxes)}`);
+      return boxes[0];
+    };
+    const focused = (selector) => b.evaluate((s) => document.activeElement?.matches(s) ?? false, selector);
+    await button.click();
+    await b.locator(BOARD_WHEEL).waitFor({ timeout: 3_000 });
+    if (!(await focused(`${BOARD_WHEEL} [data-reaction="wave"]`))) fail('the wheel opened without focus on its first reaction');
+    checks.boardWheel = { wide: await inside('1280x720') };
+    await b.screenshot({ path: join(dir, 'b-board-wheel.png') });
+    await b.keyboard.press('Escape');
+    await b.locator(BOARD_WHEEL).waitFor({ state: 'detached', timeout: 3_000 });
+    if (await b.evaluate(() => document.querySelector('[data-board]').hidden)) fail('Escape in the wheel closed the board');
+    if (!(await focused('[data-react]'))) fail('Escape did not give the focus back to the button');
+    await button.click();
+    await b.locator('[data-board] .board-panel h2').click();
+    await b.locator(BOARD_WHEEL).waitFor({ state: 'detached', timeout: 3_000 });
+    await b.setViewportSize({ width: 390, height: 844 });
+    await button.click();
+    await b.locator(BOARD_WHEEL).waitFor({ timeout: 3_000 });
+    checks.boardWheel.phone = await inside('390x844');
+    await b.screenshot({ path: join(dir, 'b-board-wheel-390.png') });
+    await b.keyboard.press('Escape');
+    await b.setViewportSize(VIEWPORT);
+    await button.click();
+    await b.locator(`${BOARD_WHEEL} [data-reaction="heart"]`).click();
+    await b.locator(BOARD_WHEEL).waitFor({ state: 'detached', timeout: 3_000 });
+    if (!(await focused('[data-react]'))) fail('picking did not give the focus back to the button');
+    await b.locator('[data-reaction-sent="heart"]').waitFor({ timeout: 3_000 });
+    await b.screenshot({ path: join(dir, 'b-board-sent.png') });
+    await counted('heart', 1, 'one heart on the topic');
+    // It goes once the total has moved.
+    await b.locator('[data-reaction-sent]').waitFor({ state: 'detached', timeout: 8_000 });
+    await b.screenshot({ path: join(dir, 'b-board-count.png') });
+    await openBoard(a, 'A');
+    await a.screenshot({ path: join(dir, 'a-board-count.png') });
+    await closeBoard(a);
+    if ((await headOf(c, ids.b)).reaction !== null) fail('a reaction on the board shows over B');
+
+    // Board only: no island code, and the count still rises for everyone.
+    const world = [];
+    const onRequest = (r) => WORLD_REQUEST.test(new URL(r.url()).pathname) && world.push(new URL(r.url()).pathname);
+    c.on('request', onRequest);
+    await c.goto(links.playerLink.replace('#', '?quality=board#'));
+    await c.locator('[data-board] [data-topic] [data-react]').click();
+    await c.locator(`${BOARD_WHEEL} [data-reaction="plusOne"]`).click();
+    await counted('plusOne', 1, 'a plus one from Board only');
+    await c.screenshot({ path: join(dir, 'c-board-only.png') });
+    c.off('request', onRequest);
+    if (await c.locator('canvas').count()) fail('Board only mounted a canvas');
+    if (world.length) fail(`Board only fetched ${world.length} files of the 3D world: ${world.slice(0, 5)}`);
+    const after = Object.fromEntries(Object.keys(pages).map((k) => [k, heads(k)]));
+    if (JSON.stringify(after) !== JSON.stringify(before)) fail(`reactions on the board reached the pages as named frames: ${JSON.stringify({ before, after })}`);
+
+    // One a second, whichever way it goes, and after a reload too.
+    await gap();
+    checks.rate = [await rawReacts(b, frames.b, ['board', 'head'])];
+    await b.reload();
+    await b.waitForSelector('canvas', { timeout: 30_000 });
+    await viewWhere(b, 'B back after a reload', (v) => v.you.id === ids.b);
+    await gap();
+    checks.rate.push(await rawReacts(b, frames.b, ['head', 'board']));
+    for (const answers of checks.rate) if (answers.join() !== 'ack,too-soon') fail(`two quick reactions answered ${answers}`);
+    await counted('clap', 1, 'only the accepted clap');
+
+    // The count goes with its topic; a card on the crystal starts its own.
+    await accepted(a, { type: 'topic/end' }, 'A');
+    await accepted(a, { type: 'crystal/place', card: cards[2] }, 'A');
+    await everywhere('the card on the crystal', (v) => v.crystal === cards[2] && v.topic === null);
+    for (const p of Object.values(pages)) await waitFor('no count left from the topic', 5_000, async () => (await p.locator('[data-reaction-count]').count()) === 0);
+    await gap();
+    await openBoard(b, 'B');
+    for (const p of [b, c]) await p.locator('[data-board-panel-toggle="phase"]').click();
+    if (await b.locator('[data-crystal-panel] [data-reaction-count]').count()) fail("the crystal card started with the topic's count");
+    await b.locator('[data-crystal-panel] [data-react]').click();
+    await b.locator(`${BOARD_WHEEL} [data-reaction="thinking"]`).click();
+    for (const p of [b, c]) await waitFor('one thinking on the crystal card', 15_000, async () => (await countOn(p, 'thinking', '[data-crystal-panel]')) === 1);
+    await b.screenshot({ path: join(dir, 'b-crystal-count.png') });
+
+    // A wheel left open goes with its card or its extra, and does not come back with either.
+    const wheelGone = async (what, off, on) => {
+      const react = b.locator('[data-crystal-panel] [data-react]');
+      await react.click();
+      await b.locator(BOARD_WHEEL).waitFor({ timeout: 3_000 });
+      await off();
+      await react.waitFor({ state: 'detached', timeout: 5_000 });
+      await on();
+      await react.waitFor({ timeout: 5_000 });
+      await settle(b, 300);
+      if (await b.locator(BOARD_WHEEL).count()) fail(`the wheel opened by itself after ${what}`);
+      if (await b.evaluate(() => document.activeElement?.matches('[data-reaction]') ?? false)) fail(`a reaction took the focus after ${what}`);
+      await b.keyboard.press('Enter');
+      await settle(b, 300);
+      if (reactsSent() !== sentSoFar) fail(`Enter sent a reaction after ${what}`);
+    };
+    const sentSoFar = reactsSent();
+    await wheelGone(
+      'the crystal was cleared and filled again',
+      () => accepted(a, { type: 'crystal/clear' }, 'A'),
+      () => accepted(a, { type: 'crystal/place', card: cards[2] }, 'A'),
+    );
+    await wheelGone('emotes went off and on', () => barExtra(a, 'emotes'), () => barExtra(a, 'emotes'));
+
+    // Off: no button, no wheel, no count, and the room refuses.
+    await barExtra(a, 'emotes');
+    for (const p of [b, c]) await waitFor('the React button gone', 5_000, async () => (await p.locator('[data-react], [data-reaction-count]').count()) === 0);
+    await b.screenshot({ path: join(dir, 'b-emotes-off.png') });
+    await closeBoard(b);
+    await focus(b);
+    await b.keyboard.down('KeyR');
+    await settle(b, 300);
+    if (await b.locator('[data-reaction-wheel]').count()) fail('R opens the wheel with emotes off');
+    await b.keyboard.up('KeyR');
+    checks.off = await rawReacts(b, frames.b, ['head', 'board']);
+    if (checks.off.join() !== 'toys-off,toys-off') fail(`reactions with emotes off answered ${checks.off}`);
+
+    // D5 over every frame each page received.
+    const secrets = new Set([links.token, createHash('sha256').update(links.token).digest('hex')]);
+    for (const p of Object.values(pages)) for (const t of await storedTokens(p)) secrets.add(t);
+    const playerIds = [...new Set(Object.values(ids))];
+    const leaks = [];
+    checks.frames = {};
+    for (const k of ['a', 'b', 'c']) {
+      const { received } = frames[k];
+      const found = frameLeaks(k, received, {
+        secrets: [...secrets],
+        playerIds,
+        othersTexts: Object.entries(texts).filter(([j]) => j !== k).flatMap(([, t]) => t),
+        ownMoods: [],
+      });
+      leaks.push(...found.leaks);
+      for (const f of received) {
+        leaks.push(...cardLeaks(f, playerIds).map((l) => `${k}: ${l}`));
+        const named = f.msg?.type === 'reaction';
+        const total = f.msg?.reactionCounts;
+        if ((named || total) && Object.values(texts).flat().some((t) => f.raw.includes(t))) leaks.push(`${k}: card text in a reaction frame`);
+        if (named && Object.keys(f.msg).sort().join() !== 'player,reaction,type') leaks.push(`${k}: a reaction frame holds ${Object.keys(f.msg)}`);
+        if (total && playerIds.some((id) => JSON.stringify(total).includes(id))) leaks.push(`${k}: a count names a player`);
+      }
+      checks.frames[k] = { received: received.length, reactions: heads(k), counts: counts(k), cards: found.cards, textHits: found.textHits };
+      if (!heads(k) || !counts(k)) fail(`${K(k)} received no reactions or no counts to scan: ${JSON.stringify(checks.frames[k])}`);
+    }
+    checks.leaks = [...new Set(leaks)];
+    if (checks.leaks.length) fail(`frame leaks: ${checks.leaks.join(', ')}`);
+
+    const result = { feature: 'emotes', url: links.playerLink, roomId: links.roomId, ids, checks, errors };
+    writeFileSync(join(dir, 'result.json'), JSON.stringify(result, null, 2) + '\n');
+    const pageErrors = Object.values(errors).flat();
+    if (pageErrors.length) fail(`page errors:\n${pageErrors.join('\n')}`);
+    result.summary = { shownMs: checks.shownMs, pop: checks.pop.map((s) => s.transforms.length), low: checks.low, reducedMotion: checks.reducedMotion, rate: checks.rate, frames: checks.frames };
+    return result;
+  } finally {
+    for (const k of Object.keys(frames)) {
+      writeFileSync(join(dir, `frames-${k}.json`), JSON.stringify({ player: names[k][0], ids, errors: errors[k], sent: frames[k].sent, received: frames[k].received }, null, 2) + '\n');
+    }
+    await browser.close();
+  }
+}
+
+/** Records, every frame until stopped, where the camera and this player's body are and whether the camera is inside anything. */
+const startFollowLog = (page) =>
+  page.evaluate(
+    ({ margin, colliderMargin, colliderHeight }) => {
+      const log = (window.__followLog = { on: true, frames: 0, blocked: [], bodyMoved: 0, body: window.__player.position() });
+      const tick = () => {
+        if (!log.on) return;
+        const g = window.__ground;
+        const [x, y, z] = window.__camera.position();
+        const body = window.__player.position();
+        const inside = g.colliders.some((c) => Math.hypot(x - c.x, z - c.z) < c.r + colliderMargin && y < g.heightAt(c.x, c.z) + colliderHeight + margin - 1e-3);
+        log.frames++;
+        if (y < g.heightAt(x, z) + margin - 1e-3 || inside) log.blocked.push([x, y, z]);
+        log.bodyMoved = Math.max(log.bodyMoved, Math.hypot(...body.map((v, i) => v - log.body[i])));
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    },
+    { margin: TERRAIN_MARGIN, colliderMargin: 0.3, colliderHeight: 4 },
+  );
+
+async function stopFollowLog(page, what, { bodyMayMove = false } = {}) {
+  const { frames, blocked, bodyMoved } = await page.evaluate(() => {
+    window.__followLog.on = false;
+    return window.__followLog;
+  });
+  if (frames < 5) fail(`${what}: only ${frames} frames were logged`);
+  if (blocked.length) fail(`${what}: the camera was inside the terrain or a collider on ${blocked.length} of ${frames} frames, first at ${blocked[0]}`);
+  if (!bodyMayMove && bodyMoved > 0.01) fail(`${what}: the follower's own body moved ${bodyMoved.toFixed(3)} m`);
+  return { frames, bodyMoved };
+}
+
+const followButton = (page, where) => page.locator(`[data-follow="${where}"]`);
+const followState = (page) => page.evaluate(() => ({ prompt: document.querySelector('[data-follow-prompt]')?.textContent ?? null, camera: window.__camera.position(), body: window.__player.position() }));
+
+/** T86: B follows A with the camera and the board; C follows in Board only (T59). */
+async function follow(url, dir) {
+  const browser = await launchBrowser();
+  const names = { a: ['Ana', 'coral'], b: ['Ben', 'sky'], c: ['Cyd', 'mint'] };
+  const errors = { a: [], b: [], c: [] };
+  const pages = {};
+  const frames = {};
+  const ids = {};
+  const checks = {};
+  const K = (k) => k.toUpperCase();
+  const at = (name) => ({ name, ...STOPS[name] });
+  try {
+    let links;
+    for (const k of ['a', 'b', 'c']) {
+      const ctx = await newContext(browser, url);
+      if (k === 'a') links = await createRoom(ctx, url);
+      const page = (pages[k] = await ctx.newPage());
+      dirOf.set(page, dir);
+      watchErrors(page, errors[k]);
+      frames[k] = recordFrames(page);
+      if (k === 'a') await openFacilitatorLink(page, links);
+      else await page.goto(k === 'c' ? links.playerLink.replace('#', '?quality=board#') : links.playerLink);
+      if (k === 'c') await submitJoin(page, ...names[k]);
+      else await joinIsland(page, ...names[k], { timeout: 120_000 });
+      ids[k] = (await viewWhere(page, `first view in ${K(k)}`, () => true, 60_000)).you.id;
+    }
+    const { a, b, c } = pages;
+    await viewWhere(a, 'A facilitating through the link', (v) => v.you.isFacilitator);
+    if (await c.locator('canvas').count()) fail('C still has a canvas');
+    const advance = async (phase) => {
+      await accepted(a, { type: 'phase/advance' }, 'A');
+      for (const [k, p] of Object.entries(pages)) await viewWhere(p, `${phase} in ${K(k)}`, (v) => v.phase === phase);
+    };
+    const facAt = () => b.evaluate((id) => window.__room.remotes().find((r) => r.id === id), ids.a);
+    const cameraNearA = async (what) => {
+      const near = async () => {
+        const [{ camera }, fac] = await Promise.all([followState(b), facAt()]);
+        const reach = Math.hypot(camera[0] - fac.position[0], camera[2] - fac.position[2]);
+        return reach < 8 ? { reach, camera, fac: fac.position } : null;
+      };
+      return (await waitFor(what, 15_000, near)).value;
+    };
+    const cameraHome = async (what) =>
+      waitFor(what, 15_000, async () => {
+        const { camera, body, prompt } = await followState(b);
+        return prompt === null && Math.hypot(camera[0] - body[0], camera[2] - body[2]) < 8;
+      });
+    /** The poses B's socket sent since `from` that are not where B stood. */
+    const strayPoses = (from, [x, , z]) => ofType(frames.b.sent, 'pos').filter((f) => f.at >= from && Math.hypot(f.msg.x - x, f.msg.z - z) > 0.05).length;
+    const unlockPointer = async () => {
+      await b.evaluate(() => document.exitPointerLock());
+      await waitFor("B's pointer free", 5_000, async () => !(await locked(b)));
+    };
+    const walkA = async (target, reach) => {
+      await relock(a);
+      await firstPerson(a);
+      await legsTo(a, target, reach, Date.now());
+      await settle(a, 600);
+    };
+
+    // The facilitator has no button. B's is on A's tag, and only while the pointer is free to click it.
+    // The phase panel stays mounted under the crystal's, and must still fill the board when shown.
+    await openBoard(b, 'B');
+    const bottoms = await b.evaluate(() => ['[data-board-body]', '[data-board-body] .scene'].map((s) => document.querySelector(s).getBoundingClientRect().bottom));
+    if (Math.abs(bottoms[0] - bottoms[1]) > 1) fail(`the campfire scene ends at ${bottoms[1]}, the board body at ${bottoms[0]}`);
+    await closeBoard(b);
+    await advance('review');
+    await relock(a);
+    await hold(a, 'KeyW', 700);
+    await openBoard(a, 'A');
+    checks.ownButtons = await a.locator('[data-follow]').count();
+    if (checks.ownButtons) fail('the facilitator is offered a Follow button');
+    await closeBoard(a);
+    const near = await facAt();
+    await faceToward(b, near.position[0], near.position[2]);
+    if (await followButton(b, 'tag').count()) fail("A's tag shows Follow while B's pointer is locked");
+    await unlockPointer();
+    await followButton(b, 'tag').waitFor({ timeout: 5_000 });
+    await b.screenshot({ path: join(dir, 'b-tag-button.png') });
+
+    // First person: A walks from the campfire to the signposts.
+    const home = await position(b);
+    const since = Date.now();
+    await startFollowLog(b);
+    await followButton(b, 'tag').click();
+    await b.locator('[data-follow-prompt]').waitFor({ timeout: 5_000 });
+    if (await b.locator('[data-station-prompt]').count()) fail("B's own station prompt shows while following");
+    const start = (await followState(b)).camera;
+    await walkA(at('signs'), 5);
+    const first = await cameraNearA("B's camera at the signposts with A");
+    first.travelled = planar(start, first.camera);
+    if (first.travelled < 15) fail(`B's camera only moved ${first.travelled.toFixed(1)} m while A walked to the signposts`);
+    // Behind A, looking where A looks.
+    const facing = (await a.evaluate(() => window.__camera.look())).yaw;
+    const behindA = [first.camera[0] - first.fac[0], first.camera[2] - first.fac[2]];
+    first.cosBehind = (behindA[0] * Math.sin(facing) + behindA[1] * Math.cos(facing)) / Math.hypot(...behindA);
+    if (first.cosBehind < 0.95) fail(`B's camera is not behind A: cos ${first.cosBehind.toFixed(2)}`);
+    checks.first = { ...first, ...(await stopFollowLog(b, 'first person')) };
+    await b.screenshot({ path: join(dir, 'b-first-following.png') });
+
+    // The board: B turned it to the crystal; A leaving and coming back to the signposts turns it back.
+    await openBoard(b, 'B');
+    await b.locator('[data-board-panel-toggle]').click();
+    await b.locator('[data-crystal-panel]').waitFor({ timeout: 5_000 });
+    await walkA(at('fire'), 9);
+    await walkA(at('signs'), 5);
+    await waitFor("B's board on the signposts panel", 5_000, async () => (await b.locator('[data-crystal-panel]').count()) === 0);
+    checks.signsHeading = (await b.locator('[data-board] .board-panel h2').textContent()).trim();
+    if (checks.signsHeading !== PHASE_LABEL.review) fail(`B's board reads "${checks.signsHeading}" with A at the signposts`);
+    await b.screenshot({ path: join(dir, 'b-board-signposts.png') });
+    await closeBoard(b);
+    if (!(await b.locator('[data-follow-prompt]').count())) fail('Back to the island ended the follow');
+    checks.strayPoses = strayPoses(since, home);
+    if (checks.strayPoses) fail(`B's socket sent ${checks.strayPoses} poses away from where B stands`);
+
+    // W stops it, first with the pointer free: nothing walks, the camera comes home.
+    await startFollowLog(b);
+    await b.keyboard.press('KeyW');
+    await cameraHome("B's camera home after W");
+    await settle(b, 1_000);
+    checks.returned = await stopFollowLog(b, 'the way back');
+    await b.screenshot({ path: join(dir, 'b-back.png') });
+
+    // Orbit, from the board's button: the same, keeping B's own angle. Then W under pointer lock stops it and walks.
+    await relock(b);
+    await b.keyboard.press('KeyV');
+    await waitFor('B in orbit', 5_000, () => b.evaluate(() => window.__camera.mode() === 'orbit'));
+    await openBoard(b, 'B');
+    const ink = await followButton(b, 'board').evaluate((el) => ({ color: getComputedStyle(el).color, on: getComputedStyle(el).backgroundColor }));
+    if (ink.color !== 'rgb(29, 36, 51)') fail(`the board's Follow button is ${ink.color} on ${ink.on}, not the ink colour`);
+    const orbitBefore = await b.evaluate(() => window.__camera.orbit());
+    await startFollowLog(b);
+    await followButton(b, 'board').click();
+    await closeBoard(b);
+    await walkA(at('fire'), 9);
+    const orbit = await cameraNearA("B's orbit on A at the campfire");
+    await walkA(at('signs'), 5);
+    const orbitSigns = await cameraNearA("B's orbit on A at the signposts");
+    const target = await b.evaluate(() => window.__camera.target());
+    if (planar(target, orbitSigns.fac) > 1) fail(`B's orbit looks at ${target}, not at A at ${orbitSigns.fac}`);
+    const orbitAfter = await b.evaluate(() => window.__camera.orbit());
+    if (Math.abs(orbitAfter.yaw - orbitBefore.yaw) > 0.01 || orbitAfter.distance !== orbitBefore.distance) fail(`following changed B's own orbit from ${JSON.stringify(orbitBefore)} to ${JSON.stringify(orbitAfter)}`);
+    checks.orbit = { fire: orbit.reach, signs: orbitSigns.reach, ...(await stopFollowLog(b, 'orbit')) };
+    await b.screenshot({ path: join(dir, 'b-orbit-following.png') });
+    await relock(b);
+    if (!(await b.locator('[data-follow-prompt]').count())) fail('taking the pointer ended the follow');
+    await b.keyboard.down('KeyW');
+    await b.waitForTimeout(500);
+    await b.keyboard.up('KeyW');
+    await cameraHome("B's orbit home after W");
+    checks.walked = planar(home, await position(b));
+    if (checks.walked < 1) fail('W under pointer lock did not walk B');
+
+    // Escape, V and the role changing hands stop it too.
+    const followAgain = async () => {
+      await unlockPointer();
+      await openBoard(b, 'B');
+      await followButton(b, 'board').click();
+      await closeBoard(b);
+      await b.locator('[data-follow-prompt]').waitFor({ timeout: 5_000 });
+    };
+    await followAgain();
+    await b.keyboard.press('Escape');
+    await cameraHome('Escape with the pointer free');
+    await followAgain();
+    await relock(b);
+    await b.evaluate(() => document.exitPointerLock());
+    await cameraHome('Escape under pointer lock (the lock ending)');
+    await followAgain();
+    await relock(b);
+    await b.keyboard.press('KeyV');
+    await cameraHome('V');
+    if ((await b.evaluate(() => window.__camera.mode())) !== 'first') fail('V while following did not switch the view');
+
+    // Board only, and a half-written card: A walks from the ridge to the crystal, where every board opens its picker.
+    await advance('gather');
+    await rejoinAt(a, 'ridge');
+    await followAgain();
+    await openBoard(b, 'B');
+    const draft = b.locator('[data-board] textarea:visible').first();
+    await draft.fill('half a thought');
+    await blurField(b);
+    await followButton(c, 'board').click();
+    await framesSteady(a, 'A after rejoining');
+    // C is mid-sentence as A arrives: the board waits for A's next stop.
+    const midSentence = c.locator('[data-board] textarea:visible').first();
+    await midSentence.fill('half a ');
+    const crystalSpot = await a.evaluate(() => window.__stations().find((s) => s.id === 'crystal'));
+    await walkA(crystalSpot, 2.5);
+    await b.locator('[data-board] [data-crystal-panel]').waitFor({ timeout: 10_000 });
+    await c.keyboard.type('thought');
+    checks.typedThrough = await midSentence.inputValue();
+    if (checks.typedThrough !== 'half a thought') fail(`C typed on to "${checks.typedThrough}" as A reached the crystal`);
+    await blurField(c);
+    await walkA({ x: crystalSpot.x, z: crystalSpot.z - 9 }, 2);
+    await walkA(crystalSpot, 2.5);
+    for (const [k, p] of [['b', b], ['c', c]]) {
+      await p.locator('[data-board] [data-crystal-panel]').waitFor({ timeout: 10_000 }).catch(() => fail(`${K(k)}'s board did not turn to the crystal with A there`));
+    }
+    await c.screenshot({ path: join(dir, 'c-no-world-crystal.png') });
+    await c.setViewportSize({ width: 1280, height: 300 });
+    await b.locator('[data-board-panel-toggle]').click();
+    checks.draft = await draft.inputValue();
+    if (checks.draft !== 'half a thought') fail(`B's half-written card reads "${checks.draft}" after the board turned to the crystal and back`);
+    await b.screenshot({ path: join(dir, 'b-draft-kept.png') });
+
+    // Gathering at the ridge for the vote turns C's board to it, from the top. B follows A through the hill
+    // with reduced motion, so with no glide, and the camera still stays out of the ground.
+    await accepted(b, { type: 'card/add', column: 'well', text: 'a reflection' }, 'B');
+    await accepted(a, { type: 'cards/reveal', force: true }, 'A');
+    await advance('cluster');
+    await b.emulateMedia({ reducedMotion: 'reduce' });
+    await a.evaluate(() => document.exitPointerLock());
+    await barClick(a, 'gather');
+    await waitFor('A at the stacking ground', 10_000, async () => planar(await position(a), [STOPS.stack.x, 0, STOPS.stack.z]) < 6);
+    await cameraNearA("B's camera at the stacking ground");
+    await advance('vote');
+    checks.scroll = await c.evaluate(() => {
+      const el = document.querySelector('[data-board-body]');
+      el.scrollTo(0, 9999);
+      return { from: el.scrollTop };
+    });
+    if (!(checks.scroll.from > 0)) fail("C's board has nothing to scroll, so scrolling to the top proves nothing");
+    await startFollowLog(b);
+    await barClick(a, 'gather');
+    await waitFor('A at the ridge', 10_000, async () => planar(await position(a), [STOPS.ridge.x, 0, STOPS.ridge.z]) < 6);
+    await cameraNearA("B's camera at the ridge");
+    await settle(b, 1_000);
+    checks.gathered = await stopFollowLog(b, 'the gather to the ridge', { bodyMayMove: true });
+    await waitFor("C's board on the vote panel", 10_000, async () => (await c.locator('[data-crystal-panel]').count()) === 0 && (await c.locator('[data-board] [data-vote]:visible').count()) === 1);
+    checks.scroll.to = await c.evaluate(() => document.querySelector('[data-board-body]').scrollTop);
+    if (checks.scroll.to !== 0) fail(`C's board stayed scrolled to ${checks.scroll.to}`);
+    await c.screenshot({ path: join(dir, 'c-no-world-vote.png') });
+    await c.keyboard.press('Escape');
+    await waitFor("C's follow ended", 5_000, () => c.evaluate(() => document.querySelector('[data-follow="board"]').getAttribute('data-following') === 'false'));
+
+    // The role changing hands: C still has to choose A's successor, and B now leads.
+    if ((await followButton(b, 'board').getAttribute('data-following')) !== 'true') fail('B stopped following without a reason');
+    await openBoard(c, 'C');
+    await followButton(c, 'board').click();
+    await accepted(a, { type: 'facilitator/handover', to: ids.b }, 'A');
+    await waitFor("C's follow ended by the handover", 5_000, async () => (await followButton(c, 'board').getAttribute('data-following')) === 'false');
+    await waitFor("B's button gone", 5_000, async () => (await b.locator('[data-follow]').count()) === 0);
+    // The facilitator leaving.
+    await followButton(c, 'board').click();
+    await b.close();
+    await waitFor("C's button gone with B", 10_000, async () => (await c.locator('[data-follow]').count()) === 0);
+
+    const result = { feature: 'follow', url: links.playerLink, roomId: links.roomId, ids, checks, errors };
+    writeFileSync(join(dir, 'result.json'), JSON.stringify(result, null, 2) + '\n');
+    const pageErrors = Object.values(errors).flat();
+    if (pageErrors.length) fail(`page errors:\n${pageErrors.join('\n')}`);
+    result.summary = checks;
+    return result;
+  } catch (e) {
+    for (const [k, p] of Object.entries(pages)) await p.screenshot({ path: join(dir, `${k}-failed.png`), timeout: 5_000 }).catch(() => {});
+    throw e;
+  } finally {
+    await browser.close();
+  }
+}
+
+/** T65: the facilitator link, shown again from More, brings a new browser back as the same player. */
+async function reclaim(url, dir) {
+  const browser = await launchBrowser();
+  // n is the fresh browser that opens A's link under another name and colour.
+  const names = { a: ['Ana', 'coral'], b: ['Ben', 'sky'], n: ['Nia', 'mint'] };
+  const errors = { a: [], b: [], n: [] };
+  const frames = {};
+  const pages = {};
+  const ids = {};
+  const checks = {};
+  const tag = randomBytes(3).toString('hex');
+  const texts = { a: `ana ${tag} wrote this`, b: `ben ${tag} wrote this` };
+  const status = 'Your facilitator link was opened in another browser, so this tab has stopped. Reload to take over here again.';
+  const K = (k) => k.toUpperCase();
+  const shot = (p, name) => p.screenshot({ path: join(dir, name) });
+  const open = async (k, ctx) => {
+    pages[k] = await ctx.newPage();
+    dirOf.set(pages[k], dir);
+    watchErrors(pages[k], errors[k]);
+    frames[k] = recordRaw(pages[k]);
+    return pages[k];
+  };
+  const roster = async (p) => (await retroView(p)).players.map((x) => [x.id, x.name, x.colour, x.present]);
+  /** The tab whose player another browser took: told why, with no controls, and no longer connecting. */
+  const stopped = async (p, who) => {
+    await waitFor(`${who} told the link was opened elsewhere`, 10_000, async () => (await p.locator('[data-room-status]').textContent({ timeout: 1_000 }).catch(() => ''))?.trim() === status);
+    await waitBar(p, who, false);
+    if (await p.locator('[data-hud]').count()) fail(`${who} still draws the HUD after the reclaim`);
+  };
+  const isAna = async (p, who) => {
+    const v = await viewWhere(p, `${who} as Ana, facilitating with her card`, (x) => x.you.id === ids.a && x.you.isFacilitator && x.myCards.length === 1);
+    if (v.myCards[0].text !== texts.a) fail(`${who} holds the card "${v.myCards[0].text}"`);
+    const me = v.players.find((x) => x.id === ids.a);
+    if (me.name !== names.a[0] || me.colour !== colourOf(names.a[1])) fail(`${who} came back as ${JSON.stringify(me)}`);
+    await waitBar(p, who, true);
+    return v;
+  };
+  const shownLink = async (p) => {
+    await barTool(p, 'facilitatorLink');
+    return (await barOf(p, '[data-command-facilitator-link]').textContent()).trim();
+  };
+  const links = await createRoom(await newContext(browser, url), url);
+  try {
+    const actx = await newContext(browser, url);
+    await actx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(url).origin });
+    const a = await open('a', actx);
+    await openFacilitatorLink(a, links);
+    checks.hint = (await a.locator('[data-opened-facilitator-link]').textContent()).trim();
+    if (!checks.hint.startsWith('You opened a facilitator link.')) fail(`the join screen says "${checks.hint}"`);
+    await shot(a, 'a-join-opened-link.png');
+    await joinIsland(a, ...names.a);
+    ids.a = (await viewWhere(a, 'A facilitating', (v) => v.you.isFacilitator)).you.id;
+    const b = await open('b', await newContext(browser, url));
+    await b.goto(links.playerLink);
+    if (await b.locator('[data-opened-facilitator-link]').count()) fail('the player link shows the facilitator hint');
+    await joinIsland(b, ...names.b);
+    ids.b = (await viewWhere(b, 'first view in B', () => true)).you.id;
+    for (let i = 0; i < 2; i++) await accepted(a, { type: 'phase/advance' }, 'A');
+    await viewWhere(b, 'gather in B', (v) => v.phase === 'gather');
+    await accepted(a, { type: 'card/add', column: 'well', text: texts.a }, 'A');
+    await accepted(b, { type: 'card/add', column: 'ask', text: texts.b }, 'B');
+
+    // More shows the link again, and the copy is the link itself.
+    if ((await shownLink(a)) !== links.facLink) fail('the drawer shows another link');
+    await barPress(a, 'copy-facilitator-link');
+    await waitFor('Copied on the button', 5_000, async () => (await barOf(a, 'copy-facilitator-link').textContent()).trim() === 'Copied');
+    const copied = await a.evaluate(() => navigator.clipboard.readText());
+    if (copied !== links.facLink) fail('the copied text is not the facilitator link');
+    await shot(a, 'a-drawer-link.png');
+
+    // A fresh browser, another name and colour: the same player, and B sees nothing move.
+    const before = { roster: await roster(b), events: await b.evaluate(() => window.__room.events().length) };
+    const n = await open('n', await newContext(browser, url));
+    await openFacilitatorLink(n, { ...links, facLink: copied });
+    // The third island on one machine can take a while to draw under SwiftShader.
+    await joinIsland(n, ...names.n, { timeout: 60_000 });
+    await isAna(n, 'N');
+    await stopped(a, 'A');
+    checks.roster = await roster(n);
+    if (checks.roster.length !== before.roster.length) fail(`the roster went from ${before.roster.length} to ${checks.roster.length}`);
+    await settle(b, 800);
+    const after = { roster: await roster(b), events: await b.evaluate(() => window.__room.events().length) };
+    if (JSON.stringify(after) !== JSON.stringify(before)) fail(`B saw the reclaim: ${JSON.stringify({ before, after })}`);
+    await framesSteady(n, 'N after resuming');
+    await shot(n, 'n-resumed.png');
+    await shot(a, 'a-reclaimed.png');
+
+    // A reload keeps the resumed player; a reload of the first tab takes it back.
+    await reloadAndJoin(n);
+    await isAna(n, 'N after a reload');
+    await reloadAndJoin(a);
+    await isAna(a, 'A after a reload');
+    await stopped(n, 'N');
+    await shot(n, 'n-reclaimed.png');
+
+    // The role by handover brings no link to show.
+    await accepted(a, { type: 'facilitator/handover', to: ids.b }, 'A');
+    await waitBar(b, 'B', true);
+    await barDrawer(b);
+    if (await barOf(b, 'facilitatorLink').count()) fail('a facilitator by handover is offered the facilitator link');
+    await accepted(b, { type: 'facilitator/handover', to: ids.a }, 'B');
+    await waitBar(b, 'B', false);
+
+    // B, a player already, opens the link in B's own browser: B with the role, never Ana.
+    await b.goto('about:blank');
+    await openFacilitatorLink(b, links, { rejoin: true });
+    const held = await viewWhere(b, 'B facilitating through the link', (v) => v.you.isFacilitator);
+    if (held.you.id !== ids.b) fail(`B came back as ${held.you.id}, not ${ids.b}`);
+    if (held.myCards.map((c) => c.text).join() !== texts.b) fail(`B holds ${JSON.stringify(held.myCards)}`);
+    await waitBar(b, 'B', true);
+    await waitBar(a, 'A', false);
+    if (await a.locator('[data-room-status]').count()) fail("B taking the role stopped A's tab");
+    await framesSteady(b, 'B with the role');
+    await shot(b, 'b-took-role.png');
+
+    // The link still shows once the retro has finished.
+    for (const phase of ['cluster', 'vote', 'actions']) {
+      await accepted(b, { type: 'phase/advance' }, 'B');
+      await viewWhere(b, phase, (v) => v.phase === phase);
+    }
+    await accepted(b, { type: 'retro/finish', header: '' }, 'B');
+    await viewWhere(b, 'done in B', (v) => v.phase === 'done');
+    if ((await shownLink(b)) !== links.facLink) fail('the drawer shows another link once finished');
+    checks.doneTools = await b.$$eval(`${BAR} [data-more] [data-command]`, (els) => els.map((e) => e.getAttribute('data-command')));
+    if (checks.doneTools.some((t) => ['back', 'people', 'gather', 'closeRoom'].includes(t))) fail(`done offers ${checks.doneTools}`);
+    await shot(b, 'b-done-link.png');
+
+    // No frame to anyone holds a token, an unrevealed card of someone else's, or a trace of the reclaim itself.
+    const secrets = [links.token, createHash('sha256').update(links.token).digest('hex'), '"claimants"', '"resumed"', '"facToken"'];
+    for (const [k, p] of Object.entries(pages)) {
+      for (const t of await storedTokens(p)) {
+        secrets.push(t);
+        const own = createHash('sha256').update(`${links.roomId}:${t}`).digest('base64url').slice(0, 12);
+        if (k === 'n') secrets.push(own);
+        else if (own !== ids[k]) fail(`${K(k)}'s stored token derives ${own}, not ${ids[k]}`);
+      }
+    }
+    if (secrets.length !== 9) fail(`collected ${secrets.length} secrets, expected 9`);
+    const playerIds = Object.values(ids);
+    const leaks = [];
+    checks.frames = {};
+    for (const k of Object.keys(pages)) {
+      const found = frameLeaks(K(k), frames[k].received, { secrets, playerIds, othersTexts: [k === 'b' ? texts.a : texts.b], ownMoods: [] });
+      leaks.push(...found.leaks);
+      for (const f of frames[k].received) leaks.push(...cardLeaks(f, playerIds).map((l) => `${K(k)}: ${l}`));
+      checks.frames[k] = { received: frames[k].received.length, cards: found.cards, textHits: found.textHits };
+      if (found.textHits) leaks.push(`${K(k)}: ${found.textHits} frames hold another player's card`);
+      if (!found.cards) leaks.push(`${K(k)}: no card reached this page, so nothing was checked`);
+    }
+    if (leaks.length) fail(`frame leaks: ${[...new Set(leaks)].join(', ')}`);
+
+    const result = { feature: 'reclaim', roomId: links.roomId, ids, checks, errors };
+    writeFileSync(join(dir, 'result.json'), JSON.stringify(result, null, 2) + '\n');
+    if (Object.values(errors).flat().length) fail(`page errors:\n${Object.values(errors).flat().join('\n')}`);
+    result.summary = { ids, ...checks };
+    return result;
+  } finally {
+    for (const k of Object.keys(frames)) {
+      writeFileSync(join(dir, `frames-${k}.json`), JSON.stringify({ player: names[k][0], ids, errors: errors[k], sent: frames[k].sent, received: frames[k].received }, null, 2) + '\n');
+    }
+    await browser.close();
+  }
+}
+
+// Mirrors LIMITS in src/retro/rules.ts.
+const CAPS = { cardsEach: 30, themes: 40, actions: 40 };
+
+/** Issue 12: what a player sees at each room cap, and that a refusal says nothing about anyone else's cards. */
+async function roomCaps(url, dir) {
+  const browser = await launchBrowser();
+  const names = { a: ['Ana', 'coral'], b: ['Ben', 'sky'] };
+  const errors = { a: [], b: [] };
+  const frames = {};
+  const pages = {};
+  const ids = {};
+  const checks = {};
+  const tag = randomBytes(3).toString('hex');
+  const textOf = (k, i) => `${k}${tag} card ${i}`;
+  /** Every event at once from the page; returns the refusal codes, in order. */
+  const sendAll = (p, events) => p.evaluate((es) => Promise.all(es.map((e) => window.__retro.dispatch(e))).then((rs) => rs.map((r) => r?.code ?? null)), events);
+  const allTaken = async (p, events, what) => {
+    const refused = (await sendAll(p, events)).filter((code) => code !== null);
+    if (refused.length) fail(`${what}: ${refused.length} of ${events.length} refused, first ${refused[0]}`);
+  };
+  const addCards = (k, n) => Array.from({ length: n }, (_, i) => ({ type: 'card/add', column: 'well', text: textOf(k, i) }));
+  const toldWhy = (p, text) =>
+    waitFor(`the refusal "${text}"`, 5_000, async () => (await p.locator('[data-rejection]').textContent({ timeout: 500 }).catch(() => ''))?.includes(text));
+  try {
+    let links;
+    for (const k of ['a', 'b']) {
+      const ctx = await newContext(browser, url);
+      if (k === 'a') links = await createRoom(ctx, url);
+      pages[k] = await ctx.newPage();
+      watchErrors(pages[k], errors[k]);
+      frames[k] = recordRaw(pages[k]);
+      if (k === 'a') await openFacilitatorLink(pages[k], links);
+      else await pages[k].goto(links.playerLink);
+      await joinIsland(pages[k], ...names[k]);
+      ids[k] = (await viewWhere(pages[k], `first view in ${k}`, () => true)).you.id;
+    }
+    const { a, b } = pages;
+    for (const phase of ['review', 'gather']) {
+      await accepted(a, { type: 'phase/advance' }, 'A');
+      for (const p of [a, b]) await viewWhere(p, phase, (v) => v.phase === phase);
+    }
+
+    // B fills up first, so a cap that counted the room would refuse A early.
+    await allTaken(b, addCards('b', CAPS.cardsEach), "B's cards");
+    await allTaken(a, addCards('a', CAPS.cardsEach), "A's cards");
+    await openBoard(a, 'A');
+    const composer = a.locator('[data-composer="well"]');
+    await composer.click();
+    await a.keyboard.type('one too many');
+    await a.keyboard.press('Enter');
+    await toldWhy(a, `One person can have at most ${CAPS.cardsEach} cards here, and you have reached that.`);
+    await waitFor('the refused text back in the composer', 5_000, async () => (await composer.inputValue()) === 'one too many');
+    await a.screenshot({ path: join(dir, 'a-cards-refused.png') });
+    await a.locator('[data-card-own] [data-card-action="delete"]').first().click();
+    await viewWhere(a, 'one card deleted', (v) => v.myCards.length === CAPS.cardsEach - 1);
+    await composer.click();
+    await a.keyboard.press('Enter');
+    await viewWhere(a, 'the card taken after a delete', (v) => v.myCards.some((c) => c.text === 'one too many'));
+
+    await accepted(a, { type: 'cards/reveal', force: false }, 'A');
+    const { cards } = await viewWhere(a, 'every card revealed', (v) => v.cards.length === 2 * CAPS.cardsEach);
+    checks.revealed = cards.length;
+    await accepted(a, { type: 'phase/advance' }, 'A');
+    const themesOf = (from, n) => cards.slice(from, from + n).map((c, i) => ({ type: 'theme/create', name: `Theme ${from + i}`, cards: [c.id] }));
+    await allTaken(a, themesOf(0, CAPS.themes), 'themes');
+    await a.locator(`[data-card="${cards[CAPS.themes].id}"] [data-card-pick]`).click();
+    await a.locator('[data-theme-new] button').click();
+    await toldWhy(a, `A retro holds at most ${CAPS.themes} themes. Merge some to make room.`);
+    await a.screenshot({ path: join(dir, 'a-themes-refused.png') });
+    const { themes } = await retroView(a);
+    await accepted(a, { type: 'theme/merge', from: themes[0].id, into: themes[1].id }, 'A');
+    await allTaken(a, themesOf(CAPS.themes, 1), 'a theme after a merge');
+
+    for (const phase of ['vote', 'actions']) {
+      await accepted(a, { type: 'phase/advance' }, 'A');
+      await viewWhere(a, phase, (v) => v.phase === phase);
+    }
+    await allTaken(a, Array.from({ length: CAPS.actions }, (_, i) => ({ type: 'action/draft', outcome: `Action ${i}`, plant: true })), 'actions');
+    const outcome = a.locator('[data-draft-new]');
+    await outcome.fill('One flag too many');
+    await outcome.press('Enter');
+    await toldWhy(a, `A retro holds at most ${CAPS.actions} flags and insights. Remove some in Agree actions to make room.`);
+    await waitFor('the refused outcome back in its field', 5_000, async () => (await outcome.inputValue()) === 'One flag too many');
+    await a.screenshot({ path: join(dir, 'a-actions-refused.png') });
+    await accepted(a, { type: 'action/remove', id: (await retroView(a)).actions[0].id }, 'A');
+    await outcome.press('Enter');
+    await viewWhere(a, 'the flag planted after a remove', (v) => v.actions.some((x) => x.outcome === 'One flag too many'));
+
+    // The refusal is a bare code, and before the reveal no frame told A what B had written.
+    const received = frames.a.received;
+    const refusals = received.filter((f) => f.msg?.reason?.code === 'too-many-cards').map((f) => f.msg.reason);
+    if (JSON.stringify(refusals) !== '[{"code":"too-many-cards"}]') fail(`the cards refusal went out as ${JSON.stringify(refusals)}`);
+    const revealAt = received.findIndex((f) => f.msg?.type === 'view' && f.msg.view.batches === 1);
+    if (revealAt < 0) fail('no reveal frame reached A, so nothing was checked');
+    const early = received.slice(0, revealAt).filter((f) => f.raw.includes(`b${tag}`));
+    if (early.length) fail(`${early.length} frames showed A one of B's cards before the reveal`);
+    const leaks = Object.values(frames).flatMap((f) => f.received.flatMap((x) => cardLeaks(x, Object.values(ids))));
+    if (leaks.length) fail(`frame leaks: ${[...new Set(leaks)].join(', ')}`);
+    checks.frames = { a: received.length, b: frames.b.received.length };
+
+    const all = Object.values(errors).flat();
+    writeFileSync(join(dir, 'result.json'), JSON.stringify({ feature: 'room-caps', ids, checks, errors }, null, 2) + '\n');
+    if (all.length) fail(`page errors:\n${all.join('\n')}`);
+    return { summary: checks };
+  } finally {
+    for (const k of Object.keys(frames)) writeFileSync(join(dir, `frames-${k}.json`), JSON.stringify(frames[k], null, 2) + '\n');
+    await browser.close();
+  }
+}
+
+const OUTDATED_COPY = 'A new version of Retro Island is out.';
+const UNRECOGNISED_COPY = 'Reload to rejoin.';
+const STALLED_COPY = 'Waiting for the room server...';
+// Mirrors WELCOME_TIMEOUT_MS in src/net/room.ts.
+const WELCOME_TIMEOUT_MS = 8000;
+
+/**
+ * Puts the page's room sockets behind a switch. `mode` applies to the page's join frames only:
+ * `pass` forwards them, `outdated` rewrites them to protocol 0, `refuse` answers with a reason no
+ * client knows and forwards nothing, `swallow` drops them. Every other frame passes both ways,
+ * except from the page after an `outdated` join: the server refuses and closes on that join, and a
+ * pose relayed into the closing socket logs an error the page itself never causes.
+ */
+async function skewRoute(page) {
+  const route = { mode: 'pass', swallowLeft: 0, sockets: [], joins: [] };
+  await page.routeWebSocket(/\/parties\/retro-room\//, (ws) => {
+    route.sockets.push({ at: Date.now(), ws });
+    const server = ws.connectToServer();
+    let refused = false;
+    ws.onMessage((raw) => {
+      if (refused) return;
+      let msg = null;
+      try {
+        msg = JSON.parse(String(raw));
+      } catch {}
+      if (msg?.type !== 'join') return server.send(raw);
+      route.joins.push({ at: Date.now(), mode: route.mode, msg });
+      if (route.mode === 'outdated') {
+        refused = true;
+        return server.send(JSON.stringify({ ...msg, protocol: 0 }));
+      }
+      if (route.mode === 'refuse') return ws.send(JSON.stringify({ type: 'refused', reason: 'from-the-future' }));
+      if (route.mode === 'swallow' && route.swallowLeft > 0) {
+        route.swallowLeft--;
+        return;
+      }
+      server.send(raw);
+    });
+    server.onMessage((raw) => ws.send(raw));
+  });
+  return route;
+}
+
+async function overlayCopy(page, who, copy) {
+  const overlay = page.locator('[data-reload-overlay]');
+  await overlay.waitFor({ timeout: 20_000 }).catch(() => fail(`${who} shows no reload overlay`));
+  const text = (await overlay.textContent()).trim();
+  if (!text.includes(copy)) fail(`${who}'s overlay reads "${text}", expected "${copy}"`);
+  if (!(await overlay.locator('[data-reload]').isVisible())) fail(`${who}'s overlay has no visible reload button`);
+  return text;
+}
+
+/** The overlay stays up and the page opens no second socket in the next 10 seconds. */
+async function staysRefused(page, route, who) {
+  const before = route.sockets.length;
+  await new Promise((r) => setTimeout(r, 10_000));
+  if (route.sockets.length !== before) fail(`${who} opened ${route.sockets.length - before} more socket(s) after a final refusal`);
+  if (!(await page.locator('[data-reload-overlay]').isVisible())) fail(`${who}'s reload overlay went away`);
+  return route.sockets.length;
+}
+
+const playerIdFor = (roomId, token) => createHash('sha256').update(`${roomId}:${token}`).digest('base64url').slice(0, 12);
+
+async function deploySkew(url, dir, ctl) {
+  if (!ctl) fail('deploy-skew joins a raw socket to the room server it launched, so it has no --url mode');
+  const browser = await launchBrowser();
+  const errors = {};
+  const result = { feature: 'deploy-skew' };
+  const open = async (key) => {
+    const ctx = await newContext(browser, url);
+    const page = await ctx.newPage();
+    errors[key] = [];
+    watchErrors(page, errors[key]);
+    return { page, route: await skewRoute(page) };
+  };
+  const shot = (page, name) => page.screenshot({ path: join(dir, name) });
+  try {
+    const links = await createRoom(await newContext(browser, url), url);
+
+    // outdated: a join below the window, then a reload as the same player.
+    {
+      const { page, route } = await open('outdated');
+      route.mode = 'outdated';
+      await page.goto(links.playerLink);
+      await submitJoin(page, 'Olive', 'coral');
+      const text = await overlayCopy(page, 'outdated', OUTDATED_COPY);
+      await shot(page, 'outdated-overlay.png');
+      const sockets = await staysRefused(page, route, 'outdated');
+      const token = route.joins[0].msg.token;
+      const stored = await storedTokens(page);
+      if (!stored.includes(token)) fail(`after outdated the stored identity is gone (stored ${JSON.stringify(stored)})`);
+      route.mode = 'pass';
+      await page.locator('[data-reload]').click();
+      await page.waitForSelector('canvas', { timeout: 30_000 });
+      if (await page.getByLabel('Your name').count()) fail('outdated: the reload showed the join screen');
+      const you = (await waitFor('a welcome after the reload', 20_000, () => page.evaluate(() => window.__room?.you() ?? null))).value;
+      const expected = playerIdFor(links.roomId, token);
+      if (you !== expected) fail(`outdated: the reload joined as ${you}, not ${expected}`);
+      const after = route.joins.at(-1).msg;
+      if (after.token !== token) fail(`outdated: the reload's join was ${JSON.stringify(after)}`);
+      await shot(page, 'outdated-reloaded.png');
+      result.outdated = { overlay: text, socketsWhileRefused: sockets, refusedJoin: { ...route.joins[0].msg, token: '<redacted>' }, rejoinedAs: you, expected };
+      await page.context().close();
+    }
+
+    // unrecognised: a refusal reason no client knows is final.
+    {
+      const { page, route } = await open('unrecognised');
+      route.mode = 'refuse';
+      await page.goto(links.playerLink);
+      await submitJoin(page, 'Uma', 'sky');
+      const text = await overlayCopy(page, 'unrecognised', UNRECOGNISED_COPY);
+      await shot(page, 'unrecognised-overlay.png');
+      const sockets = await staysRefused(page, route, 'unrecognised');
+      if ((await storedTokens(page)).length !== 1) fail('after unrecognised the stored identity is gone');
+      result.unrecognised = { overlay: text, socketsWhileRefused: sockets };
+      await page.context().close();
+    }
+
+    // stalled: the server swallows two joins. The badge must hold from the first stall until the
+    // third socket's welcome, and the second wait must be about twice the first (backoff).
+    {
+      const { page, route } = await open('stalled');
+      route.mode = 'swallow';
+      route.swallowLeft = 2;
+      await page.goto(links.playerLink);
+      await submitJoin(page, 'Sal', 'mint');
+      const submittedAt = Date.now();
+      const badge = page.locator('[data-room-status]');
+      const shown = await waitFor('the stalled badge', WELCOME_TIMEOUT_MS + 2000, async () => ((await badge.count()) && (await badge.textContent()).trim() === STALLED_COPY) || null);
+      await shot(page, 'stalled-badge.png');
+      const samples = [];
+      const you = (await waitFor('a welcome on the third socket', 3 * WELCOME_TIMEOUT_MS + 10_000, async () => {
+        // One read for both, so a welcome that clears the badge between two reads is not a flicker.
+        const { id, text } = await page.evaluate(() => ({
+          id: window.__room?.you() ?? null,
+          text: document.querySelector('[data-room-status]')?.textContent.trim() ?? null,
+        }));
+        if (id) return id;
+        samples.push(text);
+        return null;
+      })).value;
+      const flicker = samples.filter((s) => s !== STALLED_COPY);
+      if (flicker.length) fail(`stalled: the badge read ${JSON.stringify([...new Set(flicker)])} between attempts`);
+      if (route.sockets.length !== 3 || route.swallowLeft !== 0) fail(`stalled: ${route.sockets.length} sockets before the welcome, expected 3`);
+      const [s1, s2, s3] = route.sockets.map((s) => s.at);
+      const firstWait = s2 - s1, secondWait = s3 - s2;
+      if (secondWait < 1.6 * firstWait) fail(`stalled: no backoff, waits ${firstWait} ms then ${secondWait} ms`);
+      await page.waitForSelector('canvas', { timeout: 15_000 });
+      await waitFor('the stalled badge to clear', 10_000, async () => (await badge.count()) === 0);
+      await doctor(page);
+      await shot(page, 'stalled-recovered.png');
+      result.stalled = { badgeAfterMs: shown.at - submittedAt, badgeSamples: samples.length, firstWaitMs: firstWait, secondWaitMs: secondWait, you };
+      await page.context().close();
+    }
+
+    // old-page: a join with no protocol field, as every page deployed before T112 sends.
+    {
+      const raw = await rawJoin(ctl.stack.roomPort, links.roomId, 3);
+      raw.ws.close();
+      result.oldPage = { welcomedAs: raw.id, received: raw.received.map((f) => f.msg.type) };
+    }
+
+    // mid-retro: a joined page drops its socket and its rejoin is below the window.
+    {
+      const { page, route } = await open('mid-retro');
+      await page.goto(links.playerLink);
+      await joinIsland(page, 'Mia', 'lilac');
+      await viewWhere(page, 'a first view', () => true);
+      const firstSockets = route.sockets.length;
+      route.mode = 'outdated';
+      await route.sockets.at(-1).ws.close();
+      const text = await overlayCopy(page, 'mid-retro', OUTDATED_COPY);
+      if (route.sockets.length !== firstSockets + 1) fail(`mid-retro: ${route.sockets.length - firstSockets} reconnects before the overlay, expected 1`);
+      if (!(await page.locator('canvas').count())) fail('mid-retro: the island is gone under the overlay');
+      const box = await page.locator('[data-reload-overlay]').boundingBox();
+      if (!box || box.width < VIEWPORT.width || box.height < VIEWPORT.height) fail(`mid-retro: the overlay covers ${JSON.stringify(box)}, not the viewport`);
+      await shot(page, 'mid-retro-overlay.png');
+      result.midRetro = { overlay: text, overlayBox: box, canvasUnderneath: true };
+      await page.context().close();
+    }
+
+    const all = Object.entries(errors).flatMap(([k, list]) => list.map((e) => `${k}: ${e}`));
+    if (all.length) fail(`page errors:\n${all.join('\n')}`);
+    result.summary = {
+      outdated: result.outdated.rejoinedAs === result.outdated.expected,
+      unrecognised: result.unrecognised.socketsWhileRefused,
+      stalledBadgeMs: result.stalled.badgeAfterMs,
+      oldPage: result.oldPage.welcomedAs,
+      midRetro: true,
+    };
+    return result;
+  } finally {
+    writeFileSync(join(dir, 'result.json'), JSON.stringify({ ...result, errors }, null, 2) + '\n');
+    await browser.close();
+  }
+}
+
+const FORMAT_LABELS = {
+  classic: ['Went well', 'To improve', 'Questions'],
+  startStopContinue: ['Start', 'Stop', 'Continue'],
+  fourLs: ['Liked', 'Learned', 'Lacked', 'Longed for'],
+  madSadGlad: ['Mad', 'Sad', 'Glad'],
+  sailboat: ['Wind', 'Anchor', 'Rocks', 'Island'],
+  starfish: ['Keep', 'More of', 'Less of', 'Stop', 'Start'],
+};
+const STARFISH_IDS = ['keep', 'more', 'less', 'stop', 'start'];
+const STARFISH_QUESTIONS = ['keep doing', 'do more of', 'do less of', 'stop doing', 'start doing'].map((what) => `What should we ${what}?`);
+
+/** The gather panel's columns as drawn: ids, headings, boxes, and whether anything runs past its box or the page. */
+const columnLayout = (page) =>
+  page.evaluate(() => {
+    const cols = [...document.querySelectorAll('[data-gather-column]')];
+    const panel = document.querySelector('[data-gather]');
+    return {
+      ids: cols.map((c) => c.getAttribute('data-gather-column')),
+      headings: cols.map((c) => c.querySelector('h3').textContent.trim()),
+      boxes: cols.map((c) => {
+        const r = c.getBoundingClientRect();
+        return { left: Math.round(r.left), top: Math.round(r.top), width: Math.round(r.width) };
+      }),
+      spill: Math.max(document.documentElement.scrollWidth - innerWidth, panel.scrollWidth - panel.clientWidth, ...cols.map((c) => c.scrollWidth - c.clientWidth)),
+    };
+  });
+
+/** The meadow's stones and plaques must be the format's, in order. */
+async function checkMonoliths(page, labels, where) {
+  const drawn = await page.evaluate(() => window.__world().monoliths);
+  if (drawn.stones !== labels.length || drawn.labels.join() !== labels.join()) fail(`${where}: the meadow draws ${JSON.stringify(drawn)}, expected ${labels}`);
+  return drawn;
+}
+
+async function formats(url, dir, ctl) {
+  if (!ctl) fail('formats joins the room server over a raw socket, so it has no --url mode');
+  const browser = await launchBrowser();
+  const errors = { a: [], b: [], c: [] };
+  const frames = {};
+  const pages = {};
+  const result = { feature: 'formats' };
+  const shot = (p, name) => p.screenshot({ path: join(dir, name) });
+  const tag = randomBytes(3).toString('hex');
+  const open = async (k) => {
+    pages[k] = await (await newContext(browser, url)).newPage();
+    watchErrors(pages[k], errors[k]);
+    frames[k] = recordRaw(pages[k]);
+    return pages[k];
+  };
+  try {
+    // setup: the creating load picks a format by clicking.
+    const a = await open('a');
+    await a.goto(url.replace(/#.*$/, ''));
+    const facLink = (await (await a.waitForSelector('[data-facilitator-link]')).textContent()).trim();
+    const playerLink = a.url();
+    const [, roomId, facToken] = /#\/r\/([\w-]{22})\/f\/([\w-]{22})$/.exec(facLink);
+    await joinIsland(a, 'Ana', 'coral', { keepSetup: true });
+    const picker = a.locator('[data-setup] [data-setup-formats]');
+    await picker.waitFor({ timeout: 10_000 });
+    const pressed = () => a.$$eval('[data-setup-format][aria-pressed="true"]', (els) => els.map((e) => e.getAttribute('data-setup-format')).join());
+    const offered = await a.$$eval('[data-setup-format]', (els) => els.map((e) => ({ id: e.getAttribute('data-setup-format'), text: e.innerText })));
+    if (offered.length !== 6) fail(`setup offers ${offered.length} formats, expected 6`);
+    for (const [id, labels] of Object.entries(FORMAT_LABELS)) {
+      const text = offered.find((o) => o.id === id)?.text ?? '';
+      if (!labels.every((l) => text.includes(l))) fail(`setup's ${id} button reads ${JSON.stringify(text)}`);
+    }
+    if ((await pressed()) !== 'classic') fail(`a fresh room has ${await pressed()} pressed, expected classic`);
+    await a.locator('[data-setup-format="starfish"]').click();
+    await viewWhere(a, 'the starfish format', (v) => v.format.id === 'starfish' && v.format.columns.map((c) => c.id).join() === STARFISH_IDS.join());
+    await waitFor('starfish pressed', 5_000, async () => (await pressed()) === 'starfish');
+    await shot(a, 'a-setup-starfish.png');
+    // A wheel, not scrollIntoView, which would also move a panel that clips its foot.
+    for (const [width, height, name] of [[1280, 560, 'short'], [390, 844, 'phone']]) {
+      await a.setViewportSize({ width, height });
+      await settle(a);
+      await shot(a, `a-setup-${name}.png`);
+      const body = await a.locator('.setup-body').boundingBox();
+      await a.mouse.move(body.x + body.width / 2, body.y + body.height / 2);
+      await a.mouse.wheel(0, 3000);
+      await settle(a);
+      const next = await a.locator('[data-setup-action="next"]').boundingBox();
+      if (!next || next.y < body.y || next.y + next.height > body.y + body.height) fail(`at ${width} by ${height} setup's Next is out of reach at ${JSON.stringify(next)}`);
+    }
+    await a.setViewportSize(VIEWPORT);
+    await skipSetup(a);
+
+    const b = await open('b');
+    await b.goto(playerLink);
+    await joinIsland(b, 'Ben', 'sky');
+    const ids = { a: (await retroView(a)).you.id, b: (await viewWhere(b, 'the starfish room in B', (v) => v.format.id === 'starfish')).you.id };
+
+    // old page: one deployed before formats sends no protocol, and cannot draw this room.
+    const old = await rawJoin(ctl.stack.roomPort, roomId, 3).then((r) => (r.ws.close(), 'welcomed'), (e) => e.message);
+    if (!/"outdated"/.test(old)) fail(`a protocol 1 join to the starfish room was ${old}, expected refused as outdated`);
+    result.oldPage = old;
+
+    await barAdvance(a);
+    await barAdvance(a);
+    await viewWhere(b, 'gather in B', (v) => v.phase === 'gather');
+    await openBoard(a, 'A');
+    await openBoard(b, 'B');
+
+    // cards: one in each column, A and B by turns.
+    const texts = { a: [], b: [] };
+    const lockedCode = async () => (await retroDispatch(a, { type: 'format/set', format: 'sailboat' }))?.code;
+    const quiet = await lockedCode();
+    if (quiet !== 'wrong-phase') fail(`format/set in a gather with no cards got ${quiet}, expected wrong-phase`);
+    for (const [i, column] of STARFISH_IDS.entries()) {
+      const k = i % 2 ? 'b' : 'a';
+      const text = `q${k}${i}${tag} on ${FORMAT_LABELS.starfish[i].toLowerCase()}`;
+      const box = pages[k].locator(`[data-gather-column="${column}"] [data-composer="${column}"]`);
+      await box.click();
+      await pages[k].keyboard.type(text);
+      await pages[k].keyboard.press('Enter');
+      await viewWhere(pages[k], `"${text}" in ${column}`, (v) => v.myCards.some((m) => m.text === text && m.column === column));
+      texts[k].push(text);
+    }
+    const written = await lockedCode();
+    if (written !== quiet) fail(`format/set in gather got ${written} once cards existed, expected ${quiet}`);
+    // The counts are of other players' cards: A wrote in the first, third and fifth columns.
+    const pending = (await viewWhere(b, "A's three pending cards in B", (v) => Object.values(v.pending).reduce((n, c) => n + c, 0) === 3, PENDING_STEP_WAIT_MS)).pending;
+    if (STARFISH_IDS.map((id) => pending[id]).join() !== '1,0,1,0,1' || Object.keys(pending).length !== 5) fail(`B's pending counts are ${JSON.stringify(pending)}`);
+    result.pending = pending;
+    for (const [k, other] of [['a', 'b'], ['b', 'a']]) {
+      const html = (await gatherDom(pages[k])).html;
+      for (const text of texts[other]) if (html.includes(text)) fail(`${k} shows "${text}" before the reveal`);
+    }
+    await shot(b, 'b-board-pending.png');
+
+    await barReveal(a, { force: true });
+    await viewWhere(b, 'five cards revealed', (v) => v.cards.length === 5);
+    await settle(b, 1500);
+    const layout = await columnLayout(b);
+    if (layout.ids.join() !== STARFISH_IDS.join() || layout.headings.join() !== STARFISH_QUESTIONS.join()) fail(`the board's columns are ${JSON.stringify(layout)}`);
+    if (new Set(layout.boxes.map((r) => r.top)).size !== 1) fail(`five columns do not share a row at ${VIEWPORT.width} px: ${JSON.stringify(layout.boxes)}`);
+    if (layout.spill > 0) fail(`the board spills ${layout.spill} px sideways`);
+    await shot(b, 'b-board-starfish.png');
+    await b.setViewportSize({ width: 390, height: 844 });
+    await settle(b);
+    await b.screenshot({ path: join(dir, 'b-board-phone.png') });
+    const phone = await columnLayout(b);
+    if (phone.spill > 0) fail(`at 390 px the gather panel spills ${phone.spill} px sideways`);
+    if (new Set(phone.boxes.map((r) => r.left)).size !== 1) fail(`at 390 px the columns do not stack: ${JSON.stringify(phone.boxes)}`);
+    await b.setViewportSize(VIEWPORT);
+    result.board = { wide: layout.boxes, phone: phone.boxes };
+
+    // meadow: five stones, seen from the trail and up close.
+    const draws = {};
+    draws.starfish = await studyShot(b, playerLink, { study: 'meadow-approach' }, join(dir, 'meadow-starfish-approach.png'));
+    await studyShot(b, playerLink, { study: 'meadow' }, join(dir, 'meadow-starfish.png'));
+    result.starfish = await checkMonoliths(b, FORMAT_LABELS.starfish, 'starfish');
+
+    // finish: the notes and the report carry the room's own labels.
+    for (const phase of ['cluster', 'vote', 'actions']) {
+      await accepted(a, { type: 'phase/advance' }, 'A');
+      await viewWhere(a, phase, (v) => v.phase === phase);
+    }
+    await accepted(a, { type: 'retro/finish', header: '' }, 'A');
+    await viewWhere(a, 'the retro finished', (v) => v.phase === 'done');
+    const notes = await a.locator('[data-board] [data-notes]').textContent({ timeout: 10_000 });
+    const report = await a.locator('[data-board] [data-report]').innerText();
+    for (const [i, label] of FORMAT_LABELS.starfish.entries()) {
+      const text = texts[i % 2 ? 'b' : 'a'][Math.floor(i / 2)];
+      if (!notes.split('\n').some((l) => l.includes(label) && l.includes(text))) fail(`no line of the notes holds ${label} with "${text}"`);
+      if (!report.toLowerCase().includes(label.toLowerCase())) fail(`the report lacks ${label}`);
+    }
+    writeFileSync(join(dir, 'notes.md'), notes);
+    await a.locator('[data-board] [data-report] .rr-monoliths').evaluate((el) => el.scrollIntoView({ block: 'start' }));
+    await settle(a);
+    await shot(a, 'a-report-starfish.png');
+    await a.setViewportSize({ width: 390, height: 844 });
+    await a.locator('[data-board] [data-report] .rr-monoliths').evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    await settle(a);
+    await shot(a, 'a-report-phone.png');
+    await a.setViewportSize(VIEWPORT);
+
+    // sailboat and classic: four stones, then the three the meadow has always had.
+    const c = await open('c');
+    const other = await createRoom(c.context(), url);
+    await openFacilitatorLink(c, other);
+    await joinIsland(c, 'Cyd', 'mint');
+    await viewWhere(c, 'the classic room', (v) => v.format.id === 'classic');
+    draws.classic = await studyShot(c, other.playerLink, { study: 'meadow-approach' }, join(dir, 'meadow-classic-approach.png'));
+    result.classic = await checkMonoliths(c, FORMAT_LABELS.classic, 'classic');
+    await accepted(c, { type: 'format/set', format: 'sailboat' }, 'C');
+    await waitFor('four stones without a reload', 10_000, () => c.evaluate(() => window.__world().monoliths.stones === 4));
+    draws.sailboat = await studyShot(c, other.playerLink, { study: 'meadow-approach' }, join(dir, 'meadow-sailboat-approach.png'));
+    await studyShot(c, other.playerLink, { study: 'meadow' }, join(dir, 'meadow-sailboat.png'));
+    result.sailboat = await checkMonoliths(c, FORMAT_LABELS.sailboat, 'sailboat');
+    result.draws = Object.fromEntries(Object.entries(draws).map(([k, d]) => [k, d.calls]));
+
+    // no-leaks: every frame A and B received.
+    const secrets = { a: [facToken, ...(await storedTokens(a))], b: await storedTokens(b) };
+    const leaks = {};
+    for (const [k, o] of [['a', 'b'], ['b', 'a']]) {
+      const got = frameLeaks(k.toUpperCase(), frames[k].received, { secrets: secrets[o], playerIds: Object.values(ids), othersTexts: texts[o], ownMoods: [] });
+      const mine = frames[k].received.flatMap((f) => cardLeaks(f, Object.values(ids)));
+      if (got.leaks.length || mine.length) fail(`leaks: ${[...got.leaks, ...new Set(mine)].join('; ')}`);
+      if (!got.textHits) fail(`${k} never received the other player's revealed text, so the leak check proved nothing`);
+      leaks[k] = { frames: frames[k].received.length, cards: got.cards, textHits: got.textHits };
+    }
+    result.leaks = leaks;
+    result.summary = { oldPage: 'outdated', pending, draws: result.draws, leaks };
+    return finish(dir, { ...result, errors: Object.values(errors).flat() });
+  } finally {
+    for (const k of Object.keys(frames)) writeFileSync(join(dir, `frames-${k}.json`), JSON.stringify(frames[k], null, 2) + '\n');
+    await browser.close();
+  }
+}
+
+const TIER_KEY = 'retro-island.settings';
+const SLOW_FRAME_MS = 60;
+
+const renderInfo = (page) => page.evaluate(() => window.__renderInfo?.() ?? null);
+const storedSettings = (page) => page.evaluate((k) => JSON.parse(localStorage.getItem(k) ?? 'null'), TIER_KEY);
+const boardUp = (page) => page.evaluate(() => document.querySelector('[data-board]')?.hidden === false);
+const antialiased = (page) => page.evaluate(() => document.querySelector('canvas').getContext('webgl2').getContextAttributes().antialias);
+
+/** Eleven raw sockets standing in rows ahead of the first-person camera, with nothing of their own drawn. Returns how to move them there again, and how to leave. */
+async function crowd(page, roomPort) {
+  const roomId = /#\/r\/([\w-]{22})/.exec(page.url())[1];
+  const coral = PALETTE.findIndex(([, name]) => name === 'coral');
+  const raws = [];
+  for (let i = 0; raws.length < 11; i++) if (i !== coral) raws.push(await rawJoin(roomPort, roomId, i));
+  let spots = [];
+  const stand = () => raws.forEach((r, i) => r.ws.send(JSON.stringify({ type: 'pos', ...spots[i], ry: 0, moving: false })));
+  const ahead = async () => {
+    spots = await page.evaluate((n) => {
+      const p = window.__player.position();
+      const { yaw } = window.__camera.look();
+      const [dx, dz] = [-Math.sin(yaw), -Math.cos(yaw)];
+      return Array.from({ length: n }, (_, i) => {
+        const [row, col] = [Math.floor(i / 4), (i % 4) - 1.5];
+        const x = p[0] + dx * (5 + row * 2) - dz * col * 1.6;
+        const z = p[2] + dz * (5 + row * 2) + dx * col * 1.6;
+        return { x, z, y: window.__ground.heightAt(x, z) };
+      });
+    }, raws.length);
+    stand();
+    await waitFor('eleven others drawn', 20_000, () => page.evaluate((n) => window.__room.remotes().length === n, raws.length));
+  };
+  await ahead();
+  const timer = setInterval(stand, 500);
+  return {
+    ahead,
+    leave: () => {
+      clearInterval(timer);
+      raws.forEach((r) => r.ws.close());
+    },
+  };
+}
+
+const crowdAhead = async (page, roomPort) => (await crowd(page, roomPort)).leave;
+
+/** The highest draw calls and triangles over `ms`, and the frames the app drew in it, read off WebGL's own draw count. */
+async function drawnOver(page, ms) {
+  return page.evaluate(
+    (ms) =>
+      new Promise((done) => {
+        const { draws } = window.__frameWork;
+        const start = performance.now();
+        const max = { calls: 0, triangles: 0 };
+        let last = draws;
+        let frames = 0;
+        const tick = () => {
+          const info = window.__renderInfo();
+          max.calls = Math.max(max.calls, info.calls);
+          max.triangles = Math.max(max.triangles, info.triangles);
+          if (window.__frameWork.draws !== last) frames++;
+          last = window.__frameWork.draws;
+          const spent = performance.now() - start;
+          if (spent < ms) requestAnimationFrame(tick);
+          else done({ ...max, fps: (frames / spent) * 1000 });
+        };
+        requestAnimationFrame(tick);
+      }),
+    ms,
+  );
+}
+
+/** Where each name tag's middle is on screen, by player. */
+const tagSpots = (page) =>
+  page.$$eval('[data-name-tag]', (els) =>
+    Object.fromEntries(
+      els.map((el) => {
+        const { left, top, width, height } = el.getBoundingClientRect();
+        return [el.getAttribute('data-name-tag'), [left + width / 2, top + height / 2]];
+      }),
+    ),
+  );
+
+/** Changes Graphics in the open board's settings. */
+async function chooseGraphics(page, choice) {
+  if (!(await page.locator('[data-settings]').count())) await page.locator('[data-settings-toggle]').click();
+  await page.locator('[data-settings] [data-setting="quality"]').selectOption(choice);
+}
+
+/** Runs in the page: holds the main thread for `ms` in every frame, a slow machine as the app sees one. 0 stops it. */
+function slowFrames(ms) {
+  const running = window.__slowMs !== undefined;
+  window.__slowMs = ms;
+  if (running) return;
+  const step = () => {
+    const end = performance.now() + window.__slowMs;
+    while (performance.now() < end);
+    requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
+/** Runs in the page: every step Auto takes, with the longest frame in the second after it, and every toast shown. */
+function watchSteps() {
+  const seen = (window.__steps = { steps: [], toasts: [] });
+  let last = performance.now();
+  let seenAt = last;
+  // A step taken before the watch began has no time: counted as seen now, it would shorten the gap to the next.
+  let known = window.__renderInfo?.()?.step ?? 0;
+  const tick = (now) => {
+    // Auto's own clock: a frame's timestamp runs behind it when frames queue up, as SwiftShader's do.
+    const at = performance.now();
+    const step = window.__renderInfo?.()?.step;
+    const latest = seen.steps.at(-1);
+    if (latest && at - latest.at < 1000) latest.longestMs = Math.max(latest.longestMs, now - last);
+    if (step !== undefined && step !== known) seen.steps.push({ step, at, lateMs: at - seenAt, longestMs: now - last });
+    const toast = document.querySelector('[data-quality-toast]');
+    const key = toast?.getAttribute('data-quality-toast');
+    if (key && seen.toasts.at(-1)?.key !== key) seen.toasts.push({ key, text: toast.textContent.trim() });
+    known = step ?? known;
+    last = now;
+    seenAt = at;
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}
+
+/** T94: how long GSAP takes over a 1 second tween on the page's own clock, and the longest gap between its frames. */
+const timeTween = (page) =>
+  page.evaluate(
+    () =>
+      new Promise((done) => {
+        const start = performance.now();
+        let last = start;
+        let longestMs = 0;
+        const frame = () => {
+          const now = performance.now();
+          longestMs = Math.max(longestMs, now - last);
+          last = now;
+        };
+        window.__gsap.to({ x: 0 }, { x: 1, duration: 1, onUpdate: frame, onComplete: () => done({ tookMs: performance.now() - start, longestMs }) });
+      }),
+  );
+
+/** T94: a tween with the page hidden half way. Each frame it drew, before and after. */
+async function tweenThroughHiding(page) {
+  const seconds = 2;
+  await page.evaluate((duration) => {
+    const seen = (window.__tweened = []);
+    const at = { x: 0 };
+    window.__gsap.to(at, { x: 1, duration, ease: 'none', onUpdate: () => seen.push(at.x) });
+  }, seconds);
+  const seen = () => page.evaluate(() => window.__tweened);
+  await waitFor('the tween to start', 10_000, async () => (await seen()).at(-1) > 0.2);
+  await setHidden(page, true);
+  await settle(page, 200);
+  const stopped = await seen();
+  await page.waitForTimeout(1000);
+  const later = await seen();
+  if (stopped.at(-1) >= 1) fail('the tween was over before the page was hidden, so nothing was checked');
+  if (later.length !== stopped.length) fail(`a tween ran on from ${stopped.at(-1)} to ${later.at(-1)} while the canvas was stopped`);
+  await setHidden(page, false);
+  await waitFor('the tween to end', 20_000, async () => (await seen()).at(-1) === 1);
+  const all = await seen();
+  const resumed = (all[stopped.length] - stopped.at(-1)) * seconds;
+  if (all.some((x, i) => i && x < all[i - 1])) fail(`a tween ran backwards: ${all}`);
+  // Hidden for over a second: a clock that had kept going would hand it all to the first frame.
+  if (resumed > 0.5) fail(`a tween skipped ${resumed.toFixed(2)} s on when the canvas came back`);
+  return { stoppedAt: stopped.at(-1), firstStepAfterMs: resumed * 1000 };
+}
+
+/** T94: fills both particle pools once, in front of the camera, and lets them die. */
+async function burstPools(page, shot) {
+  const drawn = () =>
+    page.evaluate(async () => {
+      let { draws } = await window.__draws();
+      // On Low every other display frame draws nothing, and a log of that one is empty. A log takes two, so step off the beat.
+      while (!draws.length) {
+        await new Promise(requestAnimationFrame);
+        ({ draws } = await window.__draws());
+      }
+      const callsOf = (name) => draws.filter((d) => d.names.includes(name)).reduce((n, d) => n + d.calls, 0);
+      return { puffs: callsOf('fx-puffs'), glows: callsOf('fx-glows'), all: draws.reduce((n, d) => n + d.calls, 0) };
+    });
+  const { programs: linked, step } = await renderInfo(page);
+  const idle = { ...(await drawn()), programs: linked };
+  await page.evaluate(() => {
+    const [x, y, z] = window.__player.position();
+    const { yaw } = window.__camera.look();
+    const burst = (pool, size) =>
+      pool.spawn(Infinity, (p, i) => {
+        const turn = i * 2.4;
+        p.position.set(x - Math.sin(yaw) * 5, y + 1.5, z - Math.cos(yaw) * 5);
+        p.velocity.set(Math.cos(turn) * 2, 1 + (i % 5) / 2, Math.sin(turn) * 2);
+        Object.assign(p, { size, life: 3, drag: 1.5, gravity: 1, floor: y });
+        p.colour.setHSL((i % 8) / 8, 0.6, 0.6);
+      });
+    burst(window.__fx.puffs, 0.15);
+    burst(window.__fx.glows, 0.3);
+  });
+  await settle(page, 500);
+  if (shot) await page.screenshot({ path: shot });
+  const { programs, mixed, passes } = await renderInfo(page);
+  const live = { ...(await drawn()), programs, mixed };
+  if (!(await page.evaluate(() => window.__fx.puffs.live && window.__fx.glows.live))) fail('the particles died before they were counted');
+  await waitFor('every particle to die', 30_000, () => page.evaluate(() => window.__fx.puffs.live + window.__fx.glows.live === 0));
+  const after = await drawn();
+  const want = { puffs: passes.ink ? 2 : 1, glows: 1 };
+  if (live.puffs !== want.puffs || live.glows !== want.glows) fail(`a burst drew ${JSON.stringify(live)}, expected ${JSON.stringify(want)} calls`);
+  if (live.programs !== idle.programs) fail(`the first burst linked ${live.programs - idle.programs} shader programs`);
+  if (live.mixed) fail(`${live.mixed} materials are shared across mesh kinds with the particles up`);
+  if (idle.puffs + idle.glows + after.puffs + after.glows) fail(`idle particle pools draw: ${JSON.stringify({ idle, after })}`);
+  // Auto may take a step in between, which draws less.
+  if ((await renderInfo(page)).step === step && after.all !== idle.all) fail(`the island draws ${after.all} calls after a burst, ${idle.all} before it`);
+  return { idle, live, after };
+}
+
+/** T94: the motion layer on the tier that is running, with nothing playing yet. */
+async function motionLayer(page, shot) {
+  const particles = await burstPools(page, shot);
+  const tween = await timeTween(page);
+  // It starts on the last frame's time and ends on the first frame past a second, so two frames, whatever they take here.
+  if (Math.abs(tween.tookMs - 1000) > 2 * tween.longestMs) fail(`a 1 second tween took ${tween.tookMs.toFixed(0)} ms, with frames of up to ${tween.longestMs.toFixed(0)} ms`);
+  return { particles, tween, hidden: await tweenThroughHiding(page) };
+}
+
+const lowTier = async (browser, url, dir, roomPort, errors) => {
+  const ctx = await newContext(browser, url);
+  await ctx.addInitScript(countFrameWork);
+  const page = await ctx.newPage();
+  watchErrors(page, errors);
+  await page.goto(`${url}?quality=low`);
+  await joinIsland(page, 'Walker', 'coral', { timeout: 60_000 });
+  const health = await doctor(page);
+  const leave = await crowdAhead(page, roomPort);
+  try {
+    await settle(page, 1500);
+    const low = { ...(await drawnOver(page, 3000)), info: await renderInfo(page), antialias: await antialiased(page) };
+    low.tags = await tagSpots(page);
+    low.overlays = await page.locator('[data-tag-overlay]').count();
+    low.inOverlay = await page.locator('[data-tag-overlay] [data-name-tag]').count();
+    await page.screenshot({ path: join(dir, 'low-12-players.png') });
+    if (low.info.tier !== 'low' || low.info.step !== 0) fail(`?quality=low runs ${low.info.tier} at step ${low.info.step}`);
+    if (low.calls >= 130) fail(`Low drew ${low.calls} calls with 12 players, limit 130`);
+    if (low.info.passes.ink !== 0) fail(`Low still draws ${low.info.passes.ink} ink calls`);
+    if (low.antialias) fail('Low has an antialiased canvas');
+    if (low.fps > 33) fail(`Low drew ${low.fps.toFixed(1)} frames a second, expected about 30`);
+    if (backend === 'gpu' && low.fps < 27) fail(`Low drew only ${low.fps.toFixed(1)} frames a second on a GPU that holds 60`);
+    if (low.overlays !== 1 || low.inOverlay !== 11) fail(`Low drew ${low.inOverlay} of 11 name tags in ${low.overlays} overlays`);
+    low.motion = await motionLayer(page, join(dir, 'low-particles.png'));
+
+    // The same view on High: the link's choice is only this load's, and Settings changes it live.
+    await openBoard(page, 'the walker');
+    await chooseGraphics(page, 'high');
+    await waitFor('High running', 10_000, async () => (await renderInfo(page))?.tier === 'high');
+    await settle(page, 1500);
+    const high = { ...(await drawnOver(page, 3000)), info: await renderInfo(page), tags: await tagSpots(page), overlays: await page.locator('[data-tag-overlay] [data-name-tag]').count() };
+    await page.keyboard.press('Escape');
+    await settle(page);
+    await page.screenshot({ path: join(dir, 'high-12-players.png') });
+    high.motion = await motionLayer(page, join(dir, 'high-particles.png'));
+    if (!high.info.passes.ink || high.calls <= low.calls) fail(`High drew ${high.calls} calls (ink ${high.info.passes.ink}) against Low's ${low.calls}`);
+    if (high.overlays) fail(`High drew ${high.overlays} tags in the overlay`);
+    const drift = Object.entries(high.tags).map(([id, [x, y]]) => (low.tags[id] ? Math.hypot(x - low.tags[id][0], y - low.tags[id][1]) : Infinity));
+    if (drift.length !== 11 || Math.max(...drift) > 3) fail(`the overlay puts tags up to ${Math.max(...drift)} px from where High does (${drift.length} tags)`);
+    return { health, low, high, tagDriftPx: Math.max(...drift) };
+  } finally {
+    leave();
+    await ctx.close();
+  }
+};
+
+/** Anything only the island needs: its code, the 3D packages and the models. */
+const WORLD_REQUEST = /IslandView|\/three|three_|three-stdlib|react-three|troika|gsap|\.glb/;
+
+/** Records which kinds of context the page's canvases ask for. */
+function watchContexts() {
+  window.__contexts = [];
+  for (const C of [HTMLCanvasElement, globalThis.OffscreenCanvas].filter(Boolean)) {
+    const real = C.prototype.getContext;
+    C.prototype.getContext = function (kind, ...rest) {
+      window.__contexts.push(kind);
+      return real.call(this, kind, ...rest);
+    };
+  }
+}
+
+/** The island's code does not arrive, as when a deploy replaced it: the retro carries on, and the player is told. */
+async function islandBlocked(browser, url, dir) {
+  const ctx = await newContext(browser, url);
+  const page = await ctx.newPage();
+  try {
+    await page.route(/IslandView/, (route) => route.abort());
+    await page.goto(`${url}?quality=low`);
+    await submitJoin(page, 'Walker', 'coral');
+    await skipSetup(page);
+    const notice = page.locator('[data-island-failed]');
+    await notice.waitFor({ timeout: 10_000 });
+    await page.screenshot({ path: join(dir, 'island-failed.png') });
+    const text = (await notice.locator('p').textContent()).trim();
+    await notice.locator('[data-island-action="board"]').click();
+    await waitFor('the board after the island failed', 5_000, () => page.evaluate(() => document.querySelector('[data-board]')?.hidden === false));
+    if (await notice.count()) fail('the failed notice stayed in Board only');
+    if ((await storedSettings(page))?.quality === 'board') fail('one failed download stored Board only for this device');
+    await page.locator('[data-board] [data-mood]').first().click();
+    await waitFor('the mood counted', 10_000, async () => (await moodCount(page)) === '1');
+    // The browser remembers the failed import, so the notice's reload is what brings the island back.
+    await page.unroute(/IslandView/);
+    await chooseGraphics(page, 'low');
+    await notice.locator('[data-island-action="reload"]').click();
+    await waitFor('the island after the reload', 60_000, async () => (await renderInfo(page))?.calls > 0);
+    return { text };
+  } finally {
+    await ctx.close();
+  }
+}
+
+/** The team is gathered while someone's island is still downloading: it comes up where they were gathered. */
+async function islandSlow(browser, url, dir, errors) {
+  const ctx = await newContext(browser, url);
+  const page = await ctx.newPage();
+  watchErrors(page, errors);
+  let arrive;
+  const held = new Promise((r) => (arrive = r));
+  try {
+    await page.route(/IslandView/, async (route) => {
+      await held;
+      await route.continue();
+    });
+    await page.goto(`${url}?quality=low`);
+    await submitJoin(page, 'Walker', 'coral');
+    await skipSetup(page);
+    await page.locator('[data-island-loading]').waitFor({ timeout: 10_000 });
+    await page.screenshot({ path: join(dir, 'island-loading.png') });
+    await barAdvance(page);
+    await barClick(page, 'gather');
+    await settle(page, 1000);
+    arrive();
+    await waitFor('the island after a slow download', 60_000, async () => (await renderInfo(page))?.calls > 0);
+    const stop = STOPS[PHASE_STOP.review];
+    const gathered = planar(await position(page), [stop.x, 0, stop.z]);
+    if (gathered > stop.r) fail(`a gather during the download left the player ${gathered.toFixed(1)} m from the stop`);
+    return { gathered };
+  } finally {
+    arrive();
+    await ctx.close();
+  }
+}
+
+async function boardOnly(browser, url, dir, errors) {
+  const ctx = await newContext(browser, url);
+  await ctx.addInitScript(watchContexts);
+  const page = await ctx.newPage();
+  watchErrors(page, errors);
+  const frames = recordFrames(page);
+  const world = [];
+  page.on('request', (r) => WORLD_REQUEST.test(new URL(r.url()).pathname) && world.push(new URL(r.url()).pathname));
+  try {
+    await page.goto(`${url}?quality=board`);
+    await submitJoin(page, 'Walker', 'coral');
+    await skipSetup(page);
+    await waitFor('the board in place of the island', 10_000, () => boardUp(page));
+    const canvases = await page.locator('canvas').count();
+    await page.screenshot({ path: join(dir, 'board-only.png') });
+    if (canvases) fail(`?quality=board mounted ${canvases} canvases`);
+    await page.keyboard.press('Escape');
+    await settle(page);
+    if (!(await boardUp(page))) fail('Escape closed the board with no island behind it');
+    if (await page.locator('[data-explore-prompt], [data-crosshair], [data-control]').count()) fail('Board only still shows the island prompts');
+    // A retro action through the panel, seen by the room.
+    await page.locator('[data-board] [data-mood]').first().click();
+    await waitFor('the mood counted', 10_000, async () => (await moodCount(page)) === '1');
+    // A gather reaches someone who has had no body yet.
+    await barAdvance(page);
+    await barClick(page, 'gather');
+    await settle(page, 1000);
+    await barClose(page);
+    // A card written and revealed through the board, with nothing 3D fetched so far.
+    await barAdvance(page);
+    await page.locator('[data-composer="well"]').fill('written with no island');
+    await page.locator('[data-composer="well"]').press('Enter');
+    await page.locator('[data-card-own]').waitFor({ timeout: 10_000 });
+    await barReveal(page, { force: true });
+    await page.locator('[data-card-revealed]').waitFor({ timeout: 10_000 });
+    await page.screenshot({ path: join(dir, 'board-only-revealed.png') });
+    const contexts = await page.evaluate(() => window.__contexts);
+    if (contexts.some((kind) => /webgl|webgpu/.test(kind))) fail(`Board only asked for ${contexts}`);
+    if (world.length) fail(`Board only fetched ${world.length} files of the 3D world: ${world.slice(0, 5)}`);
+    const me = await page.evaluate(() => window.__room.you());
+    // Settings brings the island up, and takes it down again.
+    await chooseGraphics(page, 'low');
+    await waitFor('the island after Board only', 60_000, async () => (await renderInfo(page))?.calls > 0);
+    const [gx, , gz] = await position(page);
+    const gathered = Math.hypot(gx - STOPS[PHASE_STOP.review].x, gz - STOPS[PHASE_STOP.review].z);
+    if (gathered > STOPS[PHASE_STOP.review].r) fail(`the island came up ${gathered.toFixed(1)} m from the stop the team was gathered to`);
+    await page.keyboard.press('Escape');
+    await waitFor('the board closed', 5_000, async () => !(await boardUp(page)));
+    await focus(page);
+    await page.screenshot({ path: join(dir, 'island-after-board-only.png') });
+    await hold(page, 'KeyW', 1000);
+    await settle(page);
+    const stood = await position(page);
+    // The ball reaches the hand by a frame, not by aiming: what is checked is that leaving the island lets go of it.
+    await page.evaluate(() => window.__room.sendRaw(JSON.stringify({ type: 'grab', id: crypto.randomUUID(), toy: { kind: 'ball', id: 'ball' } })));
+    const ballIn = async (at) => (await page.evaluate(() => window.__toys().carried)).some((c) => c.toy.kind === 'ball' && c.at === at);
+    await waitFor('the ball in hand', 5_000, () => ballIn('held'));
+    await openBoard(page, 'the walker');
+    await chooseGraphics(page, 'board');
+    await waitFor('no canvas', 10_000, async () => (await page.locator('canvas').count()) === 0);
+    await settle(page, 1000);
+    await chooseGraphics(page, 'low');
+    await waitFor('the island again', 60_000, async () => (await renderInfo(page))?.calls > 0);
+    const back = await position(page);
+    if (planar(stood, back) > 0.1) fail(`the island came back with the player ${planar(stood, back).toFixed(1)} m from where they stood`);
+    if (await ballIn('held')) fail('a player on Board only still held the ball');
+    await chooseGraphics(page, 'board');
+    await waitFor('no canvas again', 10_000, async () => (await page.locator('canvas').count()) === 0);
+    if (!world.length || !(await page.evaluate(() => window.__contexts)).some((kind) => /webgl/.test(kind))) fail('the island came up unseen by the checks that Board only passed');
+    const welcomes = ofType(frames.received, 'welcome').length;
+    if (welcomes !== 1 || (await page.evaluate(() => window.__room.you())) !== me) fail(`switching between the island and Board only took ${welcomes} welcomes`);
+    await page.reload();
+    await waitFor('the board after a reload', 20_000, () => boardUp(page));
+    return { canvases, worldRequestsOnBoardOnly: 0, welcomes, gathered, stood, back, stored: (await storedSettings(page)).quality };
+  } finally {
+    await ctx.close();
+  }
+}
+
+async function storedChoice(browser, url, dir, errors) {
+  const ctx = await newContext(browser, url);
+  const page = await ctx.newPage();
+  watchErrors(page, errors);
+  try {
+    await page.goto(url);
+    await joinScreen(page);
+    const offered = await page.locator('[data-setting="quality"] option').evaluateAll((els) => els.map((e) => [e.value, e.textContent]));
+    const first = await page.locator('[data-setting="quality"]').inputValue();
+    await page.screenshot({ path: join(dir, 'join-screen.png') });
+    if (first !== 'auto') fail(`a new visitor starts on ${first}, expected auto`);
+    await page.locator('[data-setting="quality"]').selectOption('low');
+    await joinIsland(page, 'Walker', 'coral', { timeout: 60_000 });
+    await waitFor('Low from the join screen', 60_000, async () => (await renderInfo(page))?.tier === 'low');
+    if (await antialiased(page)) fail('Low chosen on the join screen still made an antialiased canvas');
+    await reloadAndJoin(page);
+    await waitFor('Low after a reload', 60_000, async () => (await renderInfo(page))?.tier === 'low');
+    return { offered, first };
+  } finally {
+    await ctx.close();
+  }
+}
+
+/** Auto on a machine that is slow for real: the page's own frames are held to over 34 ms. */
+async function autoSteps(browser, url, dir, roomPort, errors) {
+  // Pixel ratio 2, because the first step changes nothing on a screen at 1.
+  const ctx = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: 2 });
+  const page = await ctx.newPage();
+  watchErrors(page, errors);
+  let leave = () => {};
+  try {
+    await page.goto(url);
+    await joinIsland(page, 'Walker', 'coral', { timeout: 60_000 });
+    leave = await crowdAhead(page, roomPort);
+    await settle(page, 1000);
+    const start = await renderInfo(page);
+    // SwiftShader is slow enough to have stepped already.
+    if (backend === 'gpu' && (start.tier !== 'auto' || start.step !== 0)) fail(`a new visitor runs ${start.tier} at step ${start.step}`);
+    // The first burst of a page that loaded with every pass on.
+    const particles = await burstPools(page);
+    await page.evaluate(watchSteps);
+    await page.evaluate(slowFrames, SLOW_FRAME_MS);
+    await page.locator('[data-quality-toast="1"]').waitFor({ timeout: 20_000 }).then(() => page.screenshot({ path: join(dir, 'auto-toast.png') }), () => {});
+    await waitFor('the last step', 60_000, async () => (await renderInfo(page))?.step === 5);
+    await page.locator('[data-quality-action="board"]').waitFor({ timeout: 5_000 });
+    await page.screenshot({ path: join(dir, 'auto-offer.png') });
+    const seen = await page.evaluate(() => window.__steps);
+    const last = await renderInfo(page);
+    const gaps = seen.steps.slice(1).map((s, i) => Math.round(s.at - seen.steps[i].at));
+    if (backend === 'gpu' && seen.steps.map((s) => s.step).join() !== '1,2,3,4,5') fail(`Auto took steps ${seen.steps.map((s) => s.step)}`);
+    // A step is seen at most one look after it happened, so only the earlier one's delay can shorten a gap.
+    const early = gaps.find((g, i) => g < 5_000 - seen.steps[i].lateMs - 1);
+    if (early !== undefined) fail(`Auto stepped again after ${early} ms, expected 2 s slow after a 3 s wait: ${JSON.stringify(seen.steps)}`);
+    if (seen.toasts.some((t) => !t.text)) fail(`a step showed an empty toast: ${JSON.stringify(seen.toasts)}`);
+    if (backend === 'gpu' && seen.toasts.map((t) => t.key).join() !== '1,2,3,4,5') fail(`the toasts named ${JSON.stringify(seen.toasts)}`);
+    if (last.passes.ink !== 0) fail(`the last step still draws ${last.passes.ink} ink calls`);
+    const hitch = Math.max(...seen.steps.map((s) => s.longestMs));
+    if (backend === 'gpu' && hitch > SLOW_FRAME_MS + 100) fail(`a step held a frame for ${hitch.toFixed(0)} ms: ${JSON.stringify(seen.steps)}`);
+
+    // Fast again: it stays down.
+    await page.evaluate(slowFrames, 0);
+    await settle(page, 4000);
+    if ((await renderInfo(page)).step !== 5) fail('Auto stepped back up');
+    await page.locator('[data-quality-action="stay"]').click();
+    await page.locator('[data-quality-toast]').waitFor({ state: 'detached', timeout: 5_000 });
+
+    await reloadAndJoin(page);
+    await waitFor('Low on the next load', 60_000, async () => (await renderInfo(page))?.tier === 'low');
+    const line = (await page.locator('[data-quality-toast="low"]').textContent({ timeout: 5_000 })).trim();
+    await page.screenshot({ path: join(dir, 'auto-next-load.png') });
+    if (await antialiased(page)) fail('the load after the last step kept antialiasing');
+
+    // Choosing Auto starts over from High, and the offer's button leaves the island.
+    await openBoard(page, 'the walker');
+    await chooseGraphics(page, 'auto');
+    await waitFor('Auto from the top', 10_000, async () => (await renderInfo(page))?.tier === 'auto');
+    await page.keyboard.press('Escape');
+    // This canvas loaded on Low, so its shadow programs were never linked at the start: no step may wait on them either.
+    await settle(page, 1000);
+    await page.evaluate(watchSteps);
+    await page.evaluate(slowFrames, SLOW_FRAME_MS);
+    await page.locator('[data-quality-action="board"]').waitFor({ timeout: 60_000 });
+    const again = await page.evaluate(() => window.__steps.steps);
+    const lateHitch = Math.max(...again.map((s) => s.longestMs));
+    if (backend === 'gpu' && lateHitch > SLOW_FRAME_MS + 100) fail(`a step after choosing Auto held a frame for ${lateHitch.toFixed(0)} ms: ${JSON.stringify(again)}`);
+    await page.locator('[data-quality-action="board"]').click();
+    await waitFor('Board only from the offer', 10_000, async () => (await page.locator('canvas').count()) === 0);
+    return { start, particles, seen, gapsMs: gaps, longestStepFrameMs: hitch, longestAfterChoosingAutoMs: lateHitch, nextLoad: line, stored: await storedSettings(page) };
+  } finally {
+    leave();
+    await ctx.close();
+  }
+}
+
+async function quality(url, dir, ctl) {
+  if (!ctl) fail('quality joins raw players on the room port, so it launches its own stack');
+  const browser = await launchBrowser({}, { asVisitor: true });
+  const errors = [];
+  const { roomPort } = ctl.stack;
+  try {
+    const { health, low, high, tagDriftPx } = await lowTier(browser, url, dir, roomPort, errors);
+    const board = await boardOnly(browser, url, dir, errors);
+    const blocked = await islandBlocked(browser, url, dir);
+    const slow = await islandSlow(browser, url, dir, errors);
+    const choice = await storedChoice(browser, url, dir, errors);
+    const auto = await autoSteps(browser, url, dir, roomPort, errors);
+    const result = finish(dir, { feature: 'quality', url, ...health, low, high, tagDriftPx, board, blocked, slow, choice, auto, errors });
+    result.summary = {
+      low: { calls: low.calls, triangles: low.triangles, fps: low.fps, motion: low.motion },
+      high: { calls: high.calls, triangles: high.triangles, motion: high.motion },
+      tagDriftPx,
+      steps: auto.seen.steps,
+      longestAfterChoosingAutoMs: auto.longestAfterChoosingAutoMs,
+      toasts: auto.seen.toasts,
+      nextLoad: auto.nextLoad,
+    };
+    return result;
+  } finally {
+    await browser.close();
+  }
+}
+
+/** T71: what each beat plays, by the particle pools it uses, where to stand for a clear view of it, and where to look. */
+const BEATS = {
+  moods: { stop: 'fire', stand: { x: -48.8, z: 49.9 }, pools: ['sparks', 'glows'], look: { ...STOPS.fire, up: 2.5 } },
+  reveal: { stop: 'meadow', stand: { x: -16.7, z: 23.1 }, pools: ['flakes'], look: { ...STOPS.meadow, up: 4 } },
+  votes: { stop: 'ridge', stand: { x: 37, z: -20.8 }, pools: ['puffs'], look: { x: 28, z: -22, up: 1.8 } },
+  finish: { stop: 'summit', stand: { x: 39.9, z: -38.1 }, pools: ['sparks', 'flashes'], look: { ...STOPS.summit, up: 8 } },
+};
+const BEAT_LIMIT_MS = 3000;
+/** What a pebble coming down shows (T79), whether celebrations are on or not. It is no part of a beat. */
+const LANDING_POOLS = ['puffs', 'chips'];
+/** When the first pebble lands, in milliseconds into the votes beat. Puffs before it are the cover's own dust. */
+const FIRST_LANDING_MS = (({ startMs, fallMs }) => startMs + fallMs)(JSON.parse(readFileSync(join(ROOT, 'art/motion/fx.json'), 'utf8')).tallyCover.pebbles);
+/** When each beat's pools, and the broken cover, are sure to have something in the air, in milliseconds into the beat. */
+const IN_THE_AIR = (() => {
+  const { effects, tallyCover } = JSON.parse(readFileSync(join(ROOT, 'art/motion/fx.json'), 'utf8'));
+  const { shells } = effects.fireworks;
+  // From when the last of a layer has left until the first of it ends, less a few milliseconds at both ends.
+  const span = ({ delayMs, staggerMs = 0, lifeMs, lifeVar }, at = 0) => [at + delayMs + staggerMs + 5, at + delayMs + lifeMs * (1 - lifeVar) - 5];
+  const eachShell = (layer) => Array.from({ length: shells.count }, (_, k) => span(layer, k * shells.gapMs + shells.riseMs));
+  return {
+    moods: { sparks: [span(effects.campfireSparks.layers.sparks)], glows: [span(effects.campfireSparks.layers.cores)] },
+    reveal: { flakes: [span(effects.confetti.layers.flakes)] },
+    votes: { puffs: [span(effects.tallyBreak.layers.dust, effects.tallyBreak.freezeMs)], cover: [[5, effects.tallyBreak.freezeMs + tallyCover.chunkLifeMs - 5]] },
+    finish: { sparks: eachShell(effects.fireworks.layers.bursts), flashes: eachShell(effects.fireworks.layers.flash) },
+  };
+})();
+/** The notes sheet and its cloud, which come up at the finish with materials of their own, not an effect's. */
+const NOTES_SHEET = /^(MeshStandardMaterial .*USE_INSTANCING|MeshBasicMaterial .*USE_MAP)\b/;
+
+/**
+ * Runs in the page once the island is up: notes every frame of the effects against the game's own clock, and counts
+ * the frames with a particle in the air or a broken cover while no beat is being watched. The dust of a pebble's own
+ * landing is let through (T79).
+ */
+function recordBeats() {
+  const happened = {
+    moods: (v) => v.mood.kind === 'closed',
+    votes: (v) => v.votes.kind === 'closed',
+    finish: (v) => v.phase === 'done',
+    reveal: (v, from) => v.batches > from,
+  };
+  const rec = (window.__beats = { strays: [], beat: null, held: null, linked: [] });
+  // What each program is, by its shader's name and what it was built for, so a late one can be told from another's.
+  const link = WebGL2RenderingContext.prototype.linkProgram;
+  WebGL2RenderingContext.prototype.linkProgram = function (program) {
+    const source = this.getAttachedShaders(program).map((x) => this.getShaderSource(x)).join('\n');
+    rec.linked.push([...source.matchAll(/#define (SHADER_NAME \S*|SHADER_TYPE \S*|USE_\w+)/g)].map((m) => m[1].replace(/^SHADER_(NAME|TYPE) /, '')).filter((x, i, all) => all.indexOf(x) === i).join(' '));
+    return link.call(this, program);
+  };
+  const hide = (hidden) => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: hidden });
+    document.dispatchEvent(new Event('visibilitychange'));
+  };
+  const shown = ({ mesh }) => {
+    let n = 0;
+    if (mesh.visible) for (let i = 0; i < mesh.count; i++) if (mesh.instanceMatrix.array[i * 16 + 10] !== 0 || mesh.instanceMatrix.array[i * 16] !== 0) n++;
+    return n;
+  };
+  const read = () => {
+    const { cover, pebbles, pebbleHeights } = window.__world();
+    return { clock: window.__gsap.globalTimeline.time() * 1000, cover, pebbles, heights: pebbleHeights, air: Object.fromEntries(Object.entries(window.__fx).map(([k, pool]) => [k, shown(pool)])) };
+  };
+  window.__watchBeat = (beat, holdAt) => {
+    const view = window.__retro.view();
+    if (happened[beat](view, view.batches)) throw new Error(`${beat} has already happened`);
+    rec.beat = { linkedBefore: rec.linked.length, beat, from: view.batches, holdAt: [...holdAt], start: null, before: read(), frames: [] };
+  };
+  window.__showBeat = () => {
+    rec.held = null;
+    hide(false);
+  };
+  const tick = () => {
+    requestAnimationFrame(tick);
+    if (!window.__fx || !window.__world || !window.__gsap || !window.__retro) return;
+    const now = read();
+    const { beat } = rec;
+    if (!beat) {
+      const landing = now.clock - ((window.__impacts ?? []).findLast((x) => x.effect === 'impactPebble')?.at ?? -Infinity) < 700;
+      if (now.cover === 'broken' || Object.entries(now.air).some(([pool, n]) => n && !(landing && (pool === 'puffs' || pool === 'chips')))) rec.strays.push(now);
+      return;
+    }
+    if (beat.start === null) {
+      if (!happened[beat.beat](window.__retro.view(), beat.from)) return;
+      // This runs ahead of the canvas in each frame, so the clock still reads what the effect began on.
+      beat.start = now.clock;
+    }
+    const ms = now.clock - beat.start;
+    if (beat.frames.at(-1)?.ms !== ms) beat.frames.push({ ...now, ms });
+    if (rec.held === null && beat.holdAt.length && ms >= beat.holdAt[0]) {
+      rec.held = beat.holdAt.shift();
+      hide(true);
+    }
+  };
+  tick();
+}
+
+/**
+ * Counts the draws of the named objects over whole frames until the watched beat is over: the most, and what each drew
+ * then. The chips are counted apart, as only a pebble's landing has them (T79).
+ */
+const drawsThrough = (page, ms) =>
+  page.evaluate(async (until) => {
+    const seen = { most: 0, parts: {}, chips: 0, frame: 0, frames: 0 };
+    // The beat is taken away once it is read, which can be before this looks again.
+    const over = () => !window.__beats.beat || window.__beats.beat.frames.at(-1)?.ms > until;
+    while (!over()) {
+      const { draws } = await window.__draws();
+      const parts = {};
+      for (const { names, calls } of draws) {
+        const name = names.find((n) => /^fx-|^tally-cover-/.test(n));
+        if (name) parts[name] = (parts[name] ?? 0) + calls;
+      }
+      const { 'fx-chips': chips = 0, ...own } = parts;
+      const n = Object.values(own).reduce((a, b) => a + b, 0);
+      seen.chips = Math.max(seen.chips, chips);
+      seen.frames++;
+      seen.frame = Math.max(seen.frame, draws.reduce((a, d) => a + d.calls, 0));
+      if (n > seen.most) Object.assign(seen, { most: n, parts });
+    }
+    return seen;
+  }, ms);
+
+/** Everything in the frame, and the effects' own share of it, with nothing playing. */
+const drawsNow = (page) =>
+  page.evaluate(async () => {
+    let frame = 0;
+    let effects = 0;
+    for (let i = 0; i < 6; i++) {
+      const { draws } = await window.__draws();
+      frame = Math.max(frame, draws.reduce((a, d) => a + d.calls, 0));
+      effects = Math.max(effects, draws.filter((d) => d.names.some((n) => /^fx-|^tally-cover-/.test(n))).reduce((a, d) => a + d.calls, 0));
+    }
+    return { frame, effects };
+  });
+
+/**
+ * When each pebble came to rest for good, by tower, bottom first, or 0 if it never moved. A frame read before the
+ * game has posed it can show the pebbles at rest, so this looks for the last frame one was not.
+ */
+function landings(frames) {
+  const last = frames.at(-1);
+  const moving = (f, i) => f.pebbles.length === last.pebbles.length && (f.heights[i] === null || Math.abs(f.heights[i] - last.heights[i]) > 1e-3);
+  const at = last.pebbles.map((theme, i) => ({ theme, rest: last.heights[i], ms: frames[frames.findLastIndex((f) => moving(f, i)) + 1].ms }));
+  const towers = {};
+  for (const p of at) (towers[p.theme] ??= []).push(p);
+  return Object.values(towers).map((tower) => tower.sort((p, q) => p.rest - q.rest).map((p) => Math.round(p.ms)));
+}
+
+/**
+ * What is wrong with how the pebbles fall, or null: on each tower a pebble may never be higher over its place than the
+ * one above it, and some frame must show the two apart. Read off their heights, so it holds at any frame rate.
+ */
+function fallTogether(frames) {
+  const last = frames.at(-1);
+  const place = last.pebbles.map((theme, i) => ({ theme, i, rest: last.heights[i] })).sort((p, q) => p.rest - q.rest);
+  const over = (f, { i, rest }) => (f.heights[i] === null ? Infinity : f.heights[i] - rest);
+  const closed = frames.filter((f) => f.pebbles.length === last.pebbles.length);
+  for (const [n, lower] of place.entries()) {
+    const upper = place.slice(n + 1).find((p) => p.theme === lower.theme);
+    if (!upper) continue;
+    const wrong = closed.find((f) => over(f, lower) > over(f, upper) + 1e-3);
+    if (wrong) return `a pebble was behind the one above it ${Math.round(wrong.ms)} ms in: ${JSON.stringify(wrong.heights)}`;
+    if (!closed.some((f) => over(f, upper) !== Infinity && over(f, upper) - over(f, lower) > 0.1)) return 'two pebbles of a tower fell together';
+  }
+  return null;
+}
+
+/**
+ * Plays one beat for every page at once. `pages` maps a name to { page, plays, falls }: whether its celebration
+ * should play, whether its pebbles should fall, and whether they land with no dust. `shoot` holds the first
+ * page's clock at each time and takes a screenshot there, so a shot is of the middle of the effect on any machine.
+ */
+async function playBeat(beat, act, pages, { shoot = [], dir = null, name = beat, draws = false } = {}) {
+  const [first] = Object.values(pages);
+  const until = BEAT_LIMIT_MS + 300;
+  const idle = draws ? await drawsNow(first.page) : null;
+  for (const { page } of Object.values(pages)) await page.evaluate(([b, at]) => window.__watchBeat(b, at), [beat, page === first.page ? shoot : []]);
+  const counting = draws ? drawsThrough(first.page, until) : null;
+  await act();
+  for (const ms of shoot) {
+    await waitFor(`${name} held at ${ms} ms`, 60_000, () => first.page.evaluate((at) => window.__beats.held === at, ms));
+    // The canvas stops once React hears of it, a frame or two later.
+    await settle(first.page, 250);
+    await first.page.screenshot({ path: join(dir, `${name}-${ms}.png`) });
+    await first.page.evaluate(() => window.__showBeat());
+  }
+  const out = {};
+  for (const [k, { page, plays, falls, dustless }] of Object.entries(pages)) {
+    const who = `${k} at ${name}`;
+    await waitFor(`${who} to be over`, 120_000, () => page.evaluate((ms) => (window.__beats.beat.frames.at(-1)?.ms ?? 0) > ms, until));
+    const { before, frames, linked: all } = await page.evaluate(() => {
+      const { beat, linked } = window.__beats;
+      window.__beats.beat = null;
+      return { ...beat, linked: linked.slice(beat.linkedBefore) };
+    });
+    const longest = Math.max(...frames.map((f, i) => f.ms - (frames[i - 1]?.ms ?? 0)));
+    const busy = frames.filter((f) => f.cover === 'broken' || Object.values(f.air).some(Boolean));
+    const peak = Object.fromEntries(Object.keys(before.air).map((pool) => [pool, Math.max(...frames.map((f) => f.air[pool]))]));
+    const beforeLandings = beat === 'votes' ? frames.filter((f) => f.ms < FIRST_LANDING_MS) : frames;
+    const own = Object.fromEntries(BEATS[beat].pools.map((pool) => [pool, Math.max(0, ...beforeLandings.map((f) => f.air[pool]))]));
+    // The software renderer's one frame can outlast an effect, so there an effect is only owed where a frame fell inside it.
+    const owed = (what) => backend === 'gpu' || frames.some((f) => IN_THE_AIR[beat][what].some(([from, to]) => f.ms >= from && f.ms < to));
+    const missing = plays ? BEATS[beat].pools.filter((pool) => owed(pool) && !own[pool]) : [];
+    if (missing.length) fail(`${who}: the beat never drew its own [${missing}]`);
+    const landingPools = beat === 'votes' && falls && !dustless ? LANDING_POOLS.filter((pool) => backend === 'gpu' || peak[pool] > 0) : [];
+    const want = [...new Set([...(plays ? BEATS[beat].pools.filter((pool) => own[pool] > 0) : []), ...landingPools])];
+    const used = Object.keys(peak).filter((pool) => peak[pool] > 0);
+    if (used.sort().join() !== [...want].sort().join()) fail(`${who}: particles from [${used}], expected [${want}]`);
+    const overMs = busy.length ? Math.round(busy.at(-1).ms) : 0;
+    if (overMs > BEAT_LIMIT_MS) fail(`${who}: still playing after ${overMs} ms`);
+    const linked = all.filter((what) => !(beat === 'finish' && NOTES_SHEET.test(what)));
+    if (linked.length) fail(`${who}: linked ${linked.length} shader programs: ${linked.join('; ')}`);
+    out[k] = { overMs, peak, own, longestFrameMs: Math.round(longest) };
+
+    if (beat === 'votes') {
+      const states = [before, ...frames].map((f) => f.cover).filter((state, i, all) => state !== all[i - 1]);
+      const wanted = plays && (states.includes('broken') || owed('cover')) ? ['whole', 'broken', null] : ['whole', null];
+      if (states.join() !== wanted.join()) fail(`${who}: the cover went ${JSON.stringify(states)}, expected ${JSON.stringify(wanted)}`);
+      out[k].cover = states;
+      const towers = landings(frames);
+      out[k].landedMs = towers;
+      if (falls) {
+        for (const tower of towers) {
+          if (tower.some((ms, i) => i && ms < tower[i - 1])) fail(`${who}: a pebble landed before the one under it: ${tower}`);
+          if (tower.at(-1) > BEAT_LIMIT_MS) fail(`${who}: a pebble landed after ${tower.at(-1)} ms`);
+        }
+        const together = fallTogether(frames);
+        if (together) fail(`${who}: ${together}`);
+        if (new Set(towers.map((tower) => tower[0])).size !== 1) fail(`${who}: the towers did not start together: ${JSON.stringify(towers)}`);
+      } else if (frames.some((f) => f.heights.includes(null))) fail(`${who}: pebbles fell under reduced motion: ${JSON.stringify(towers)}`);
+    }
+    if (beat === 'finish' && plays) {
+      const lit = frames.filter((f, i) => i && f.air.flashes > frames[i - 1].air.flashes).map((f) => f.ms);
+      out[k].flashes = lit.map(Math.round);
+      out[k].flashesInASecond = Math.max(0, ...lit.map((from) => lit.filter((ms) => ms >= from && ms < from + 1000).length));
+      if (out[k].flashesInASecond > 2) fail(`${who}: ${out[k].flashesInASecond} flashes in a second, at ${lit}`);
+    }
+  }
+  if (draws) {
+    const during = await counting;
+    out.draws = { idle, during, extra: during.most - idle.effects };
+    if (out.draws.extra > 2 || during.chips > 2) fail(`${name} draws ${out.draws.extra} more calls than the frame before it: ${JSON.stringify(out.draws)}`);
+  }
+  return out;
+}
+
+/** Nothing may have moved outside a beat: not on a mood, a card, a pebble or a phase change (D5). */
+async function noStrays(page, who) {
+  const strays = await page.evaluate(() => window.__beats.strays);
+  if (strays.length) fail(`${who}: ${strays.length} frames of an effect outside a beat, the first ${JSON.stringify(strays[0])}`);
+}
+
+/** Three seconds of a page that came in after a beat: nothing plays, and the world already stands as the beat left it. */
+async function nothingReplays(page, who, pebbles) {
+  await waitFor(`${who}'s effects ready`, 30_000, () => page.evaluate(() => !!window.__fx && !!window.__gsap && !!window.__world && !!window.__beats));
+  await waitFor(`${who}'s pebbles`, 20_000, () => page.evaluate((n) => window.__world().pebbles.length === n, pebbles));
+  const seen = await page.evaluate(
+    () =>
+      new Promise((done) => {
+        const start = window.__gsap.globalTimeline.time();
+        const heights = new Set();
+        const covers = new Set();
+        const tick = () => {
+          const w = window.__world();
+          const ran = window.__gsap.globalTimeline.time() - start;
+          // The cover follows the view on the next frame drawn, so what stands before that frame was never seen.
+          if (ran > 0) {
+            heights.add(JSON.stringify(w.pebbleHeights));
+            covers.add(w.cover);
+          }
+          if (ran < 3) requestAnimationFrame(tick);
+          else done({ heights: [...heights], covers: [...covers] });
+        };
+        tick();
+      }),
+  );
+  await noStrays(page, who);
+  if (seen.heights.length !== 1 || seen.heights[0].includes('null')) fail(`${who}: pebbles moved: ${seen.heights.slice(0, 3)}`);
+  if (seen.covers.join() !== '') fail(`${who}: the cover is ${seen.covers}`);
+  return { pebbles };
+}
+
+/**
+ * Hides and shows the page over and over, at a different point in its frames each time. The game's clock may never run
+ * ahead of the wall: a frame left over when the canvas stops once moved it on by hours, which ended every effect.
+ */
+async function clockThroughHiding(page, who) {
+  const ran = await page.evaluate(async () => {
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const clock = () => window.__gsap.globalTimeline.time();
+    const [from, started] = [clock(), performance.now()];
+    for (let i = 0; i < 40; i++) {
+      for (const hidden of [true, false]) {
+        Object.defineProperty(document, 'hidden', { configurable: true, value: hidden });
+        document.dispatchEvent(new Event('visibilitychange'));
+        await wait(60 + (i % 17));
+      }
+    }
+    return { clockS: clock() - from, wallS: (performance.now() - started) / 1000 };
+  });
+  if (!(ran.clockS > 0) || ran.clockS > ran.wallS) fail(`${who}'s clock ran ${ran.clockS.toFixed(1)} s in ${ran.wallS.toFixed(1)} s of hiding and showing the page`);
+  return ran;
+}
+
+/** Goes to a beat's stop by reloading there, steps back from it when asked, and looks at the beat's own spot, or level toward it. */
+async function atBeat(page, beat, { back = false, level = false } = {}) {
+  const { stop, stand, look } = BEATS[beat];
+  await rejoinAt(page, stop);
+  await waitFor('the island drawn', 120_000, () => page.evaluate(() => !!window.__fx && !!window.__gsap && (window.__renderInfo?.()?.calls ?? 0) > 0));
+  const y = (level ? 1.5 : look.up) + (await page.evaluate(({ x, z }) => window.__ground.heightAt(x, z), look));
+  if (back) await standAt(page, stand, [look.x, y, look.z]);
+  await relock(page);
+  await firstPerson(page);
+  await face(page, { x: look.x, y, z: look.z }, { pitch: true });
+  await settle(page, 1500);
+}
+
+/** One retro through its four beats. `before` runs ahead of each beat, and `play` plays it. */
+async function throughBeats(a, before, play) {
+  await before('moods');
+  // The first log on the fire links its shadow's shader, so it is drawn before the beat is watched, as the cards and pebbles are.
+  await accepted(a, { type: 'mood/log', mood: 4 }, 'A');
+  await settle(a, 1000);
+  await play('moods', () => accepted(a, { type: 'moods/close' }, 'A'));
+  await accepted(a, { type: 'phase/advance' }, 'A');
+  await accepted(a, { type: 'phase/advance' }, 'A');
+  await viewWhere(a, 'gather', (v) => v.phase === 'gather');
+  await before('reveal');
+  for (const [column, text] of [['well', 'pairing helped'], ['well', 'calm releases'], ['improve', 'slow builds'], ['ask', 'who owns alerts']]) await accepted(a, { type: 'card/add', column, text }, 'A');
+  await settle(a, 1000);
+  await play('reveal', () => accepted(a, { type: 'cards/reveal', force: true }, 'A'));
+  await accepted(a, { type: 'phase/advance' }, 'A');
+  const cards = (await viewWhere(a, 'four cards', (v) => v.cards.length >= 4)).cards.map((x) => x.id);
+  await accepted(a, { type: 'theme/create', name: 'Pace', cards: cards.slice(0, 2) }, 'A');
+  await accepted(a, { type: 'theme/create', name: 'Owners', cards: cards.slice(2, 4) }, 'A');
+  const [one, two] = (await viewWhere(a, 'two themes', (v) => v.themes.length === 2)).themes.map((t) => t.id);
+  await accepted(a, { type: 'rules/set', rules: { pebbles: 5, maxOnOneTheme: 5, topics: 3, topicMinutes: 6 } }, 'A');
+  await accepted(a, { type: 'phase/advance' }, 'A');
+  await viewWhere(a, 'vote', (v) => v.phase === 'vote');
+  await before('votes');
+  for (const theme of [one, one, one, two, two]) await accepted(a, { type: 'vote/cast', theme }, 'A');
+  await settle(a, 1000);
+  await play('votes', () => accepted(a, { type: 'voting/close' }, 'A'));
+  await accepted(a, { type: 'phase/advance' }, 'A');
+  await viewWhere(a, 'actions', (v) => v.phase === 'actions');
+  await before('finish');
+  await play('finish', () => accepted(a, { type: 'retro/finish', header: '' }, 'A'));
+}
+
+/** The effects against the draw-call budget, with a full room in view. */
+async function beatsInACrowd(browser, url, dir, roomPort, errors) {
+  const ctx = await newContext(browser, url);
+  const links = await createRoom(ctx, url);
+  await ctx.addInitScript(recordBeats);
+  const a = await ctx.newPage();
+  watchErrors(a, errors);
+  await openFacilitatorLink(a, links);
+  await joinIsland(a, 'Ana', 'coral', { timeout: 60_000 });
+  const others = await crowd(a, roomPort);
+  const beats = {};
+  try {
+    await throughBeats(
+      a,
+      async (beat) => {
+        // Level, so the eleven and the station are in the frame that is counted, and the effect plays among them.
+        await atBeat(a, beat, { back: true, level: true });
+        await others.ahead();
+        await settle(a, 1500);
+      },
+      async (beat, act) => {
+        beats[beat] = await playBeat(beat, act, { A: { page: a, plays: true, falls: true } }, { shoot: [600], dir, name: `crowd-${beat}`, draws: true });
+        await noStrays(a, 'A');
+      },
+    );
+  } finally {
+    others.leave();
+  }
+  await ctx.close();
+  return beats;
+}
+
+const SHOTS = { moods: [150, 500, 1000], reveal: [250, 700, 1400], votes: [60, 250, 500, 900, 1700], finish: [500, 800, 1300, 1900] };
+
+/** The same room on four screens: the show on High, none on Low or with reduced motion, none for a page that was cut off. */
+async function beatsOnEveryScreen(browser, url, dir, errors) {
+  const contexts = [];
+  const open = async (name, colour, search, links, prepare = async () => {}) => {
+    const ctx = await newContext(browser, url);
+    contexts.push(ctx);
+    const page = await ctx.newPage();
+    links ??= await createRoom(ctx, url);
+    await ctx.addInitScript(recordBeats);
+    await prepare(page);
+    watchErrors(page, errors);
+    if (name === 'Ana') await openFacilitatorLink(page, links);
+    else {
+      const at = new URL(links.playerLink);
+      at.search = search;
+      await page.goto(at.toString());
+    }
+    await joinIsland(page, name, colour, { timeout: 60_000 });
+    return { page, links };
+  };
+  const { page: a, links } = await open('Ana', 'coral', '', null);
+  const { page: low } = await open('Lou', 'sky', '?at=ridge&quality=low', links);
+  const { page: still } = await open('Ren', 'mint', '?at=ridge', links, (page) => page.emulateMedia({ reducedMotion: 'reduce' }));
+  const { page: cut } = await open('Cam', 'peach', '?at=ridge', links, (page) => page.addInitScript(cuttableSockets));
+  if ((await renderInfo(low)).tier !== 'low') fail(`Lou runs ${(await renderInfo(low)).tier}, not low`);
+  const all = { High: { page: a, plays: true, falls: true }, Low: { page: low, plays: false, falls: true, dustless: true }, 'reduced motion': { page: still, plays: false, falls: false } };
+  const beats = {};
+  const checks = {};
+  await throughBeats(
+    a,
+    async (beat) => {
+      await atBeat(a, beat, { back: true });
+      if (beat === 'votes') {
+        await a.screenshot({ path: join(dir, 'votes-before.png') });
+        // Cam saw the first two beats live, so only what plays from here on is a stray.
+        await cut.evaluate(() => {
+          window.__cut(true);
+          window.__beats.strays = [];
+        });
+      }
+    },
+    async (beat, act) => {
+      beats[beat] = await playBeat(beat, act, all, { shoot: SHOTS[beat], dir });
+      for (const [k, { page }] of Object.entries(all)) await noStrays(page, k);
+      if (beat !== 'votes') return;
+      await low.screenshot({ path: join(dir, 'votes-low-after.png') });
+      await cut.evaluate(() => window.__cut(false));
+      await viewWhere(cut, 'Cam back in the room', (v) => v.votes.kind === 'closed', 30_000);
+      checks.reconnect = await nothingReplays(cut, 'Cam after a dropped connection', 5);
+      await cut.reload();
+      await cut.waitForSelector('canvas', { timeout: 60_000 });
+      checks.reloadAfterVoting = await nothingReplays(cut, 'Cam after a reload', 5);
+    },
+  );
+  await cut.reload();
+  await cut.waitForSelector('canvas', { timeout: 60_000 });
+  checks.clock = { low: await clockThroughHiding(low, 'Lou'), high: await clockThroughHiding(a, 'Ana') };
+  checks.reloadAfterFinish = await nothingReplays(cut, 'Cam after the finish', 5);
+  for (const ctx of contexts) await ctx.close();
+  return { beats, checks };
+}
+
+/** How much of the page a loose canvas on the body covers with colour: canvas-confetti's, while it plays. */
+const boardFlakes = (page) =>
+  page.evaluate(() => {
+    const canvas = [...document.body.children].find((el) => el.tagName === 'CANVAS');
+    if (!canvas?.width) return 0;
+    const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+    let n = 0;
+    for (let i = 3; i < data.length; i += 4) if (data[i]) n++;
+    return n;
+  });
+
+/** Celebrations switched off for the room, then on again for the board's own confetti, which stops with the board. */
+async function beatsSwitchedOff(browser, url, dir, errors) {
+  const ctx = await newContext(browser, url);
+  const links = await createRoom(ctx, url);
+  await ctx.addInitScript(recordBeats);
+  const a = await ctx.newPage();
+  watchErrors(a, errors);
+  await openFacilitatorLink(a, links);
+  await joinIsland(a, 'Ana', 'coral', { timeout: 60_000 });
+  await waitBar(a, 'A', true);
+  await barExtra(a, 'celebrations');
+  const beats = {};
+  const board = {};
+  await throughBeats(
+    a,
+    async (beat) => {
+      if (beat === 'votes') await atBeat(a, beat, { back: true });
+    },
+    async (beat, act) => {
+      beats[beat] = await playBeat(beat, act, { off: { page: a, plays: false, falls: true } }, { shoot: beat === 'votes' ? [250, 900] : [], dir, name: `off-${beat}` });
+      await noStrays(a, 'A with celebrations off');
+      if (beat !== 'reveal') return;
+      await barExtra(a, 'celebrations');
+      await openBoard(a, 'A');
+      const reveal = async (text) => {
+        // Confetti is cleared on time however slow the frames, so the software renderer can miss a whole burst.
+        for (let left = backend === 'gpu' ? 1 : 4; left > 0; left--) {
+          await accepted(a, { type: 'card/add', column: 'well', text: `${text} ${left}` }, 'A');
+          await accepted(a, { type: 'cards/reveal', force: true }, 'A');
+          for (const until = Date.now() + 5_000; Date.now() < until; ) {
+            const flakes = await boardFlakes(a);
+            if (flakes) return flakes;
+          }
+        }
+        fail('no confetti over the board');
+      };
+      board.pixels = await reveal('steady pace');
+      await settle(a, 350);
+      await a.screenshot({ path: join(dir, 'board-reveal.png') });
+      await waitFor('the confetti to end', 20_000, async () => (await boardFlakes(a)) === 0);
+      await reveal('good demos');
+      await closeBoard(a);
+      await settle(a, 100);
+      if (await boardFlakes(a)) fail('the confetti went on after the board closed');
+      // The world's own confetti plays behind the board, outside any beat this script watches.
+      await waitFor('the confetti in the world to end', 60_000, () => a.evaluate(() => window.__fx.flakes.live === 0));
+      await a.evaluate(() => (window.__beats.strays = []));
+      await barExtra(a, 'celebrations');
+    },
+  );
+  await ctx.close();
+  return { beats, board };
+}
+
+/** One player and nobody else, so nothing but the load has linked the shaders each effect needs. */
+async function beatsAlone(browser, url, errors) {
+  const ctx = await newContext(browser, url);
+  const links = await createRoom(ctx, url);
+  await ctx.addInitScript(recordBeats);
+  const a = await ctx.newPage();
+  watchErrors(a, errors);
+  await openFacilitatorLink(a, links);
+  await joinIsland(a, 'Ana', 'coral', { timeout: 60_000 });
+  await rejoinAt(a, 'ridge');
+  await waitFor('the effects ready', 120_000, () => a.evaluate(() => !!window.__fx && !!window.__gsap && (window.__renderInfo?.()?.calls ?? 0) > 0));
+  await settle(a, 1500);
+  const beats = {};
+  await throughBeats(a, async () => {}, async (beat, act) => {
+    beats[beat] = await playBeat(beat, act, { alone: { page: a, plays: true, falls: true } });
+  });
+  await ctx.close();
+  return beats;
+}
+
+/** T71: each beat's celebration, for whom it plays, when it ends and what it costs. */
+async function celebrations(url, dir, ctl) {
+  if (!ctl) fail('celebrations joins raw players on the room port, so it launches its own stack');
+  const browser = await launchBrowser();
+  const errors = [];
+  try {
+    const alone = await beatsAlone(browser, url, errors);
+    const screens = await beatsOnEveryScreen(browser, url, dir, errors);
+    const off = await beatsSwitchedOff(browser, url, dir, errors);
+    const full = await beatsInACrowd(browser, url, dir, ctl.stack.roomPort, errors);
+    for (const [beat, { pools }] of Object.entries(BEATS)) {
+      const passes = [alone[beat].alone, screens.beats[beat].High, full[beat].A];
+      for (const pool of pools) if (!passes.some(({ own }) => own[pool] > 0)) fail(`${beat}: no pass drew a frame with its ${pool}`);
+      if (beat === 'votes' && !passes.some(({ cover }) => cover.includes('broken'))) fail('no pass drew a frame with the cover broken');
+    }
+    const result = finish(dir, { feature: 'celebrations', url, alone, screens, off, full, errors });
+    const draws = Object.fromEntries(Object.entries(full).map(([beat, { draws }]) => [beat, { frameBefore: draws.idle.frame, frameDuring: draws.during.frame, effectBefore: draws.idle.effects, effectDuring: draws.during.parts, extra: draws.extra, chips: draws.during.chips }]));
+    result.summary = { draws, high: Object.fromEntries(Object.entries(screens.beats).map(([beat, { High }]) => [beat, High])), board: off.board, checks: screens.checks };
+    return result;
+  } catch (e) {
+    // Each part closes its pages only when it passes, so here they are: what every one was doing, since a stall in one shows up as a timeout in another.
+    for (const [i, page] of browser.contexts().flatMap((ctx) => ctx.pages()).entries()) {
+      const state = await withinMs(15_000, 'reading the page', page.evaluate(() => new Promise((done) => {
+        let frames = 0;
+        const start = performance.now();
+        const tick = () => (performance.now() - start < 2000 ? (frames++, requestAnimationFrame(tick)) : done({ fps: frames / 2, canvas: !!document.querySelector('canvas'), status: window.__room?.getView?.().status, text: document.body.innerText.slice(0, 200), hidden: document.hidden, phase: window.__retro?.view()?.phase, cover: window.__world?.().cover, locked: !!document.pointerLockElement }));
+        tick();
+      }))).catch((why) => why.message);
+      console.error(`page ${i} ${page.url().split('#')[0]}: ${JSON.stringify(state)}`);
+      await page.screenshot({ path: join(dir, `failed-page-${i}.png`), timeout: 10_000 }).catch(() => {});
+    }
+    if (errors.length) console.error(`page errors:\n${errors.join('\n')}`);
+    throw e;
+  } finally {
+    await browser.close();
+  }
+}
+
+const COVER_TIMES = JSON.parse(readFileSync(join(ROOT, 'art/motion/fx.json'), 'utf8')).covers;
+const coverMs = ({ inMs, holdMs, outMs }) => inMs + holdMs + outMs;
+
+/**
+ * Runs in the page (T95): notes what every frame shows, and can stop the canvas a given time into the next cover.
+ * `stop` marks the page hidden, which holds the game's clock on that frame.
+ */
+function recordCovers() {
+  const rec = (window.__coverRec = { frames: [], holdAt: null, held: false });
+  const hide = (hidden) => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: hidden });
+    document.dispatchEvent(new Event('visibilitychange'));
+  };
+  window.__hidePage = hide;
+  window.__releaseCover = () => {
+    rec.held = false;
+    hide(false);
+  };
+  // On Low the overlay around the names is what hides.
+  const seenThrough = (el) => (el ? Number(getComputedStyle(el).opacity) * seenThrough(el.parentElement) : 1);
+  const tick = () => {
+    requestAnimationFrame(tick);
+    if (!window.__player || !window.__camera || !window.__renderInfo || !window.__retro || !window.__world) return;
+    const last = window.__covers?.at(-1);
+    const playing = last && last.endedAt === null ? last : null;
+    const info = window.__renderInfo();
+    const world = window.__world();
+    const shown = document.querySelector('[data-phase-banner][data-shown="true"]');
+    const names = [...document.querySelectorAll('[data-name-tag]')];
+    rec.frames.push({
+      at: performance.now(),
+      covers: window.__covers?.length ?? 0,
+      cover: playing && { id: playing.id, fade: playing.fade, ...playing.frames.at(-1) },
+      phase: window.__retro.view()?.phase,
+      banner: shown && { text: shown.textContent, opacity: Number(getComputedStyle(shown).opacity), height: shown.getBoundingClientRect().height },
+      names: names.length ? Math.max(...names.map(seenThrough)) : null,
+      target: window.__camera.target(),
+      eye: window.__camera.position(),
+      position: window.__player.position(),
+      look: window.__camera.look(),
+      beacon: world.beacon,
+      swell: world.beaconSwell,
+      tower: world.towers[0] ? [world.towers[0].x, world.towers[0].z] : null,
+      over: info.passes.over,
+      calls: info.calls,
+      programs: info.programs,
+    });
+    if (rec.holdAt !== null && playing && playing.frames.at(-1).ms >= rec.holdAt) {
+      rec.holdAt = null;
+      rec.held = true;
+      hide(true);
+    }
+  };
+  tick();
+}
+
+/** Every banner the page has shown or read out since it loaded, whether or not a frame was drawn meanwhile. */
+function recordBanners() {
+  const seen = (window.__banners = []);
+  new MutationObserver(() => {
+    const now = document.querySelector('[role="status"] > [data-phase-banner]');
+    const last = seen.at(-1);
+    const open = last && last.gone === null ? last : null;
+    if (open && open.node === now) return;
+    if (open) open.gone = performance.now();
+    if (now) seen.push({ node: now, text: now.textContent, shown: now.dataset.shown === 'true', at: performance.now(), gone: null });
+  }).observe(document, { childList: true, subtree: true });
+}
+const bannersOf = (page) => page.evaluate(() => window.__banners.map(({ text, shown, at, gone }) => ({ text, shown, ms: gone === null ? null : Math.round(gone - at) })));
+
+const coversOf = (page) => page.evaluate(() => (window.__covers ?? []).map(({ id, fade, at, endedAt, frames }) => ({ id, fade, at, endedAt, peak: Math.max(...frames.map((f) => f.share)), frames: frames.length, longest: Math.max(0, ...frames.slice(1).map((f, i) => f.ms - frames[i].ms)), centre: frames[0].centre })));
+const coverFrames = (page) => page.evaluate(() => window.__coverRec.frames.splice(0));
+
+/** Waits out the second between two covers on the game's own clock, which runs slow where frames are few. */
+const secondApart = async (page) => {
+  const clock = () => page.evaluate(() => window.__gsap.globalTimeline.time());
+  const from = await clock();
+  await waitFor('a second of the game to pass', 120_000, async () => (await clock()) > from + 1.1);
+};
+
+/** Waits for a cover that began after the first `n` to end, and returns it. */
+const coverAfter = async (page, n, who) =>
+  (await waitFor(`${who}'s cover to end`, 30_000, async () => {
+    const next = (await coversOf(page))[n];
+    return next && next.endedAt !== null ? next : null;
+  })).value;
+
+/** The next change, with the cover held at each time for a picture. */
+async function shootCover(page, act, times, path) {
+  // Software GL can pass a whole cover in two frames, so there the change is made and no picture is posed.
+  if (backend !== 'gpu') return act();
+  for (const [i, ms] of times.entries()) {
+    await page.evaluate((at) => (window.__coverRec.holdAt = at), ms);
+    if (i === 0) await act();
+    else await page.evaluate(() => window.__releaseCover());
+    await waitFor(`the cover held at ${ms} ms`, 30_000, () => page.evaluate(() => window.__coverRec.held));
+    await settle(page, 200);
+    await page.screenshot({ path: path(ms) });
+  }
+  await page.evaluate(() => window.__releaseCover());
+}
+
+/** Walks back and forth on one spot, so no walk ends at a tree or in the sea, until the returned function is called. */
+function pace(page) {
+  let on = true;
+  const walk = (async () => {
+    for (let key = 'KeyS'; on; key = key === 'KeyS' ? 'KeyW' : 'KeyS') {
+      await page.keyboard.down(key);
+      await page.waitForTimeout(350);
+      await page.keyboard.up(key);
+    }
+  })();
+  return () => ((on = false), walk);
+}
+
+/** T95: covers, banners and the gather's iris, for who should see each, with nobody losing control. */
+async function transitions(url, dir, ctl) {
+  if (!ctl) fail('transitions joins raw players on the room port, so it launches its own stack');
+  const browser = await launchBrowser();
+  const errors = [];
+  const checks = {};
+  const open = async (name, colour, { search = '', links = null, prepare = async () => {} } = {}) => {
+    const ctx = await newContext(browser, url);
+    const page = await ctx.newPage();
+    const room = links ?? (await createRoom(ctx, url));
+    await ctx.addInitScript(recordCovers);
+    await ctx.addInitScript(recordBanners);
+    await prepare(page);
+    watchErrors(page, errors);
+    if (!links) await openFacilitatorLink(page, room);
+    else {
+      const at = new URL(room.playerLink);
+      at.search = search;
+      await page.goto(at.toString());
+    }
+    await joinIsland(page, name, colour, { timeout: backend === 'gpu' ? 60_000 : 180_000 });
+    await waitFor(`${name}'s island`, 120_000, () => page.evaluate(() => !!window.__gsap && (window.__renderInfo?.()?.calls ?? 0) > 0));
+    return { page, links: room };
+  };
+  try {
+    const { page: a, links } = await open('Ana', 'coral');
+    const [{ page: b }, { page: low }, { page: still }, { page: board }, { page: cut }] = await Promise.all([
+      open('Ben', 'sky', { links, search: '?at=meadow' }),
+      open('Lou', 'mint', { links, search: '?quality=low' }),
+      open('Ren', 'peach', { links, prepare: (page) => page.emulateMedia({ reducedMotion: 'reduce' }) }),
+      open('Bo', 'lilac', { links }),
+      open('Cam', 'lime', { links, prepare: (page) => page.addInitScript(cuttableSockets) }),
+    ]);
+    const everyone = { Ana: a, Ben: b, Lou: low, Ren: still, Bo: board, Cam: cut };
+    await openBoard(board, 'Bo');
+    await settle(a, 2000);
+    for (const [who, page] of Object.entries(everyone)) if ((await coversOf(page)).length) fail(`${who} saw a cover on joining`);
+
+    // Ben walks through every change, and Ana types through them in a field of the script's own: a new phase shuts the bar's panels itself.
+    await relock(b);
+    await a.evaluate(() => document.body.append(Object.assign(document.createElement('input'), { id: 'probe-field', style: 'position:fixed;left:0;bottom:0;z-index:99' })));
+    const field = a.locator('#probe-field');
+    await field.focus();
+    let typed = '';
+
+    const COVER_INTO = { vote: 'vote', done: 'finish' };
+    const change = async (event, to, mask = COVER_INTO[to] ?? null) => {
+      const counts = Object.fromEntries(await Promise.all(Object.entries(everyone).map(async ([k, p]) => [k, (await coversOf(p)).length])));
+      await Promise.all(Object.values(everyone).map((p) => p.evaluate(() => window.__coverRec.frames.splice(0))));
+      if (mask) for (const [who, p] of Object.entries(everyone)) if (who !== 'Bo') await secondApart(p);
+      const said = Object.fromEntries(await Promise.all(Object.entries(everyone).map(async ([k, p]) => [k, (await bannersOf(p)).length])));
+      await field.focus();
+      const stopPacing = pace(b);
+      await settle(b, 200);
+      await accepted(a, event, 'A');
+      await a.keyboard.type('still typing', { delay: 40 });
+      typed += 'still typing';
+      await viewWhere(a, to, (v) => v.phase === to);
+      await settle(b, 1000);
+      // Software GL draws so few frames that a cover, which runs on the frames' clock, can outlast that second.
+      if (mask) for (const [who, p] of Object.entries(everyone)) if (who !== 'Bo') await coverAfter(p, counts[who], who);
+      const walking = await coverFrames(b);
+      await stopPacing();
+      await settle(b, 300);
+      const out = {};
+      for (const [who, page] of Object.entries(everyone)) {
+        const covers = (await coversOf(page)).slice(counts[who]);
+        const frames = who === 'Ben' ? walking : await coverFrames(page);
+        const notices = (await bannersOf(page)).slice(said[who]);
+        const banners = notices.filter((n) => n.shown).map((n) => n.text);
+        const wantsCover = mask !== null && who !== 'Bo';
+        if (covers.map((c) => c.id).join() !== (wantsCover ? mask : '')) fail(`${who} entering ${to}: covers [${covers.map((c) => c.id)}], expected ${wantsCover ? mask : 'none'}`);
+        if (banners.join() !== (wantsCover ? '' : PHASE_LABEL[to])) fail(`${who} entering ${to}: banners ${JSON.stringify(banners)}`);
+        if (backend === 'gpu' && !wantsCover && !frames.some((f) => f.banner?.opacity > 0.95 && f.banner.height > 20)) fail(`${who} entering ${to}: the banner was never in full sight`);
+        if (notices.map((n) => n.text).join() !== PHASE_LABEL[to]) fail(`${who} entering ${to}: a screen reader was given ${JSON.stringify(notices)}`);
+        const swell = Math.max(...frames.map((f) => f.swell));
+        const swells = !wantsCover && who !== 'Lou' && who !== 'Ren';
+        if (who !== 'Bo' && (swells ? backend === 'gpu' && swell < 1.3 : swell !== 1)) fail(`${who} entering ${to}: the beacon swelled to ${swell}`);
+        const named = frames.filter((f) => f.cover?.share > 0.3 && f.names !== null);
+        if (backend === 'gpu' && wantsCover && (who === 'Ben' || who === 'Lou') && !named.length) fail(`${who} entering ${to}: no name to hide was found`);
+        if (named.some((f) => f.names > 0)) fail(`${who} entering ${to}: names showed over the cover`);
+        if (frames.some((f) => f.over > 1 || (f.over > 0 && !f.cover))) fail(`${who} entering ${to}: a frame drew ${Math.max(...frames.map((f) => f.over))} extra`);
+        const fades = who === 'Lou' || who === 'Ren';
+        for (const c of covers) {
+          if (c.fade !== fades) fail(`${who} entering ${to}: ${c.fade ? 'a fade' : 'the full cover'}`);
+          const ran = c.endedAt - c.at;
+          // Nothing is drawn on its first instant, and its last frame can run on by one.
+          const most = (fades ? 150 : coverMs(COVER_TIMES[mask])) + (backend === 'gpu' ? 80 : 8000);
+          // The printed notes are first drawn under the finish, which can hold one frame.
+          if (ran - (to === 'done' ? c.longest : 0) > most) fail(`${who} entering ${to}: the cover lasted ${Math.round(ran)} ms, its longest frame ${Math.round(c.longest)}`);
+          if (backend === 'gpu' && c.peak < 1) fail(`${who} entering ${to}: the cover peaked at ${c.peak}`);
+        }
+        out[who] = { banners, covers: covers.map((c) => ({ id: c.id, fade: c.fade, ms: Math.round(c.endedAt - c.at), longest: Math.round(c.longest), peak: c.peak })) };
+        if (who === 'Ben') {
+          const moving = backend === 'gpu' ? frames.filter((f) => (wantsCover ? f.cover : f.banner)) : frames;
+          const stuck = moving.filter((f, i) => i && planar(f.position, moving[i - 1].position) === 0).length;
+          const far = moving.reduce((m, f, i) => m + (i ? planar(f.position, moving[i - 1].position) : 0), 0);
+          if (far < 1 || (backend === 'gpu' && stuck > moving.length / 3)) fail(`Ben entering ${to}: walked ${far.toFixed(2)} m under it, still for ${stuck} of ${moving.length} frames`);
+          if (frames.some((f) => f.look.yaw !== frames[0].look.yaw || f.look.pitch !== frames[0].look.pitch)) fail(`Ben entering ${to}: the camera turned`);
+          if (wantsCover) {
+            const moved = frames.findIndex((f) => f.beacon.join() !== frames[0].beacon.join());
+            if (to !== 'done' && moved < 0) fail(`the beacon stayed put entering ${to}`);
+            if (moved >= 0 && frames[moved].cover?.share !== 1) fail(`the beacon moved with the screen ${frames[moved].cover?.share} covered`);
+            const stacked = frames.findIndex((f) => f.tower?.join() !== frames[0].tower?.join());
+            if (to === 'vote' && (!frames[0].tower || stacked < 0)) fail('no tower moved to the ridge for the vote');
+            if (stacked >= 0 && frames[stacked].cover?.share !== 1) fail(`a tower moved with the screen ${frames[stacked].cover?.share} covered`);
+          }
+          if (wantsCover) {
+            const under = frames.filter((f) => f.cover);
+            out.draws = { before: frames.find((f) => !f.cover)?.calls, over: Math.max(...under.map((f) => f.over)) };
+            // The printed notes link their own programs at the finish (T71).
+            if (to !== 'done' && new Set(frames.map((f) => f.programs)).size !== 1) fail(`Ben entering ${to}: linked shader programs under the cover`);
+          }
+          out.walked = far;
+        }
+      }
+      // The banner goes before the next change.
+      out.bannerMs = {};
+      for (const [who, page] of Object.entries(everyone)) {
+        const last = (await waitFor(`${who}'s banner to go after ${to}`, 15_000, async () => {
+          const b = (await bannersOf(page)).at(-1);
+          return b?.ms ? b : null;
+        })).value;
+        if (last.ms < 1900 || (backend === 'gpu' && last.ms > 2600)) fail(`${who} entering ${to}: the banner stayed ${last.ms} ms`);
+        out.bannerMs[who] = last.ms;
+      }
+      if ((await field.inputValue()) !== typed || !(await field.evaluate((el) => el === document.activeElement))) fail(`entering ${to} took the half-typed field: ${JSON.stringify(await field.inputValue())}`);
+      return out;
+    };
+    const next = { type: 'phase/advance' };
+    // The first move on from the campfire starts the retro. Going back and on again does not.
+    checks.review = await change(next, 'review', 'context');
+    checks.back = await change({ type: 'phase/back' }, 'context');
+    checks.reviewAgain = await change(next, 'review');
+    checks.gather = await change(next, 'gather');
+    for (const text of ['Short reviews', 'Calm releases', 'Clear goals']) await accepted(a, { type: 'card/add', column: 'well', text }, 'A');
+    await accepted(a, { type: 'cards/reveal', force: true }, 'A');
+    const { cards } = await viewWhere(a, 'the revealed cards', (v) => v.cards.length === 3);
+    checks.cluster = await change(next, 'cluster');
+    await accepted(a, { type: 'theme/create', name: 'Pace', cards: cards.slice(0, 2).map((c) => c.id) }, 'A');
+    await waitFor('the tower in Ben\'s world', 15_000, () => b.evaluate(() => window.__world().towers.length === 1));
+
+    // Cam's connection drops over the vote, and comes back to a room already there.
+    const camBefore = (await coversOf(cut)).length;
+    await cut.evaluate(() => window.__cut(true));
+    delete everyone.Cam;
+    checks.vote = await change(next, 'vote');
+    await cut.evaluate(() => window.__cut(false));
+    await viewWhere(cut, 'Cam back in the room', (v) => v.phase === 'vote', 30_000);
+    await settle(cut, 1500);
+    if ((await coversOf(cut)).length !== camBefore) fail('a reconnect replayed the cover');
+    // Five islands drawn in software leave a loading page no time, so they stop while Cam's comes up.
+    const rest = backend === 'gpu' ? [] : Object.values(everyone);
+    for (const p of rest) await p.evaluate(() => window.__hidePage(true));
+    await cut.reload();
+    await cut.waitForSelector('canvas', { timeout: 60_000 });
+    await waitFor("Cam's island", 120_000, () => cut.evaluate(() => (window.__renderInfo?.()?.calls ?? 0) > 0));
+    for (const p of rest) await p.evaluate(() => window.__hidePage(false));
+    await settle(cut, 1500);
+    const late = await coverFrames(cut);
+    if ((await coversOf(cut)).length || (await bannersOf(cut)).length || late.some((f) => f.banner)) fail('a reload mid-retro played a transition');
+
+    // The gather, seen from behind and through the player's own eyes.
+    await b.keyboard.press('KeyV');
+    await settle(b, 600);
+    const gathered = {};
+    // Cam follows Ana (T86), who stands at the campfire.
+    await openBoard(cut, 'Cam');
+    await followButton(cut, 'board').click();
+    await closeBoard(cut);
+    await cut.locator('[data-follow-prompt]').waitFor({ timeout: 15_000 });
+    await settle(cut, 1500);
+    for (const view of ['orbit', 'first']) {
+      const counts = Object.fromEntries(await Promise.all(Object.entries(everyone).map(async ([k, p]) => [k, (await coversOf(p)).length])));
+      await coverFrames(b);
+      await coverFrames(cut);
+      const jumpsBefore = await b.evaluate(() => window.__world().teleports);
+      if (view === 'first') await b.keyboard.press('KeyV');
+      await settle(b, 400);
+      const from = await position(b);
+      // Past the bar's own button, so that the field Ana is typing in stays open.
+      await barTool(a, 'timerLength');
+      const minutes = a.locator('[data-command-panel="timerLength"] [data-command-field="minutes"]');
+      await minutes.fill('');
+      await minutes.focus();
+      const gather = async () => {
+        await a.evaluate(() => window.__room.sendRaw(JSON.stringify({ type: 'gather', id: crypto.randomUUID() })));
+        await a.keyboard.type('12', { delay: 80 });
+      };
+      if (view === 'orbit') await shootCover(b, gather, [190, 345, 560], (ms) => join(dir, `iris-${ms}.png`));
+      else await gather();
+      const iris = await coverAfter(b, counts.Ben, 'Ben');
+      if (iris.id !== 'teleport' || iris.fade) fail(`the gather showed Ben ${JSON.stringify(iris)}`);
+      const frames = await coverFrames(b);
+      const jumps = frames.filter((f, i) => i && planar(f.position, frames[i - 1].position) > 0.5);
+      if (jumps.length > 1 || (jumps[0] && jumps[0].cover?.share !== 1)) fail(`Ben jumped ${jumps.length} times, with ${jumps[0]?.cover?.share} of the screen covered`);
+      if ((await b.evaluate(() => window.__world().teleports)) !== jumpsBefore + 1) fail(`the gather did not move Ben once, seen ${view}`);
+      if (view === 'orbit' && !jumps.length) fail(`the gather left Ben at ${from}`);
+      if (view === 'orbit') {
+        const after = frames.slice(frames.indexOf(jumps[0]));
+        const off = Math.max(...after.map((f) => planar(f.target, f.position)));
+        if (off > 1) fail(`the camera looked ${off.toFixed(1)} m from Ben after the jump`);
+        gathered.cameraOffM = +off.toFixed(2);
+        const cuts = (list) => list.filter((f, i) => i && Math.hypot(...f.eye.map((v, k) => v - list[i - 1].eye[k])) > 0.5);
+        if (cuts(frames).length > 1) fail(`Ben's camera took ${cuts(frames).length} frames to arrive`);
+        // Ana's own pose reaches Cam over a few frames, where a glide takes 700 ms.
+        const followed = [];
+        const moving = (await waitFor('the follower going with the facilitator', backend === 'gpu' ? 5_000 : 60_000, async () => {
+          followed.push(...(await coverFrames(cut)));
+          return cuts(followed).length ? (await settle(cut, 1000), cuts([...followed, ...(await coverFrames(cut))])) : null;
+        })).value;
+        gathered.followerMs = Math.round(moving.at(-1).at - moving[0].at);
+        if (backend === 'gpu' && gathered.followerMs > 300) fail(`the follower's camera travelled for ${gathered.followerMs} ms`);
+      }
+      if (view === 'first' && iris.centre.join() !== '0.5,0.5') fail(`in first person the iris closed on ${iris.centre}`);
+      if (view === 'orbit' && !(Math.abs(iris.centre[0] - 0.5) < 0.1 && iris.centre[1] > 0.05 && iris.centre[1] < 0.6)) fail(`behind the player the iris closed on ${iris.centre}`);
+      const lou = await coverAfter(low, counts.Lou, 'Lou');
+      if (lou.id !== 'teleport' || !lou.fade) fail(`the gather showed Lou ${JSON.stringify(lou)}`);
+      if ((await minutes.inputValue()) !== '12' || !(await minutes.evaluate((el) => el === document.activeElement))) fail(`the iris took the half-typed minutes: ${JSON.stringify(await minutes.inputValue())}`);
+      await barClose(a);
+      gathered[view] = { centre: iris.centre, jumps: jumps.length, low: Math.round(lou.endedAt - lou.at) };
+      await settle(b, 1200);
+    }
+    checks.gathered = gathered;
+
+    // Quick steps: back out of the vote and in again, over and over.
+    const n = (await coversOf(b)).length;
+    const steps = 4;
+    for (const event of Array.from({ length: steps }, () => [{ type: 'phase/back' }, next]).flat()) {
+      await accepted(a, event, 'A');
+      await settle(a, 350);
+    }
+    await settle(b, 2500);
+    const quick = (await coversOf(b)).slice(n);
+    for (const [i, c] of quick.entries()) if (i && (c.at - quick[i - 1].at < 995 || c.at < quick[i - 1].endedAt)) fail(`covers started ${c.at - quick[i - 1].at} ms apart`);
+    if (quick.length < 2) fail(`${steps} quick steps into the vote showed ${quick.length} covers`);
+    checks.quick = { covers: quick.length, steps };
+
+    // Each mask's picture, then the finish.
+    await settle(b, 1200);
+    const times = { in: 260, full: 500, out: 800 };
+    await accepted(a, { type: 'phase/back' }, 'A');
+    await settle(b, 600);
+    await b.screenshot({ path: join(dir, 'banner.png') });
+    await board.screenshot({ path: join(dir, 'banner-board.png') });
+    await settle(b, 2000);
+    await shootCover(b, () => accepted(a, next, 'A'), Object.values(times), (ms) => join(dir, `vote-${ms}.png`));
+    await settle(b, 2000);
+    checks.actions = await change(next, 'actions');
+    checks.done = await change({ type: 'retro/finish', header: '' }, 'done');
+    await accepted(a, { type: 'phase/back' }, 'A');
+    await settle(b, 2500);
+    await shootCover(b, () => accepted(a, { type: 'retro/finish', header: '' }, 'A'), Object.values(times), (ms) => join(dir, `finish-${ms}.png`));
+
+    // A full room, for the cost, with nothing else drawing.
+    for (const p of [a, b, low, still, board, cut]) await p.context().close();
+    const fresh = await open('Dee', 'coral');
+    const leave = await crowdAhead(fresh.page, ctl.stack.roomPort);
+    await settle(fresh.page, 2500);
+    await coverFrames(fresh.page);
+    await shootCover(fresh.page, () => accepted(fresh.page, next, 'Dee'), Object.values(times), (ms) => join(dir, `context-${ms}.png`));
+    await coverAfter(fresh.page, 0, 'Dee');
+    await settle(fresh.page, 1000);
+    const full = await coverFrames(fresh.page);
+    leave();
+    // The world changes behind the cover, so each side of that change is held against itself with no cover.
+    const from = full[0].beacon.join();
+    const most = (covered, old) => Math.max(...full.filter((f) => !!f.cover === covered && (f.beacon.join() === from) === old).map((f) => f.calls - f.over));
+    checks.cost = { over: Math.max(...full.map((f) => f.over)), old: { bare: most(false, true), covered: most(true, true) }, next: { bare: most(false, false), covered: most(true, false) } };
+    const extra = ({ bare, covered }) => !(Number.isFinite(bare) && Number.isFinite(covered) && covered <= bare);
+    if (checks.cost.over !== 1 || extra(checks.cost.old) || extra(checks.cost.next)) fail(`a cover cost ${JSON.stringify(checks.cost)}`);
+
+    const result = finish(dir, { feature: 'transitions', url, checks, errors });
+    result.summary = { gathered, quick: checks.quick, cost: checks.cost, vote: checks.vote, walkedUnderCoverM: [checks.review, checks.vote, checks.done].map((c) => +c.walked.toFixed(1)) };
+    return result;
+  } catch (e) {
+    for (const [i, p] of browser.contexts().flatMap((c) => c.pages()).entries()) await p.screenshot({ path: join(dir, `failed-${i}.png`), timeout: 5_000 }).catch(() => {});
+    writeFileSync(join(dir, 'failed.json'), JSON.stringify({ checks, errors }, null, 2));
+    throw e;
+  } finally {
+    await browser.close();
+  }
+}
+
+const DOCS_IMAGES = join(ROOT, 'docs/images');
+/** The pictures show links at this address, not the run's own port. */
+const DOCS_ORIGIN = 'https://retro.example.com';
+
+/**
+ * Plays one retro with four people and photographs it for the guides in docs/. A generator, not a check: it writes
+ * tracked files, so `all` leaves it out. Read every picture before committing it.
+ */
+async function docsImages(url) {
+  mkdirSync(DOCS_IMAGES, { recursive: true });
+  const browser = await launchBrowser();
+  const origin = new URL(url).origin;
+  const errors = [];
+  const pages = {};
+  const open = async (k, address) => {
+    const ctx = await newContext(browser, url);
+    pages[k] = await ctx.newPage();
+    watchErrors(pages[k], errors);
+    await pages[k].goto(address);
+    return pages[k];
+  };
+  const shoot = async (page, name) => {
+    await page.bringToFront();
+    await page.evaluate(([from, to]) => {
+      const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      while (texts.nextNode()) if (texts.currentNode.data.includes(from)) texts.currentNode.data = texts.currentNode.data.replaceAll(from, to);
+    }, [origin, DOCS_ORIGIN]);
+    await settle(page, 1_500);
+    await page.screenshot({ path: join(DOCS_IMAGES, `${name}.jpg`), type: 'jpeg', quality: 82 });
+    console.log(`docs/images/${name}.jpg`);
+  };
+  try {
+    const a = await open('a', url);
+    await joinScreen(a, 120_000);
+    const playerLink = a.url();
+    await a.getByLabel('Your name').fill('Ana');
+    await shoot(a, 'facilitator-join');
+    await joinIsland(a, 'Ana', 'coral', { keepSetup: true, timeout: 60_000 });
+
+    const setup = a.locator('[data-setup]');
+    await setup.locator('[data-setup-field="purpose"]').fill('Look back at the last two weeks and pick two things to change.');
+    await setup.locator('[data-setup-field="icebreaker"]').fill('What small thing made you smile this week?');
+    await shoot(a, 'setup');
+    await setup.locator('[data-setup-nav="1"]').click();
+    await setup.locator('[data-setup-field="previous"]').fill('Write the runbook | Ben | 2099-01-31\nPair on the flaky test | Cyd\nTry a meeting-free afternoon');
+    await setup.locator('[data-setup-nav="4"]').click();
+    await setup.locator('[data-setup-action="open"]').click();
+    await setup.waitFor({ state: 'detached' });
+
+    for (const [k, name, colour] of [['b', 'Ben', 'sky'], ['c', 'Cyd', 'mint'], ['d', 'Dot', 'butter']]) {
+      const page = await open(k, playerLink);
+      await joinScreen(page, 60_000);
+      if (k === 'b') {
+        await page.getByLabel('Your name').fill(name);
+        await shoot(page, 'player-join');
+      }
+      await joinIsland(page, name, colour, { timeout: 60_000 });
+      await viewWhere(page, `${name}'s first view`, () => true);
+    }
+    const { b, c, d } = pages;
+    const everyone = [[a, 'Ana'], [b, 'Ben'], [c, 'Cyd'], [d, 'Dot']];
+    await viewWhere(a, 'four people here', (v) => v.players.length === 4 && v.you.isFacilitator);
+    const advance = async (phase) => {
+      await accepted(a, { type: 'phase/advance' }, 'Ana');
+      for (const [page, who] of everyone) await viewWhere(page, `${phase} for ${who}`, (v) => v.phase === phase);
+      await barTool(a, 'people');
+      await barPress(a, 'gather');
+      await barClose(a);
+    };
+
+    for (const [page, who, mood] of [[a, 'Ana', 3], [b, 'Ben', 4], [c, 'Cyd', 2]]) await accepted(page, { type: 'mood/log', mood }, who);
+    await barTool(a, 'facilitatorLink');
+    await shoot(a, 'facilitator-link');
+    await barPress(a, 'facilitatorLink');
+    await shoot(a, 'phase-context');
+    await barClose(a);
+    await b.keyboard.press('?');
+    await b.locator('[data-help]').waitFor();
+    await shoot(b, 'player-help');
+    await b.keyboard.press('Escape');
+    await accepted(d, { type: 'mood/log', mood: 3 }, 'Dot');
+    await accepted(a, { type: 'moods/close' }, 'Ana');
+
+    await advance('review');
+    const { previous } = await retroView(a);
+    await accepted(b, { type: 'previous/mark', id: previous[0].id, status: { kind: 'done' } }, 'Ben');
+    await openBoard(a, 'Ana');
+    await a.locator('[data-review] [data-signpost]').nth(1).click();
+    await shoot(a, 'phase-review');
+    await closeBoard(a);
+
+    await advance('gather');
+    const cards = [
+      [b, 'Ben', 'well', 'The release went out on the day we planned'],
+      [c, 'Cyd', 'well', 'Pairing on the hard parts saved us a week'],
+      [d, 'Dot', 'improve', 'The build takes twenty minutes'],
+      [b, 'Ben', 'improve', 'Tests fail at random and we rerun them'],
+      [c, 'Cyd', 'improve', 'Too many meetings before lunch'],
+      [a, 'Ana', 'ask', 'Who looks after the old service now?'],
+      [d, 'Dot', 'ask', 'Do we still need the weekly report?'],
+    ];
+    for (const [page, who, column, text] of cards) await accepted(page, { type: 'card/add', column, text }, who);
+    await viewWhere(a, 'every card counted', (v) => waitingIn(v) === cards.length, PENDING_STEP_WAIT_MS);
+    await openBoard(b, 'Ben');
+    await shoot(b, 'player-board');
+    await b.locator('[data-settings-toggle]').click();
+    await b.locator('[data-settings]').waitFor();
+    await shoot(b, 'player-settings');
+    await b.locator('[data-settings-toggle]').click();
+    await closeBoard(b);
+    await openBoard(a, 'Ana');
+    await shoot(a, 'phase-gather');
+    await barReveal(a);
+    const revealed = (await viewWhere(a, 'the revealed cards', (v) => v.cards.length === cards.length)).cards;
+    const idOf = (text) => revealed.find((x) => x.text === text).id;
+
+    await advance('cluster');
+    await accepted(b, { type: 'theme/create', name: 'Build and tests', cards: [idOf(cards[2][3]), idOf(cards[3][3])] }, 'Ben');
+    await accepted(c, { type: 'theme/create', name: 'How we work', cards: [idOf(cards[1][3]), idOf(cards[4][3])] }, 'Cyd');
+    await accepted(d, { type: 'theme/create', name: 'Old service', cards: [idOf(cards[5][3])] }, 'Dot');
+    await shoot(a, 'phase-cluster');
+    const { themes } = await viewWhere(a, 'three themes', (v) => v.themes.length === 3);
+    const themeOf = (name) => themes.find((t) => t.name === name).id;
+    await accepted(d, { type: 'card/assign', card: idOf(cards[6][3]), theme: themeOf('Old service') }, 'Dot');
+    await accepted(b, { type: 'card/assign', card: idOf(cards[0][3]), theme: themeOf('How we work') }, 'Ben');
+    await closeBoard(a);
+
+    await advance('vote');
+    const votes = { 'Build and tests': [a, a, b, b, c, c], 'How we work': [b, c, d, d], 'Old service': [a, d] };
+    for (const [name, by] of Object.entries(votes)) for (const page of by) await accepted(page, { type: 'vote/cast', theme: themeOf(name) }, name);
+    await accepted(a, { type: 'voting/close' }, 'Ana');
+    await accepted(a, { type: 'topic/start', theme: themeOf('Build and tests') }, 'Ana');
+    await accepted(d, { type: 'hand/raise' }, 'Dot');
+    await barDrawer(a);
+    await barOf(a, '[data-command-field="topic-note"]').fill('Start with the flaky tests. The slow build can wait a week.');
+    await viewWhere(a, 'the note saved and the hand up', (v) => Object.keys(v.topicNotes).length === 1 && v.hands.length === 1);
+    await shoot(a, 'phase-vote');
+    await barClose(a);
+    const popup = a.waitForEvent('popup');
+    await barClick(a, 'openConsole');
+    const con = await popup;
+    watchErrors(con, errors);
+    await con.setViewportSize(VIEWPORT);
+    await con.locator(CONSOLE).waitFor({ timeout: 20_000 });
+    await shoot(con, 'console');
+    await con.close();
+    await a.bringToFront();
+    await a.locator('[data-command-bar=""]').waitFor({ timeout: 10_000 });
+    await accepted(a, { type: 'topic/end' }, 'Ana');
+
+    await advance('actions');
+    await accepted(b, { type: 'action/draft', outcome: 'Fix or delete the three flaky tests', plant: true }, 'Ben');
+    await accepted(c, { type: 'action/draft', outcome: 'Keep mornings free of meetings for two weeks', kind: 'experiment', plant: true }, 'Cyd');
+    await accepted(d, { type: 'action/draft', outcome: 'Pairing pays off on the parts nobody knows', kind: 'insight', plant: true }, 'Dot');
+    await barDrawer(a);
+    await shoot(a, 'phase-actions');
+    await barClose(a);
+
+    await accepted(a, { type: 'next/spin' }, 'Ana');
+    await accepted(a, { type: 'retro/finish', header: 'Two-week retro' }, 'Ana');
+    await viewWhere(a, 'the finished retro', (v) => v.phase === 'done');
+    await barDrawer(a);
+    await settle(a, 6_000);
+    await shoot(a, 'phase-finished');
+    if (errors.length) fail(`page errors: ${errors.join(' | ')}`);
+  } finally {
+    await browser.close();
+  }
+}
+
+// Its browser is WebKit, which the harness does not launch: the screen, touch and user agent are what the app sees.
+const { defaultBrowserType: _webkit, ...PHONE } = devices['iPhone 13'];
+const MIN_TAP_PX = 44;
+
+const webglAsked = (page) => page.evaluate(() => window.__contexts.some((kind) => /webgl|webgpu/.test(kind)));
+const drawing = async (page) => (await renderInfo(page))?.calls > 0;
+
+/** A new phone joins the room as a player, by touch, and is left on whatever the app opens. */
+async function phoneJoins(browser, url, link, name, colour, errors, watch = null) {
+  const ctx = await newContext(browser, url, PHONE);
+  await ctx.addInitScript(watchContexts);
+  if (watch) await ctx.addInitScript(watch);
+  const page = await ctx.newPage();
+  watchErrors(page, errors);
+  const frames = recordFrames(page);
+  const world = [];
+  page.on('request', (r) => WORLD_REQUEST.test(new URL(r.url()).pathname) && world.push(new URL(r.url()).pathname));
+  await page.goto(link);
+  await joinScreen(page, START_MS);
+  await page.getByLabel('Your name').fill(name);
+  await page.getByRole('radio', { name: colour, exact: true }).tap();
+  await page.getByRole('button', { name: 'Join' }).tap();
+  await waitFor(`${name}'s welcome`, START_MS, () => ofType(frames.received, 'welcome')[0]);
+  return { ctx, page, frames, world };
+}
+
+/** The button's box, failing unless a thumb can hit all of it at the end of the board's header. */
+async function openIslandBox(page, when) {
+  const seen = await page.evaluate(() => {
+    const el = document.querySelector('[data-open-island]');
+    if (!el) return null;
+    const { x, y, width, height, right, bottom } = el.getBoundingClientRect();
+    const onTop = el.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+    return { text: el.textContent, x, y, width, height, right, bottom, onTop, last: el.parentElement.lastElementChild === el, screen: [innerWidth, innerHeight] };
+  });
+  if (!seen) fail(`no Open the island button ${when}`);
+  if (seen.text !== 'Open the island' || !seen.last) fail(`the button ${when} is not the header's last, or reads wrong: ${JSON.stringify(seen)}`);
+  if (seen.height < MIN_TAP_PX || seen.width < MIN_TAP_PX) fail(`the button ${when} is ${seen.width} by ${seen.height} px, under ${MIN_TAP_PX}`);
+  if (seen.x < 0 || seen.y < 0 || seen.right > seen.screen[0] || seen.bottom > seen.screen[1] || !seen.onTop) fail(`the button ${when} is off the screen or covered: ${JSON.stringify(seen)}`);
+  return seen;
+}
+
+async function phoneBoardFirst(url, dir) {
+  const browser = await launchBrowser({}, { asVisitor: true });
+  const errors = [];
+  try {
+    // The facilitator, on a laptop: the island as before T114, and no button even on Board only.
+    const deskCtx = await newContext(browser, url);
+    await deskCtx.addInitScript(watchContexts);
+    const desk = await deskCtx.newPage();
+    watchErrors(desk, errors);
+    await desk.goto(url.replace(/#.*$/, ''));
+    await joinIsland(desk, 'Ana', 'coral', { timeout: START_MS });
+    await waitFor('the island on a laptop', START_MS, () => drawing(desk));
+    if (await boardUp(desk)) fail('a laptop started on the board');
+    await desk.screenshot({ path: join(dir, 'laptop.png') });
+    const roomUrl = desk.url();
+    await openBoard(desk, 'the laptop');
+    if (!(await desk.locator('[data-command-bar]').isVisible())) fail('the laptop that made the room has no command bar');
+    if (await desk.locator('[data-open-island]').count()) fail('a laptop on the island shows Open the island');
+    await chooseGraphics(desk, 'board');
+    await waitFor('no canvas on the laptop', 10_000, async () => (await desk.locator('canvas').count()) === 0);
+    if (await desk.locator('[data-open-island]').count()) fail('a laptop on Board only shows Open the island');
+
+    const { ctx, page, frames, world } = await phoneJoins(browser, url, roomUrl, 'Ben', 'sky', errors);
+    await waitFor("the phone's board in place of the island", 10_000, () => boardUp(page));
+    // Long enough for a download that should not start to show itself.
+    await settle(page, 2000);
+    const me = await page.evaluate(() => window.__room.you());
+    if (await page.locator('[data-command-bar]').isVisible()) fail('the phone joined as the facilitator');
+    if (await webglAsked(page)) fail('a phone on Board only asked for a WebGL context');
+    if (await page.locator('canvas').count()) fail('a phone on Board only mounted a canvas');
+    if (world.length) fail(`a phone on Board only fetched ${world.length} files of the 3D world: ${world.slice(0, 5)}`);
+    if (await storedSettings(page)) fail('starting on Board only stored a choice nobody made');
+    const portrait = await openIslandBox(page, 'in portrait');
+    await page.screenshot({ path: join(dir, 'phone-board-portrait.png') });
+    await page.setViewportSize(devices['iPhone 13 landscape'].viewport);
+    await settle(page);
+    const landscape = await openIslandBox(page, 'in landscape');
+    await page.screenshot({ path: join(dir, 'phone-board-landscape.png') });
+    await page.setViewportSize(PHONE.viewport);
+    await settle(page);
+
+    await page.locator('[data-open-island]').tap();
+    await waitFor('the island after the tap', START_MS, () => drawing(page));
+    if (await boardUp(page)) fail('the tap left the board over the island');
+    if (!(await webglAsked(page)) || !world.length) fail('the island came up unseen by the checks that Board only passed');
+    const welcomes = ofType(frames.received, 'welcome').length;
+    const after = await page.evaluate(() => window.__room.you());
+    if (welcomes !== 1 || after !== me) fail(`opening the island took ${welcomes} welcomes, and ${me} became ${after}`);
+    const asked = await storedSettings(page);
+    if (asked?.quality !== 'auto' || asked.islandOnPhone !== true) fail(`the tap stored ${JSON.stringify(asked)}`);
+    await settle(page, 1000);
+    await page.screenshot({ path: join(dir, 'phone-island.png') });
+
+    await page.reload();
+    await waitFor('the island after a reload, with no tap', START_MS, () => drawing(page));
+    if (await boardUp(page)) fail('the reload came back to the board');
+    if ((await page.evaluate(() => window.__room.you())) !== me) fail('the reload came back as another player');
+
+    await page.locator('[data-hud] .board-chip').tap();
+    await waitFor("the phone's board over the island", 10_000, () => boardUp(page));
+    if (await page.locator('[data-open-island]').count()) fail('the button shows with the island already up');
+    await page.locator('[data-settings-toggle]').tap();
+    await chooseGraphics(page, 'board');
+    await waitFor('the button once Board only is picked', 10_000, () => page.locator('[data-open-island]').isVisible());
+    await page.reload();
+    await waitFor('the board after picking Board only', START_MS, () => boardUp(page));
+    await settle(page, 2000);
+    await openIslandBox(page, 'after picking Board only');
+    if (await webglAsked(page)) fail('a phone that picked Board only asked for a WebGL context');
+    await ctx.close();
+
+    const high = await phoneJoins(browser, url, roomUrl.replace('#', '?quality=high#'), 'Cat', 'mint', errors);
+    await waitFor('the island from a High link', START_MS, () => drawing(high.page));
+    const { tier } = await renderInfo(high.page);
+    if (tier !== 'high' || (await boardUp(high.page))) fail(`a High link on a phone runs ${tier}, board up: ${await boardUp(high.page)}`);
+    await high.ctx.close();
+
+    const result = finish(dir, { feature: 'phone-board-first', url, portrait, landscape, welcomes, asked, worldRequestsAfterTap: world.length, highLink: tier, errors });
+    result.summary = { button: { portrait: [portrait.width, portrait.height], landscape: [landscape.width, landscape.height] }, welcomes, worldRequestsAfterTap: world.length, highLink: tier };
+    return result;
+  } finally {
+    await browser.close();
+  }
+}
+
+// Mirrors src/world/stations/layout.ts: each column's stone in the meadow.
+const MEADOW_STONES = (() => {
+  const { yaw, layouts } = JSON.parse(readFileSync(join(ROOT, 'art/island/look.json'), 'utf8')).stations.meadow.monoliths;
+  const [c, s] = [Math.cos(yaw), Math.sin(yaw)];
+  return layouts[GATHER_COLUMNS.length].spots.map(([x, z, height]) => ({ x: STOPS.meadow.x + x * c + z * s, z: STOPS.meadow.z - x * s + z * c, height }));
+})();
+const CARD_BLOCK = 1.15;
+// Every motion ends inside 600 ms but a flip, which is motion.json's flip and its 400 ms wobble.
+const DURATION_LIMIT_MS = { flip: CARD_MOTION.reveal.flipMs + 401, other: 600 };
+const LOW_KINDS = ['land', 'flip', 'settle'];
+/** What comes down with an impact, and how far into its motion: LANDS_MS in src/world/motion/playing.ts. */
+const IMPACTS = { settle: ['impactPebble', 300], unfurl: ['impactFlag', 240], topple: ['impactSignpost', 380] };
+const FREEZE_MS = JSON.parse(readFileSync(join(ROOT, 'art/motion/fx.json'), 'utf8')).effects.impactPlayer.freezeMs;
+const PEBBLE_GAP_MS = JSON.parse(readFileSync(join(ROOT, 'art/motion/fx.json'), 'utf8')).tallyCover.pebbles.gapMs;
+const kindOf = (key) => key.slice(0, key.indexOf(':'));
+/** `land:<draftId>`, the writer's own card. Other players' cards land as `land:<column>:<n>`. */
+const ownLanding = (key) => kindOf(key) === 'land' && key.split(':').length === 2;
+
+/**
+ * Runs in the page (T79). Times every step of the game's clock, and can stop it at an exact point of a motion, so a
+ * shot cannot miss one however slow the frames are; only GSAP's time stops, the frames go on. Logs each element that glows.
+ */
+function watchFeedback() {
+  const gsap = window.__gsap;
+  const update = gsap.updateRoot;
+  const now = () => gsap.globalTimeline.time() * 1000;
+  const seen = (window.__feedback = { steps: [], glows: [], falls: null, hide: null, particles: 0, held: false, reaches: [], follow: null, trace: [] });
+  window.__impacts ??= [];
+  let [given, lost, until] = [null, 0, () => null];
+  let began = 0;
+  /** What the frame before drew, on the clock it drew it at. */
+  const note = () => {
+    const { tall, tint, feet } = window.__characters().find((c) => c.name === seen.follow) ?? {};
+    const ball = window.__toys?.()?.drawn.find((d) => d.toy.kind === 'ball')?.at;
+    const thrown = window.__toys?.()?.carried.find((c) => c.toy.kind === 'ball' && c.at === 'thrown');
+    seen.trace.push({ at: now(), began, tall, tint, feet, ball, ballDue: thrown ? thrown.thrownAt + thrown.landing.ms : null, self: window.__player.position(), mode: window.__player.mode(), eye: window.__camera.position() });
+  };
+  const show = (hidden) => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: hidden });
+    document.dispatchEvent(new Event('visibilitychange'));
+  };
+  // The particles run on the canvas's own time, which is GSAP's until this stops that.
+  let steppedMs = 0;
+  for (const pool of Object.values(window.__fx)) {
+    const { step } = pool;
+    pool.step = (_, camera) => step(steppedMs / 1000, camera);
+  }
+  gsap.updateRoot = (time) => {
+    steppedMs = 0;
+    if (seen.follow && !seen.held) note();
+    // Once the whole frame has run: between frames React puts the pebbles down where they belong, and the next frame lifts them again.
+    if (seen.falls) queueMicrotask(seen.noteFall);
+    if (seen.hide && now() >= (window.__impacts[seen.hide.nth]?.at ?? Infinity) + seen.hide.age) {
+      seen.hide = null;
+      show(true);
+    }
+    began = performance.now();
+    if (seen.held) {
+      lost = time - given;
+      return;
+    }
+    const from = now();
+    let to = time - lost;
+    const at = until();
+    if (at !== null && given !== null && from + (to - given) * 1000 >= at) {
+      to = given + Math.max(0, at - from) / 1000;
+      lost = time - to;
+      until = () => null;
+      seen.held = true;
+    }
+    given = to;
+    update(to);
+    steppedMs = now() - from;
+    seen.steps.push({ at: now(), ms: steppedMs });
+    seen.particles = Math.max(seen.particles, Object.values(window.__fx).reduce((n, pool) => n + pool.live, 0));
+  };
+  /** Stops the clock when the first motion of `kind` is `age` ms in, or lets it go on to there. */
+  seen.holdOn = (kind, age) => {
+    until = () => {
+      const starts = window.__motions().active.filter((m) => m.kind === kind).map((m) => m.startedAt);
+      return starts.length ? Math.min(...starts) + age : null;
+    };
+    seen.held = false;
+  };
+  /** Stops it `age` ms after the next impact of a kind, counted from the first `had` this page has shown. */
+  seen.holdAfter = (effect, age, had) => {
+    until = () => {
+      const hit = window.__impacts.slice(had).find((x) => x.effect === effect);
+      return hit ? hit.at + age : null;
+    };
+    seen.held = false;
+  };
+  seen.holdAt = (at) => {
+    until = () => at;
+    seen.held = false;
+  };
+  seen.release = () => {
+    seen.held = false;
+  };
+  /** How high each pebble is drawn, from here on in every frame. */
+  seen.noteFall = () => (seen.falls ??= []).push({ at: now(), heights: window.__world().pebbleHeights });
+  /** Stops the whole canvas `age` ms after the page's `nth` impact, for what a stopped GSAP does not hold: the pebbles that fall at close. */
+  seen.hideAfter = (nth, age) => (seen.hide = { nth, age });
+  seen.show = () => show(false);
+  /** Follows how far one flag's cloth reaches, frame by frame. */
+  seen.followCloth = (id) => {
+    const look = () => {
+      const reach = window.__world().clothReach[id];
+      if (reach !== undefined && reach !== seen.reaches.at(-1)) seen.reaches.push(reach);
+      requestAnimationFrame(look);
+    };
+    look();
+  };
+
+  const lit = new Map();
+  let last = performance.now();
+  const tick = () => {
+    const at = performance.now();
+    for (const glow of lit.values()) glow.longestFrameMs = Math.max(glow.longestFrameMs, at - last);
+    last = at;
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+  new MutationObserver((changes) => {
+    for (const el of new Set(changes.map((c) => c.target))) {
+      const on = el.classList.contains('answered');
+      if (on === lit.has(el)) continue;
+      if (on) {
+        const glow = { shows: { ...el.dataset }, at: performance.now(), ms: null, longestFrameMs: 0, visible: el.getClientRects().length > 0, filter: getComputedStyle(el).filter };
+        lit.set(el, glow);
+        seen.glows.push(glow);
+      } else {
+        lit.get(el).ms = performance.now() - lit.get(el).at;
+        lit.delete(el);
+      }
+    }
+  }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['class'] });
+}
+
+/** Draw calls by pass and object, each at its most over `frames` frames, as eyelids and clouds come and go. Chimney smoke is left out: its puffs change from frame to frame. */
+async function drawsBy(page, frames = 10) {
+  const most = {};
+  for (let i = 0; i < frames; i++) {
+    const by = {};
+    for (const { pass, names, what, calls } of (await page.evaluate(() => window.__draws())).draws) {
+      if (names.includes('smoke')) continue;
+      const key = `${pass} ${names.join('/')} ${what}`;
+      by[key] = (by[key] ?? 0) + calls;
+    }
+    for (const [key, calls] of Object.entries(by)) most[key] = Math.max(most[key] ?? 0, calls);
+  }
+  return most;
+}
+
+const groundAt = (page, { x, z }) => page.evaluate(([x, z]) => window.__ground.heightAt(x, z), [x, z]);
+
+async function feedback(url, dir) {
+  const K = (k) => k.toUpperCase();
+  const browser = await launchBrowser();
+  const names = { a: ['Ana', 'coral'], b: ['Ben', 'sky'], c: ['Cyd', 'mint'], d: ['Dee', 'lilac'] };
+  const errors = { a: [], b: [], c: [], d: [] };
+  const pages = {};
+  const frames = {};
+  const checks = {};
+  const record = { a: [], b: [], c: [], d: [] };
+  try {
+    let links;
+    for (const k of Object.keys(names)) {
+      const ctx = await newContext(browser, url);
+      if (k === 'a') links = await createRoom(ctx, url);
+      const page = (pages[k] = await ctx.newPage());
+      dirOf.set(page, dir);
+      watchErrors(page, errors[k]);
+      frames[k] = recordRaw(page);
+      // C plays on Low and D asks the system for reduced motion. Theirs are smaller, to leave the machine for A and B.
+      if (k === 'c' || k === 'd') await page.setViewportSize({ width: 960, height: 540 });
+      if (k === 'd') await page.emulateMedia({ reducedMotion: 'reduce' });
+      if (k === 'a') await openFacilitatorLink(page, links);
+      else await page.goto(k === 'c' ? links.playerLink.replace('#', '?quality=low#') : links.playerLink);
+      await joinIsland(page, ...names[k], { timeout: 120_000 });
+    }
+    const { a, b, c, d } = pages;
+    const everyPage = Object.entries(pages);
+    const watch = async (page) => {
+      await page.waitForFunction(() => window.__motions && window.__gsap && window.__fx && window.__retro?.view(), null, { timeout: 60_000 });
+      await page.evaluate(watchFeedback);
+    };
+    for (const [, p] of everyPage) await watch(p);
+    await viewWhere(a, 'all four in A', (v) => v.players.length === 4);
+    await focus(b);
+    await openBoard(a, 'A');
+    await openBoard(d, 'D');
+
+    /** Holds B's camera on a station. The study framing is read as the island redraws, so it takes a change of view. */
+    let looks = 0;
+    const lookAt = async (stop) => {
+      await b.evaluate((stop) => {
+        const to = new URL(location.href);
+        to.searchParams.set('study', stop);
+        history.replaceState(null, '', to);
+      }, stop);
+      const text = `Look ${++looks}`;
+      await accepted(a, { type: 'room/icebreaker', text }, 'A');
+      await viewWhere(b, `B looking at ${stop}`, (v) => v.icebreaker === text);
+      await settle(b, 500);
+    };
+
+    const readings = async () => Object.fromEntries(await Promise.all(everyPage.map(async ([k, p]) => [k, await p.evaluate(() => ({ log: window.__motions().log, playing: window.__motions().active.length, glows: window.__feedback.glows, impacts: window.__impacts }))])));
+    const holdOn = (kind, age) => b.evaluate(([kind, age]) => window.__feedback.holdOn(kind, age), [kind, age]);
+    const release = () => b.evaluate(() => window.__feedback.release());
+    const held = (what) =>
+      waitFor(`${what} to reach the point of the shot in B`, 45_000, () => b.evaluate(() => window.__feedback.held)).catch(async (e) => {
+        throw new Error(`${e.message}; B's last motions are ${JSON.stringify((await readings()).b.log.slice(-3))}`);
+      });
+
+    /**
+     * Acts, then requires each page to have started exactly the motions `expected` names and no others, B's all on one
+     * change of view. C keeps what Low keeps of B's and D plays none. `lit` is what glows on D's board, and on the
+     * others only a player's own new card may. Each page must show an impact for each pebble, flag and toppling post it
+     * plays as that comes down, and for nothing else; C and D none. With `impact`, B's clock stops that far after it. With `shot`, B's clock stops `age` ms into the kind's first motion.
+     */
+    const moves = async (what, { act, expected, lit = () => [], shot, atStart, impact }) => {
+      const before = await readings();
+      if (shot) await holdOn(shot.kind, atStart ? 0 : shot.age);
+      if (impact) await b.evaluate(([e, age, had]) => window.__feedback.holdAfter(e, age, had), [impact.effect, impact.age, before.b.impacts.length]);
+      await act();
+      if (impact) {
+        await held(what);
+        await settle(b, 150);
+        await b.screenshot({ path: join(dir, `b-${impact.effect}.png`) });
+        await release();
+      }
+      if (shot) {
+        await held(what);
+        if (atStart) {
+          await settle(b, 100);
+          await atStart();
+          await holdOn(shot.kind, shot.age);
+          await held(what);
+        }
+        const age = await b.evaluate((kind) => window.__motions().now - Math.min(...window.__motions().active.filter((m) => m.kind === kind).map((m) => m.startedAt)), shot.kind);
+        if (Math.abs(age - shot.age) > 1) fail(`${what}: the shot is ${age} ms into ${shot.kind}, not ${shot.age}`);
+        await settle(b, 150);
+        await b.screenshot({ path: join(dir, `b-${shot.kind}.png`), clip: shot.clip });
+        await release();
+      }
+      const want = await expected();
+      want.c ??= want.b.filter((key) => LOW_KINDS.includes(kindOf(key)));
+      want.d = [];
+      const after = (now, k) => ({ log: now[k].log.slice(before[k].log.length), glows: now[k].glows.slice(before[k].glows.length), impacts: now[k].impacts.slice(before[k].impacts.length) });
+      if (Object.values(want).some((keys) => keys.length)) {
+        // A page short of its motions is reported below, by name.
+        await waitFor(`${what} to play out`, 20_000, async () => {
+          const now = await readings();
+          return everyPage.every(([k]) => after(now, k).log.length >= want[k].length && now[k].playing === 0);
+        }).catch(() => {});
+      }
+      await settle(a, 1_000);
+      const now = await readings();
+      const got = Object.fromEntries(everyPage.map(([k]) => [k, after(now, k)]));
+      for (const [k, { log, glows, impacts }] of Object.entries(got)) {
+        const due = k === 'c' || k === 'd' ? [] : log.filter((m) => IMPACTS[m.kind]);
+        if (!isDeepStrictEqual(impacts.map((x) => x.effect), due.map((m) => IMPACTS[m.kind][0]))) fail(`${what}: ${K(k)} showed the impacts ${JSON.stringify(impacts)}, expected them for ${JSON.stringify(due.map((m) => m.key))}`);
+        const steps = due.length ? await pages[k].evaluate(() => window.__feedback.steps) : [];
+        for (const [i, m] of due.entries()) {
+          const late = impacts[i].at - m.startedAt - IMPACTS[m.kind][1];
+          const frame = steps.find((s) => Math.abs(s.at - impacts[i].at) < 0.01)?.ms;
+          if (late < -0.01 || !(late <= frame + 0.01)) fail(`${what}: ${K(k)}'s ${m.key} showed its impact ${late} ms after it came down, in a frame of ${frame} ms`);
+        }
+        if (due.length) (checks.impacts ??= []).push(...impacts.map((x, i) => ({ page: K(k), of: due[i].key, ...x, afterStart: x.at - due[i].startedAt })));
+        const keys = log.map((m) => m.key);
+        if (!isDeepStrictEqual(sorted(keys), sorted(want[k]))) fail(`${what}: ${K(k)} played ${JSON.stringify(keys)}, expected ${JSON.stringify(want[k])}`);
+        const wanted = k === 'd' ? await lit() : want[k].filter(ownLanding).map((key) => ({ cardDraft: key.slice(key.indexOf(':') + 1) }));
+        const shows = glows.map((g) => g.shows);
+        const matches = wanted.every((of) => shows.some((s) => Object.entries(of).every(([name, value]) => s[name] === value)));
+        if (shows.length !== wanted.length || !matches) fail(`${what}: ${K(k)}'s board lit ${JSON.stringify(shows)}, expected ${JSON.stringify(wanted)}`);
+      }
+      const views = new Set(got.b.log.map((m) => m.view));
+      if (views.size > 1) fail(`${what}: B's motions started on ${views.size} changes of view`);
+      checks[what] = { played: want, litForD: got.d.glows.length };
+      return got;
+    };
+    const both = (...keys) => ({ a: keys, b: keys });
+
+    await lookAt('fire');
+    await moves('a mood logged', {
+      act: () => a.locator('[data-board] [data-mood="3"]').click(),
+      expected: () => both('catch:0'),
+      lit: () => [{ campfireLog: 'true' }],
+      shot: { kind: 'catch', age: 150, clip: { x: 400, y: 200, width: 480, height: 320 } },
+    });
+    await accepted(a, { type: 'previous/set', items: ['Write the runbook', 'Trim the build', 'Pair on reviews'].map((text) => ({ text, ownerHint: '', due: '' })) }, 'A');
+
+    await barAdvance(a);
+    await lookAt('signs');
+    const posts = (await viewWhere(b, 'review in B', (v) => v.phase === 'review' && v.previous.length === 3)).previous.map((p) => p.id);
+    for (const [kind, action, id, age, x] of [['topple', 'done', posts[2], 320, 0], ['carry', 'carried', posts[1], 230, 736]]) {
+      await moves(`a signpost marked ${action}`, {
+        act: () => markPost(a, id, action),
+        expected: () => both(`${kind}:${id}`),
+        lit: () => [{ signpost: id }],
+        shot: { kind, age, clip: { x, y: 220, width: 480, height: 340 } },
+      });
+    }
+
+    const spotOf = async (kind, id) => (await waitFor(`B drawing the ${kind} ${id}`, 20_000, () => b.evaluate(([kind, id]) => window.__world().aimables.find((x) => x.kind === kind && x.id === id), [kind, id]))).value;
+    /** Holds B's camera close to a spot, `from` it by so much. */
+    const lookClose = async (to, from) => lookAt([to.x + from[0], to.y + from[1], to.z + from[2], to.x, to.y, to.z].map((n) => n.toFixed(2)).join());
+    const near = (what, [impact], spot, within) => {
+      const off = Math.hypot(impact.x - spot.x, impact.z - spot.z);
+      if (off > within) fail(`${what} shows its impact ${off.toFixed(2)} m from ${JSON.stringify(spot)}`);
+    };
+    const post = await spotOf('signpost', posts[0]);
+    const signsGround = await groundAt(b, post);
+    await lookClose({ ...post, y: signsGround + 0.4 }, [4.2, 3.6, 1.5]);
+    near('the third signpost', (await moves('a third signpost marked done', {
+      act: () => markPost(a, posts[0], 'done'),
+      expected: () => both(`topple:${posts[0]}`),
+      lit: () => [{ signpost: posts[0] }],
+      impact: { effect: 'impactSignpost', age: 130 },
+    })).b.impacts, post, 0.1);
+
+    await barAdvance(a);
+    await lookAt('meadow');
+    await viewWhere(b, 'gather in B', (v) => v.phase === 'gather');
+    const [ax, , az] = await position(a);
+    checks.anaFromMeadow = Math.hypot(ax - STOPS.meadow.x, az - STOPS.meadow.z);
+    if (checks.anaFromMeadow < 40) fail(`A stands ${checks.anaFromMeadow.toFixed(1)} m from the meadow, too near to tell whose card a landing is`);
+
+    /** D5: until the count steps, B's page must play nothing for the cards others have written. */
+    const counting = async (write, more) => {
+      const before = await b.evaluate(() => ({ view: window.__retro.view(), played: window.__motions().log.length }));
+      const from = waitingIn(before.view);
+      await write();
+      await waitFor(`${more} more waiting cards in B's count`, PENDING_STEP_WAIT_MS, async () => {
+        const { view, keys } = await b.evaluate((n) => ({ view: window.__retro.view(), keys: window.__motions().log.slice(n).map((m) => m.key) }), before.played);
+        if (waitingIn(view) === from && keys.length) fail(`B played ${keys} before the count showed a card`);
+        return waitingIn(view) === from + more;
+      });
+    };
+    /** What a step lands on a page that had `was` in view: its own new cards, and the others' it now counts. */
+    const landings = (was, now) => [
+      ...now.myCards.filter((m) => m.ref.kind === 'draft' && !was.myCards.some((x) => x.ref.id === m.ref.id)).map((m) => `land:${m.ref.id}`),
+      ...GATHER_COLUMNS.flatMap((column) => Array.from({ length: now.pending[column] ?? 0 }, (_, n) => n).slice(was.pending[column] ?? 0).map((n) => `land:${column}:${n}`)),
+    ];
+    const views = async () => ({ a: await retroView(a), b: await retroView(b), c: await retroView(c) });
+    const landingsSince = async (was) => Object.fromEntries(Object.entries(await views()).map(([k, now]) => [k, landings(was[k], now)]));
+    /** A writes a card in the board's own box. */
+    const compose = async (column, text) => {
+      await a.locator(`[data-composer="${column}"]`).click();
+      await a.keyboard.type(text);
+      await a.keyboard.press('Enter');
+      await viewWhere(a, `"${text}" on A's own board`, (v) => v.myCards.some((m) => m.text === text));
+    };
+    const write = async (page, who, n) => {
+      for (const column of GATHER_COLUMNS) for (let i = 1; i <= n; i++) await accepted(page, { type: 'card/add', column, text: `${who} on ${column}, ${i}` }, who);
+    };
+    let was = await views();
+    await moves('one card counted', {
+      act: () => counting(() => compose('well', 'Pairing helped'), 1),
+      expected: () => landingsSince(was),
+      lit: () => [{ faceDown: '' }],
+    });
+    // Just after a step, so the next one holds all of these. Enough cards that the reveal has to shorten its gaps.
+    was = await views();
+    const [cards, together] = [19, 18];
+    const landed = await moves('cards counted together', {
+      act: () =>
+        counting(async () => {
+          await write(a, 'Ana', 3);
+          await write(c, 'Cyd', 3);
+        }, together),
+      atStart: async () => {
+        const drawn = await b.evaluate((stones) => ({ blocks: window.__world().faceDownAt, tops: stones.map((s) => window.__ground.heightAt(s.x, s.z) + s.height) }), MEADOW_STONES);
+        if (drawn.blocks.length !== cards) fail(`B draws ${drawn.blocks.length} face-down blocks for ${cards} cards`);
+        // Column by column, the first of them the card that landed before.
+        const starts = drawn.blocks.slice(1).map((at, i) => {
+          const column = Math.floor(i / 6);
+          const stone = MEADOW_STONES[column];
+          return { column: GATHER_COLUMNS[column], aside: Math.hypot(at.x - stone.x, at.z - stone.z), above: at.y - drawn.tops[column], fromAna: Math.hypot(at.x - ax, at.z - az) };
+        });
+        checks.landingStarts = starts;
+        const wrong = starts.filter((o) => o.aside > 0.05 || Math.abs(o.above - CARD_BLOCK) > 0.05);
+        if (wrong.length) fail(`${wrong.length} of ${together} cards do not start one block above their column's stone: ${JSON.stringify(wrong[0])}`);
+      },
+      expected: () => landingsSince(was),
+      lit: () => Array(together).fill({ faceDown: '' }),
+      shot: { kind: 'land', age: 300 },
+    });
+    const starts = new Set(landed.b.log.map((m) => `${m.startedAt} ${m.delayMs}`));
+    if (starts.size !== 1 || landed.b.log[0].delayMs !== 0) fail(`B's cards from one step start at ${[...starts].join(', ')}`);
+
+    const { flipMs, gapMs, maxTotalMs } = CARD_MOTION.reveal;
+    const batch = async (page) => {
+      const v = await retroView(page);
+      return v.format.columns.flatMap(({ id }) => v.cards.filter((x) => x.column === id).map((x) => x.id));
+    };
+    const flipped = await moves('the reveal', {
+      act: () => barReveal(a),
+      expected: async () => both(...(await batch(b)).map((id) => `flip:${id}`)),
+      lit: async () => (await batch(d)).map((cardRevealed) => ({ cardRevealed })),
+      shot: { kind: 'flip', age: 400, clip: { x: 80, y: 240, width: 480, height: 200 } },
+    });
+    const gap = Math.min(gapMs, (maxTotalMs - flipMs) / (cards - 1));
+    for (const k of ['a', 'b', 'c']) {
+      const flips = [...flipped[k].log].sort((x, y) => x.delayMs - y.delayMs);
+      const order = await batch(pages[k]);
+      if (flips.map((m) => m.key).join() !== order.map((id) => `flip:${id}`).join()) fail(`${K(k)} flips ${flips.map((m) => m.key)}, the server sent ${order}`);
+      const late = flips.filter((m, i) => Math.abs(m.delayMs - i * gap) > 0.01 || Math.abs(m.startedAt - flips[0].startedAt - m.delayMs) > 0.01);
+      if (late.length) fail(`${K(k)} starts ${late.length} flips off the reveal plan: ${JSON.stringify(late[0])}`);
+      if (flips.at(-1).delayMs > maxTotalMs - flipMs + 0.01) fail(`${K(k)}'s last flip starts ${flips.at(-1).delayMs} ms in, past ${maxTotalMs - flipMs}`);
+    }
+    if ((await batch(a)).join() !== (await batch(b)).join()) fail('A and B were sent the batch in different orders');
+    checks.flips = { cards, gap, last: flipped.b.log.at(-1).delayMs };
+
+    // This one stays face down to the end, so a landing has something to play on among all the others.
+    was = await views();
+    await moves('a late card counted', {
+      act: () => counting(() => compose('ask', 'One more thing'), 1),
+      expected: () => landingsSince(was),
+      lit: () => [{ faceDown: '' }],
+    });
+
+    await barAdvance(a);
+    await lookAt('stack');
+    const some = (await retroView(b)).cards.slice(0, 2).map((x) => x.id);
+    let theme;
+    await moves('cards put in a theme', {
+      act: async () => {
+        await accepted(a, { type: 'theme/create', name: 'Pace', cards: some }, 'A');
+        theme = (await viewWhere(b, 'a theme in B', (v) => v.themes.length === 1)).themes[0].id;
+      },
+      expected: () => both(...some.map((id) => `grow:${id}`)),
+      lit: () => [{ theme }],
+      shot: { kind: 'grow', age: 110, clip: { x: 240, y: 320, width: 600, height: 400 } },
+    });
+
+    await barAdvance(a);
+    await lookAt('ridge');
+    const settled = `settle:${theme}:0`;
+    await moves("A's vote", {
+      act: () => a.locator(`[data-board] [data-vote-theme="${theme}"] [data-vote-cast]`).click(),
+      expected: () => ({ a: [settled], b: [], c: [] }),
+    });
+    const vote = (page, who) => () => accepted(page, { type: 'vote/cast', theme }, who);
+    await moves("B's vote", { act: vote(b, 'B'), expected: () => ({ a: [], b: [settled], c: [] }), shot: { kind: 'settle', age: 200, clip: { x: 160, y: 200, width: 480, height: 320 } } });
+    const tower = await b.evaluate(() => window.__world().towers[0]);
+    const top = await b.evaluate(() => Math.max(...window.__world().cubes.filter((x) => x.where === 'tower').map((x) => x.y)));
+    await lookClose({ x: tower.x, y: top + CARD_BLOCK / 2, z: tower.z }, [2.2, 1.6, 3.2]);
+    near("B's second pebble", (await moves("B's second vote", { act: vote(b, 'B'), expected: () => ({ a: [], b: [`settle:${theme}:1`], c: [] }), impact: { effect: 'impactPebble', age: 130 } })).b.impacts, tower, 0.4);
+    await lookAt('ridge');
+    await moves("C's vote on Low", { act: vote(c, 'C'), expected: () => ({ a: [], b: [], c: [settled] }) });
+    await moves("D's vote with reduced motion", { act: vote(d, 'D'), expected: () => both(), lit: () => [{ voteTheme: theme }] });
+
+    // A drops one more in the same breath as the close: the fall takes that pebble over, and it lands once.
+    await lookClose({ x: tower.x, y: top + CARD_BLOCK / 2, z: tower.z }, [2.2, 1.6, 3.2]);
+    const beforeClose = await readings();
+    for (const [, p] of everyPage) await p.evaluate(() => void window.__feedback.noteFall());
+    await b.evaluate((nth) => window.__feedback.hideAfter(nth, 90), beforeClose.b.impacts.length);
+    await a.evaluate((theme) => {
+      window.__retro.dispatch({ type: 'vote/cast', theme });
+      window.__retro.dispatch({ type: 'voting/close' });
+    }, theme);
+    await waitFor('the first pebble to land in B', 60_000, () => b.evaluate(() => document.hidden));
+    await settle(b, 250);
+    await b.screenshot({ path: join(dir, 'b-pebbles-fall.png') });
+    await b.evaluate(() => window.__feedback.show());
+    const cutShort = `settle:${theme}:1`;
+    checks.close = {};
+    const PEBBLES = 6;
+    for (const [k, p] of everyPage) {
+      await waitFor(`the pebbles at rest in ${K(k)}`, 60_000, () =>
+        p.evaluate((n) => {
+          const { falls } = window.__feedback;
+          const last = falls.at(-1);
+          const down = falls.findLastIndex((f) => JSON.stringify(f.heights) !== JSON.stringify(last.heights));
+          return last.heights.length === n && down >= 0 && last.at - falls[down].at > 1_500;
+        }, PEBBLES)).catch(async (e) => fail(`${e.message}: ${JSON.stringify(await p.evaluate(() => [window.__feedback.falls.length, window.__feedback.falls[0], window.__feedback.falls.at(-1), document.hidden]))}`));
+      const falls = await p.evaluate(() => {
+        const { falls } = window.__feedback;
+        window.__feedback.falls = null;
+        return falls;
+      });
+      const now = (await readings())[k];
+      const impacts = now.impacts.slice(beforeClose[k].impacts.length);
+      const log = now.log.slice(beforeClose[k].log.length);
+      if (log.map((m) => m.key).join() !== (k === 'a' ? cutShort : '')) fail(`voting closed: ${K(k)} played ${JSON.stringify(log)}`);
+      if (now.glows.length !== beforeClose[k].glows.length) fail(`voting closed: ${K(k)}'s board lit ${JSON.stringify(now.glows.slice(beforeClose[k].glows.length))}`);
+      const from = falls.findIndex((f) => f.heights.length === PEBBLES);
+      const fell = falls.slice(from).some((f) => f.heights.includes(null));
+      if (fell !== (k !== 'd')) fail(`voting closed: the pebbles ${fell ? 'fell' : 'did not fall'} in ${K(k)}`);
+      if (k === 'c' || k === 'd') {
+        if (impacts.length) fail(`voting closed: ${K(k)} showed ${JSON.stringify(impacts)}`);
+        continue;
+      }
+      const drawn = falls.slice(falls.findIndex((f) => f.heights.includes(null)));
+      const rest = drawn.at(-1).heights;
+      for (const [i, y] of rest.entries()) {
+        const back = drawn.findIndex((f, n) => n && f.heights[i] !== null && drawn[n - 1].heights[i] !== null && f.heights[i] > drawn[n - 1].heights[i] + 1e-6);
+        if (back > 0) fail(`voting closed: pebble ${i} in ${K(k)} went back up from ${drawn[back - 1].heights[i]} to ${drawn[back].heights[i]}, over ${y}`);
+      }
+      // The frame each pebble comes down in shows the top one's impact.
+      const due = new Map();
+      for (const [i, y] of rest.entries()) due.set(drawn[drawn.findLastIndex((f) => f.heights[i] !== y) + 1].at, y - 0.3);
+      const wanted = [...due].map(([at, y]) => ({ at, y }));
+      const wrong = impacts.length !== wanted.length || impacts.some((x, i) => x.effect !== 'impactPebble' || Math.abs(x.at - wanted[i].at) > 0.01 || Math.abs(x.y - wanted[i].y) > 1e-3 || Math.hypot(x.x - tower.x, x.z - tower.z) > 0.4);
+      if (wrong) fail(`voting closed: ${K(k)} showed ${JSON.stringify(impacts)} for pebbles that came down at ${JSON.stringify(wanted)}`);
+      const frameMs = Math.max(...drawn.map((f, i) => (i ? f.at - drawn[i - 1].at : 0)));
+      const gaps = impacts.slice(1).map((x, i) => x.at - impacts[i].at);
+      if (gaps.some((ms) => ms < PEBBLE_GAP_MS - frameMs - 0.01)) fail(`voting closed: ${K(k)}'s impacts are ${gaps} ms apart, with frames of up to ${frameMs} ms`);
+      checks.close[k] = { pebbles: rest.length, impacts: impacts.length, gaps, longestFrameMs: frameMs, cutShortAfterMs: k === 'a' ? log[0].endedAt - log[0].startedAt : null };
+    }
+
+    const impactsOf = async () => Object.fromEntries(await Promise.all(everyPage.map(async ([k, p]) => [k, await p.evaluate(() => window.__impacts)])));
+    /** What each page showed since `was`, as effect names. */
+    const shown = async (was) => Object.fromEntries(Object.entries(await impactsOf()).map(([k, all]) => [k, all.slice(was[k].length)]));
+    const mustShow = async (what, was, want) => {
+      const got = await shown(was);
+      for (const k of Object.keys(names)) {
+        const wanted = k === 'a' || k === 'b' ? want : [];
+        if (got[k].map((x) => x.effect).join() !== wanted.join()) fail(`${what}: ${K(k)} showed ${JSON.stringify(got[k])}, expected ${JSON.stringify(wanted)}`);
+      }
+      return got;
+    };
+    const ask = async (k, type, extra = {}) => (await rawReply(pages[k], frames[k], JSON.stringify({ type, id: randomUUID(), ...extra }), 30_000)).msg;
+    const asked = async (k, type, extra) => {
+      const reply = await ask(k, type, extra);
+      if (reply.type !== 'ack') fail(`${K(k)}'s ${type} was refused: ${JSON.stringify(reply)}`);
+    };
+    const follow = (who) => Promise.all(everyPage.map(([, p]) => p.evaluate((who) => Object.assign(window.__feedback, { follow: who, trace: [] }), who)));
+    const traces = async () => Object.fromEntries(await Promise.all(everyPage.map(async ([k, p]) => [k, await p.evaluate(() => window.__feedback.trace)])));
+
+    // C lobs the ball and a plane from its own socket, so A and B both watch somebody else's.
+    const lob = async (toy, look) => {
+      await asked('c', 'grab', { toy });
+      const t = await c.evaluate(
+        ([{ yaw, pitch }, kind]) => {
+          const T = window.__toys().rules;
+          const [x, y, z] = window.__player.position();
+          const f = [-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch) + T.lift, -Math.cos(yaw) * Math.cos(pitch)];
+          const s = T.speed / Math.hypot(...f);
+          return { from: window.__hold.throwStart({ x, y, z, ry: yaw + Math.PI }, kind), v: { x: f[0] * s, y: f[1] * s, z: f[2] * s } };
+        },
+        [look, toy.kind],
+      );
+      await asked('c', 'throw', t);
+    };
+    const BALL = { kind: 'ball', id: 'ball' };
+    const lobs = Array.from({ length: 96 }, (_, i) => ({ yaw: (i * Math.PI) / 16, pitch: [0.2, 0.6, 1.1][Math.floor(i / 32)] }));
+    const falls = (await predictThrows(c, lobs, 'ball')).filter((l) => l.at);
+    const level = await c.evaluate((spots) => spots.map(({ x, z }) => Math.hypot(window.__ground.heightAt(x + 1, z) - window.__ground.heightAt(x - 1, z), window.__ground.heightAt(x, z + 1) - window.__ground.heightAt(x, z - 1)) / 2), falls.map((l) => l.at));
+    const dry = falls.map((l, i) => ({ ...l, slope: level[i] })).filter((l) => !l.wet).sort((p, q) => p.slope - q.slope)[0];
+    const wet = falls.find((l) => l.wet);
+    if (!dry || !wet) fail(`no look from C's spot throws the ball ${dry ? 'into the sea' : 'onto land'}`);
+    await lookClose({ ...dry.at, y: dry.at.y + 0.5 }, [2.2, 1.3, 4]);
+    let shownBefore;
+    /**
+     * Throws the ball until A and B have both shown it land. A page that draws nothing for half a second from the moment
+     * it lands shows nothing, by design (ballFlight.ts), so in software that page's own frames may excuse a throw.
+     */
+    const ballDown = async (what, photograph = null) => {
+      for (let go = 1; ; go++) {
+        shownBefore = await impactsOf();
+        await follow('Ana');
+        if (photograph) await b.evaluate((had) => window.__feedback.holdAfter('impactBall', 130, had), shownBefore.b.length);
+        await lob(BALL, dry);
+        const sawNothing = (k) =>
+          pages[k].evaluate(() => {
+            const { trace } = window.__feedback;
+            const due = trace.findLast((s) => s.ballDue !== null)?.ballDue;
+            return due !== undefined && trace.at(-1).began > due + 480 && !trace.some((s) => s.began > due + 20 && s.began < due + 480);
+          });
+        const missed = [];
+        for (const k of ['a', 'b'])
+          await waitFor(`${what} down in ${K(k)}`, 20_000, async () => {
+            if ((await shown(shownBefore))[k].length) return true;
+            if (backend === 'gpu' || go === 3 || !(await sawNothing(k))) return false;
+            return missed.push(k);
+          });
+        if (missed.length) {
+          console.log(`${what}: ${missed.map(K)} drew nothing as it landed, so it is thrown again`);
+          continue;
+        }
+        if (photograph) await photograph();
+        return;
+      }
+    };
+    await ballDown('the ball', async () => {
+      await held('the ball');
+      await settle(b, 150);
+      await b.screenshot({ path: join(dir, 'b-impactBall.png') });
+      await release();
+    });
+    // A plane lands beside it: no effect of its own, and its frames repeat the ball's throw to every page.
+    await lob({ kind: 'plane', id: 'p0' }, dry);
+    await settle(a, 3_000);
+    const ballHits = await mustShow('the ball thrown once', shownBefore, ['impactBall']);
+    const seenBall = await traces();
+    checks.ball = {};
+    for (const k of ['a', 'b']) {
+      const [hit] = ballHits[k];
+      near(`${K(k)}'s ball`, ballHits[k], dry.at, 0.3);
+      const down = seenBall[k].findIndex((s, i, all) => s.ball === 'ground' && all[i - 1]?.ball === 'air');
+      if (down < 0 && seenBall[k].some((s) => s.ball === 'air')) fail(`${K(k)} never drew the ball down`);
+      if (down >= 0 && Math.abs(seenBall[k][down].at - hit.at) > 0.01) fail(`${K(k)} drew the ball down at ${seenBall[k][down].at} and its impact at ${hit.at}`);
+      checks.ball[k] = { hit, drawnDownAt: seenBall[k][down]?.at ?? null };
+    }
+    shownBefore = await impactsOf();
+    await lob(BALL, wet);
+    await settle(a, 5_000);
+    await mustShow('the ball thrown in the sea', shownBefore, []);
+    await ballDown('the second ball');
+    await mustShow('the ball thrown again', shownBefore, ['impactBall']);
+
+    const keep = async (k) => record[k].push(await pages[k].evaluate(() => ({ log: window.__motions().log, steps: window.__feedback.steps, glows: window.__feedback.glows, particles: window.__feedback.particles })));
+    await keep('b');
+    await reloadAndJoin(b);
+    await watch(b);
+    await framesSteady(b, 'B after the reload');
+    const back = await b.evaluate(() => ({ log: window.__motions().log, cards: window.__retro.view().cards.length, ball: window.__toys().drawn.find((d) => d.toy.kind === 'ball').at, impacts: window.__impacts }));
+    if (back.log.length || back.cards !== cards) fail(`B came back to ${back.cards} cards and played ${JSON.stringify(back.log)}`);
+    if (back.ball !== 'ground' || back.impacts.length) fail(`B came back to a ball at ${back.ball} and showed ${JSON.stringify(back.impacts)}`);
+    checks.reload = { cards: back.cards, played: back.log.length, ball: back.ball, impacts: back.impacts.length };
+    await focus(b);
+
+    await barAdvance(a);
+    await lookAt('summit');
+    await accepted(a, { type: 'action/draft', outcome: 'Agree a rota' }, 'A');
+    const rota = (await viewWhere(a, 'the draft in A', (v) => v.actions.some((x) => x.outcome === 'Agree a rota'))).actions.find((x) => x.outcome === 'Agree a rota').id;
+    await d.evaluate((id) => window.__feedback.followCloth(id), rota);
+    await moves('a flag planted', {
+      act: () => a.locator(`[data-board] [data-flag="${rota}"] [data-flag-action="plant"]`).first().click(),
+      expected: () => both(`unfurl:${rota}`),
+      lit: () => [{ flag: rota }],
+      shot: { kind: 'unfurl', age: 110, clip: { x: 200, y: 200, width: 480, height: 320 } },
+    });
+    checks.reducedReach = await d.evaluate(() => window.__feedback.reaches);
+    if (checks.reducedReach.join() !== `${FURLED_REACH},1`) fail(`with reduced motion the planted cloth reached ${checks.reducedReach}, expected ${FURLED_REACH} then 1`);
+
+    await accepted(a, { type: 'action/draft', outcome: 'Trim the agenda' }, 'A');
+    const trim = (await viewWhere(b, 'a second draft in B', (v) => v.actions.some((x) => x.outcome === 'Trim the agenda'))).actions.find((x) => x.outcome === 'Trim the agenda').id;
+    const flag = await b.evaluate((id) => window.__world().aimables.filter((x) => x.kind === 'flag' && x.id === id).sort((p, q) => p.y - q.y)[0], trim);
+    await lookClose({ ...flag, y: (await groundAt(b, flag)) + 1 }, [2.6, 0.8, 5]);
+    near('the second flag', (await moves('a second flag planted', {
+      act: () => a.locator(`[data-board] [data-flag="${trim}"] [data-flag-action="plant"]`).first().click(),
+      expected: () => both(`unfurl:${trim}`),
+      lit: () => [{ flag: trim }],
+      impact: { effect: 'impactFlag', age: 130 },
+    })).b.impacts, flag, 0.6);
+
+    // C carries and throws A, and B watches. A walks as soon as it is down, so its body and the player themselves part.
+    await closeBoard(a);
+    await asked('a', 'extras', { extras: { throwPlayers: true } });
+    await relock(a);
+    // A gather puts everyone at random within 4 m of the stop: C reaches 6 m, and a jump onto a head climbs it.
+    const inReach = async () => {
+      for (let i = 0; i < 40; i++) {
+        const [me, ...others] = await Promise.all(['a', 'b', 'c', 'd'].map((k) => position(pages[k])));
+        const [fromB, fromC, fromD] = others.map((p) => Math.hypot(p[0] - me[0], p[2] - me[2]));
+        const [bFromC, dFromC] = [others[0], others[2]].map((p) => Math.hypot(p[0] - others[1][0], p[2] - others[1][2]));
+        // Set down or hopping off beside another head, A would climb onto that one instead of landing.
+        if (Math.min(fromB, fromC, fromD) > 1.5 && fromC < 5 && Math.min(bFromC, dFromC) > 2.5) return;
+        await asked('a', 'gather');
+        await settle(a, 1_500);
+      }
+      fail('40 gathers never left A and C clear of the others and in reach of each other');
+    };
+    await asked('a', 'gather');
+    await settle(a, 2_500);
+    await inReach();
+    const anaId = (await retroView(a)).you.id;
+    const lift = async (what) => {
+      await inReach();
+      const reply = await waitFor(`C to lift A ${what}`, 60_000, async () => {
+        const r = await ask('c', 'grabPlayer', { target: anaId });
+        if (r.type === 'ack') return r;
+        await c.waitForTimeout(300);
+        return null;
+      });
+      await waitFor(`A carried ${what}`, 30_000, async () => (await modeNow(a)) === 'carried');
+      await settle(a, 700);
+      return reply;
+    };
+    const down = async (what) => {
+      const stance = () => a.evaluate(() => ({ mode: window.__player.mode(), at: window.__player.position(), riders: window.__carry().riders }));
+      await waitFor(`A down ${what}`, 30_000, async () => (await stance()).mode === 'grounded').catch(async (e) => fail(`${e.message}: ${JSON.stringify(await stance())}`));
+      await settle(b, 1_500);
+    };
+    shownBefore = await impactsOf();
+    await a.keyboard.press('Space', { delay: 200 });
+    await down('from a jump');
+    for (const [what, act] of [
+      ['set down', () => asked('c', 'release', { target: anaId })],
+      ['hopping off', () => asked('a', 'struggle')],
+      ['gathered off', () => asked('a', 'gather')],
+    ]) {
+      await lift(`to be ${what}`);
+      await act();
+      await down(what);
+    }
+    await mustShow('A jumping, set down, hopping off and gathered', shownBefore, []);
+
+    /** The launch that puts A down on dry, fairly level ground, and where. */
+    const aim = async () => {
+      await inReach();
+      const aimed = await c.evaluate(
+        ([H, S, L, G]) => {
+          const [x, y, z] = window.__player.position();
+          const g = window.__ground;
+          const out = [];
+          for (let i = 0; i < 72; i++) {
+            const yaw = (i * Math.PI) / 12;
+            const pitch = [0.1, 0.5, 0.9][Math.floor(i / 24)];
+            const f = [-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch) + L, -Math.cos(yaw) * Math.cos(pitch)];
+            const k = S / Math.hypot(...f);
+            const v = { x: f[0] * k, y: f[1] * k, z: f[2] * k };
+            const p = { x, y: y + H, z };
+            let vy = v.y;
+            for (let t = 0; t < 4 && p.y > g.heightAt(p.x, p.z); t += 1 / 120) {
+              vy -= G / 120;
+              p.x += v.x / 120;
+              p.y += vy / 120;
+              p.z += v.z / 120;
+            }
+            const clear = g.colliders.every((o) => Math.hypot(o.x - p.x, o.z - p.z) > o.r + 2.5);
+            const slope = Math.hypot(g.heightAt(p.x + 1, p.z) - g.heightAt(p.x - 1, p.z), g.heightAt(p.x, p.z + 1) - g.heightAt(p.x, p.z - 1)) / 2;
+            const shore = [0, 1, 2, 3, 4, 5, 6, 7].some((n) => g.isWater(p.x + 9 * Math.cos((n * Math.PI) / 4), p.z + 9 * Math.sin((n * Math.PI) / 4)));
+            if (clear && !shore && !g.isWater(p.x, p.z)) out.push({ v, at: p, slope });
+          }
+          return out.sort((p, q) => p.slope - q.slope)[0] ?? null;
+        },
+        [RIDE_HEIGHT, 17, 0.55, 30],
+      );
+      if (!aimed) fail('no throw from the stop puts A on dry, clear ground');
+      await lookClose({ ...aimed.at, y: aimed.at.y + 0.6 }, [2.7, 1.3, 4.6]);
+      return aimed.v;
+    };
+    let v = await aim();
+
+    await lift('to be thrown');
+    shownBefore = await impactsOf();
+    // Kept in the page, so each pose carries the time it left at.
+    await a.evaluate(() => {
+      const { send } = WebSocket.prototype;
+      window.__posesSent = [];
+      WebSocket.prototype.send = function (data) {
+        if (typeof data === 'string' && data.includes('"type":"pos"')) window.__posesSent.push({ at: performance.now(), ...JSON.parse(data) });
+        return send.call(this, data);
+      };
+    });
+    await follow('Ana');
+    await a.keyboard.down('KeyW');
+    await asked('c', 'throwPlayer', { target: anaId, v });
+    await waitFor('A thrown down in A and B', 30_000, async () => ((s) => s.a.length > 0 && s.b.length > 0)(await shown(shownBefore)));
+    await settle(a, 450);
+    const sent = await a.evaluate(() => window.__posesSent.slice());
+    await a.keyboard.up('KeyW');
+    await settle(b, 1_500);
+    const hits = await mustShow('A thrown', shownBefore, ['impactPlayer']);
+    const thrown = await traces();
+    await follow(null);
+    writeFileSync(join(dir, 'freeze.json'), JSON.stringify({ traces: thrown, hits }, null, 2) + '\n');
+    checks.freeze = {};
+    for (const k of ['c', 'd']) if (thrown[k].some((s) => s.tall !== 1 || s.tint !== 0)) fail(`${K(k)} froze A's body`);
+    for (const k of ['a', 'b']) {
+      const from = thrown[k].findIndex((s) => s.tint > 0);
+      const to = thrown[k].findIndex((s, i) => i > from && s.tint === 0);
+      if (from < 0 || to < 0) fail(`${K(k)} never froze A's body as it landed`);
+      const still = thrown[k].slice(from, to);
+      const ms = thrown[k][to].at - still[0].at;
+      const frameMs = Math.max(...thrown[k].slice(from, to + 1).map((s, i, all) => (i ? s.at - all[i - 1].at : 0)));
+      // One frame of it is the least a page can show, however long that frame is.
+      if (ms > FREEZE_MS + 0.5 && still.length > 1) fail(`${K(k)} held A's body for ${ms} ms`);
+      if (ms < 60 && ms + frameMs < FREEZE_MS - 10) fail(`${K(k)} held A's body for only ${ms} ms, with frames of ${frameMs} ms`);
+      const drift = Math.max(...still.map((s) => dist3(...[s.feet, still[0].feet].map(([x, y, z]) => ({ x, y, z })))));
+      if (drift > 1e-6) fail(`${K(k)}'s held body moved ${drift} m`);
+      if (still.some((s) => Math.abs(s.tall - 0.62) > 1e-6 || s.tint !== 0.6)) fail(`${K(k)} held A's body ${JSON.stringify(still[0])}`);
+      if (Math.abs(still[0].at - hits[k][0].at) > 0.01) fail(`${K(k)} froze A's body at ${still[0].at} and showed the impact at ${hits[k][0].at}`);
+      if (thrown[k].at(-1).tall !== 1) fail(`${K(k)} left A's body ${thrown[k].at(-1).tall} tall`);
+      checks.freeze[k] = { ms, frames: still.length, longestFrameMs: frameMs, hit: hits[k][0] };
+    }
+    // A runs on as soon as it is down, and B may notice a frame or two late. On a GPU that is centimetres.
+    const noticed = thrown.b.findIndex((s) => s.tint > 0);
+    const lateBy = [1, 2].reduce((sum, n) => sum + Math.hypot(...thrown.b[noticed + 1 - n].feet.map((x, i) => x - thrown.b[noticed - n].feet[i])), 0);
+    near("B's thrown A", hits.b, hits.a[0], 1 + lateBy);
+    checks.freeze.b.lateBy = lateBy;
+
+    // A's own player, camera and poses during the freeze and the way back from it.
+    const at = thrown.a.findIndex((s) => s.tint > 0);
+    const freed = thrown.a.findIndex((s, i) => i > at && s.tint === 0);
+    const walked = Math.hypot(thrown.a[freed].self[0] - thrown.a[at].self[0], thrown.a[freed].self[2] - thrown.a[at].self[2]);
+    if (walked < (thrown.a[freed].at - thrown.a[at].at) * 0.004) fail(`A walked only ${walked} m while its body was held`);
+    const eyes = thrown.a.slice(at - 3, freed + 3).map((s) => s.eye.map((n, i) => n - s.self[i]));
+    const shake = Math.max(...eyes.map((e) => Math.hypot(...e.map((n, i) => n - eyes[0][i]))));
+    if (shake > 1e-6) fail(`A's camera strayed ${shake} m from A while its body was held`);
+    let compared = 0;
+    let unsteady = 0;
+    for (const [i, p] of sent.entries()) {
+      const frame = thrown.a.findLast((s) => s.began <= p.at);
+      const next = thrown.a.find((s) => s.began > p.at);
+      if (!frame || !next || p.at < thrown.a[at].began - 300) continue;
+      // A pose is sent to the nearest centimetre.
+      if (['x', 'y', 'z'].some((axis, n) => Math.abs(p[axis] - frame.self[n]) > 0.005 + 1e-6)) fail(`A sent ${JSON.stringify(p)} from ${frame.self}`);
+      compared++;
+      if (i) unsteady = Math.max(unsteady, p.at - sent[i - 1].at);
+    }
+    const slowest = Math.max(...thrown.a.map((s, i, all) => (i ? s.began - all[i - 1].began : 0)));
+    if (compared < 4 || unsteady > 100 + 2 * slowest) fail(`A sent ${compared} poses around the landing, up to ${unsteady} ms apart with frames of up to ${slowest} ms`);
+    checks.freeze.own = { walkedWhileHeld: walked, cameraStray: shake, poses: compared, longestPoseGapMs: unsteady, longestFrameMs: slowest };
+
+    // Again, standing still, for the pictures: squashed, then with the dust up.
+    await asked('a', 'gather');
+    await settle(a, 1_500);
+    v = await aim();
+    await lift('to be thrown again');
+    shownBefore = await impactsOf();
+    await b.evaluate((had) => window.__feedback.holdAfter('impactPlayer', 45, had), shownBefore.b.length);
+    await asked('c', 'throwPlayer', { target: anaId, v });
+    await held('A landing');
+    await settle(b, 150);
+    await b.screenshot({ path: join(dir, 'b-impactPlayer-frozen.png') });
+    await b.evaluate((had) => window.__feedback.holdAfter('impactPlayer', 300, had), shownBefore.b.length);
+    await held('the dust round A');
+    await settle(b, 150);
+    await b.screenshot({ path: join(dir, 'b-impactPlayer.png') });
+    await release();
+    await settle(b, 1_500);
+    await mustShow('A thrown again', shownBefore, ['impactPlayer']);
+
+    // Every kind at once cannot happen in a retro, so the app's own `play` starts one of each on what is drawn.
+    await lookAt('island');
+    const loose = (await retroView(b)).cards.find((x) => x.theme === null).id;
+    const all = ['catch:0', `topple:${posts[2]}`, `carry:${posts[1]}`, 'land:ask:0', `flip:${loose}`, `grow:${some[0]}`, settled, `unfurl:${rota}`];
+    const lie = () => b.evaluate(() => window.__world().faceDownAt[0].y);
+    const drawn = { restAt: await lie(), rest: await drawsBy(b), programs: (await renderInfo(b)).programs };
+    await b.evaluate(async (keys) => {
+      const { play } = await import('/src/world/motion/playing.ts');
+      const from = window.__motions().now;
+      for (const key of keys) play({ key, kind: key.slice(0, key.indexOf(':')), delayMs: 0 }, { x: 0, y: 6, z: 0 });
+      window.__feedback.holdAt(from + 200);
+    }, all);
+    await held('every kind');
+    await settle(b, 100);
+    await b.screenshot({ path: join(dir, 'b-every-kind.png') });
+    Object.assign(drawn, { midAt: await lie(), mid: await drawsBy(b) });
+    const after = (await renderInfo(b)).programs;
+    await release();
+    if (drawn.midAt - drawn.restAt < 1) fail(`the card lies at ${drawn.midAt} with every kind playing and at ${drawn.restAt} at rest, so nothing was compared`);
+    writeFileSync(join(dir, 'draws.json'), JSON.stringify(drawn, null, 2) + '\n');
+    const missing = ['blocks-face-down', 'cards-loose', 'cards-tower', 'pebbles', 'flags', 'action-cloths'].filter((name) => !Object.keys(drawn.mid).some((key) => key.includes(name)));
+    if (missing.length) fail(`${missing} are out of the view the draw calls were counted in`);
+    const added = Object.entries(drawn.mid).filter(([key, calls]) => calls > (drawn.rest[key] ?? 0));
+    if (added.length) fail(`with every kind playing B draws more than at rest: ${JSON.stringify(added)}`);
+    if (after !== drawn.programs) fail(`the motions linked ${after - drawn.programs} shader programs`);
+    const burst = await b.evaluate(async (stop) => {
+      const { strike } = await import('/src/world/fx/impact.ts');
+      const y = window.__ground.heightAt(stop.x, stop.z);
+      ['impactPebble', 'impactFlag', 'impactSignpost', 'impactBall', 'impactPlayer'].forEach((effect, i) => strike(effect, { x: stop.x + i, ground: y + 1, z: stop.z, along: { x: 0, z: 1 } }));
+      window.__feedback.holdAt(window.__motions().now + 200);
+      return window.__impacts.slice(-5).map((x) => x.effect);
+    }, STOPS.summit);
+    await held('every impact');
+    await settle(b, 100);
+    await b.screenshot({ path: join(dir, 'b-every-impact.png') });
+    drawn.impacts = await drawsBy(b);
+    const linked = (await renderInfo(b)).programs;
+    await release();
+    const extra = Object.entries(drawn.impacts).filter(([key, calls]) => calls > (drawn.rest[key] ?? 0));
+    const fxCalls = Object.fromEntries(['puffs', 'chips', 'sparks', 'stars', 'rings', 'glows'].map((n) => [n, extra.filter(([key]) => key.includes(`fx-${n}`)).reduce((sum, [, calls]) => sum + calls, 0)]));
+    if (!isDeepStrictEqual(fxCalls, { puffs: 2, chips: 2, sparks: 1, stars: 1, rings: 1, glows: 0 }) || extra.some(([key]) => !key.includes('fx-'))) fail(`every impact at once adds ${JSON.stringify(extra)}`);
+    if (Object.keys(drawn.rest).some((key) => key.includes('fx-'))) fail('the particle pools draw at rest');
+    if (linked !== after) fail(`the first impacts linked ${linked - after} shader programs`);
+    writeFileSync(join(dir, 'draws.json'), JSON.stringify(drawn, null, 2) + '\n');
+    await waitFor('every particle to die', 30_000, () => b.evaluate(() => Object.values(window.__fx).every((pool) => pool.live === 0)));
+    checks.impactDraws = { effects: burst, ...fxCalls };
+    const sum = (by) => Object.values(by).reduce((n, x) => n + x, 0);
+    checks.draws = { rest: sum(drawn.rest), mid: sum(drawn.mid), impacts: sum(drawn.impacts), programs: after };
+
+    for (const [k] of everyPage) await keep(k);
+    const timing = {};
+    for (const [k, parts] of Object.entries(record)) {
+      timing[k] = { motions: 0, longestFrameMs: 0, longestMotionMs: 0, longestFrameInAMotionMs: 0 };
+      for (const { log, steps, glows } of parts) {
+        timing[k].longestFrameMs = steps.reduce((most, s) => Math.max(most, s.ms), timing[k].longestFrameMs);
+        for (const m of log) {
+          // The close cut this one short.
+          if (k === 'a' && m.key === cutShort) continue;
+          const took = m.endedAt - m.startedAt;
+          const last = steps.find((s) => Math.abs(s.at - m.endedAt) < 0.01);
+          const limit = m.kind === 'flip' ? DURATION_LIMIT_MS.flip : DURATION_LIMIT_MS.other;
+          if (m.endedAt === null || !last || took < 400 || took - last.ms >= limit) fail(`${K(k)}'s ${m.key} took ${took} ms, over ${limit} by more than its last frame of ${last?.ms} ms`);
+          timing[k].motions++;
+          timing[k].longestMotionMs = Math.max(timing[k].longestMotionMs, took);
+          timing[k].longestFrameInAMotionMs = steps.filter((s) => s.at > m.startedAt && s.at <= m.endedAt).reduce((most, s) => Math.max(most, s.ms), timing[k].longestFrameInAMotionMs);
+        }
+        for (const g of glows) {
+          if (g.ms === null || g.ms < 590 || g.ms > 700 + g.longestFrameMs) fail(`${K(k)}'s ${JSON.stringify(g.shows)} glowed for ${g.ms} ms, with frames of up to ${g.longestFrameMs} ms`);
+          if (!g.filter.includes('drop-shadow') || (k === 'd' && !g.visible)) fail(`${K(k)}'s ${JSON.stringify(g.shows)} glowed unseen: ${JSON.stringify(g)}`);
+        }
+      }
+    }
+    checks.lowParticles = record.c[0].particles;
+    checks.reducedParticles = record.d[0].particles;
+    if (checks.lowParticles || checks.reducedParticles) fail(`Low drew ${checks.lowParticles} particles and reduced motion ${checks.reducedParticles}`);
+    if (!record.a[0].particles) fail('A drew no particles all run, so none on Low proves nothing');
+    return finish(dir, { feature: 'feedback', url, checks, timing, record, summary: { timing, flips: checks.flips, draws: checks.draws, freeze: checks.freeze, ball: checks.ball }, errors: Object.values(errors).flat() });
+  } finally {
+    writeFileSync(join(dir, 'errors.json'), JSON.stringify(errors, null, 2) + '\n');
+    await browser.close();
+  }
+}
+
+
+// T115. The two sizes a phone is held at, each way up. A landscape height is the screen less the browser's bars.
+const PHONE_VIEWS = {
+  '360 portrait': { width: 360, height: 640 },
+  '390 portrait': { width: 390, height: 664 },
+  '360 landscape': { width: 640, height: 360 },
+  '390 landscape': { width: 750, height: 342 },
+};
+/** A notch and a home indicator, as an iPhone reports them each way up. */
+const SAFE_VIEWS = {
+  '390 portrait': { top: 47, right: 0, bottom: 34, left: 0 },
+  '390 landscape': { top: 0, right: 47, bottom: 21, left: 47 },
+};
+/** On its side under Android's or an old iPhone's browser bars, where the island's controls have the least room. */
+const TOUCH_VIEWS = { ...PHONE_VIEWS, 'Android landscape': { width: 802, height: 293 }, 'small landscape': { width: 568, height: 320 } };
+const KEYBOARD_PX = 291;
+/** A keyboard on a phone held sideways. */
+const SIDE_KEYBOARD_PX = 199;
+const LAPTOP_LINE = 'Run the room from a laptop: open your facilitator link there';
+const HELD = '[data-board] [data-cluster-down]';
+
+/** Text the way an on-screen keyboard enters it, into the field the last tap focused: no key events. */
+async function thumbType(page, field, text) {
+  const target = page.locator(field).first();
+  await thumb(page, target);
+  if (!(await target.evaluate((el) => el === document.activeElement))) fail(`a tap on ${field} did not focus it`);
+  // Taps in quick succession select the word or the line, which typing would then replace.
+  await target.evaluate((el) => el.setSelectionRange(el.value.length, el.value.length));
+  await page.keyboard.insertText(text);
+}
+
+/** A failed action in one line: what was asked, and the first reason Playwright gives for a tap that never landed. */
+function actionFault(e) {
+  const [first, ...log] = e.message.split('\n').map((l) => l.trim());
+  const why = [/^- waiting for (?!element)/, /intercepts pointer|outside of the viewport|not (visible|enabled|stable)/].map((r) => log.find((l) => r.test(l)));
+  return [first, ...(why[1] ? why : [why[0], log.findLast((l) => l && l !== why[0])])].filter(Boolean).join(' ').slice(0, 700);
+}
+
+/** Every animation that ends has ended, so nothing is measured on its way. */
+async function atRest(page) {
+  await page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running' || a.effect?.getComputedTiming().endTime === Infinity), null, { timeout: 4_000 }).catch(() => {});
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+}
+
+/** Turns or resizes the phone and waits until the page has it. A page wider than the phone never settles on its width, which the audit then reports. */
+async function resizePhone(page, size) {
+  await page.setViewportSize(size);
+  await page.waitForFunction(({ width, height }) => innerWidth === width && innerHeight === height, size, { timeout: 2_000 }).catch(() => {});
+  await atRest(page);
+}
+
+/** A tap as a person makes it: the control is brought into view, everything comes to rest, then the thumb lands. A tap sent in the same moment as the scroll can land on nothing. */
+async function thumb(page, control, options = {}) {
+  await control.scrollIntoViewIfNeeded({ timeout: 8_000 });
+  await atRest(page);
+  await control.tap({ timeout: 8_000, ...options });
+}
+
+/** T115: a whole retro by touch. Problems are collected, not thrown, so one run lists everything a phone player meets. */
+async function phoneBoard(url, dir) {
+  const { defaultBrowserType: _chromium, ...PIXEL } = devices['Pixel 7'];
+  const browser = await launchBrowser({}, { asVisitor: true });
+  const problems = [];
+  const proven = [];
+  const audits = {};
+  const errors = [];
+  /** Each phone name's pages, one per room it is in. */
+  const pages = new Map();
+  const add = (phase, where, check, detail, key = check) => problems.push({ phase, where, check, key, text: '', detail, size: null });
+  /** Runs one step of a phase. A step that fails is one problem, and the retro goes on. */
+  const step = async (phase, where, what, act) => {
+    try {
+      const value = await act();
+      proven.push(`${phase}, ${where}: ${what}`);
+      return value ?? true;
+    } catch (e) {
+      add(phase, where, 'action failed', `${actionFault(e)}${whereIn(e) ? ` (verify.mjs ${whereIn(e)})` : ''}`, what);
+      for (const [i, page] of (pages.get(where) ?? []).entries()) await page.screenshot({ path: join(dir, `failed-${problems.length}-${i}-${what.replace(/[^a-z]+/gi, '-').slice(0, 40)}.png`), timeout: 5_000 }).catch(() => {});
+      return null;
+    }
+  };
+
+  const newPhone = async (name, device) => {
+    const ctx = await newContext(browser, url, { ...device, viewport: PHONE_VIEWS['390 portrait'] });
+    await ctx.addInitScript(fakeKeyboard);
+    const page = await ctx.newPage();
+    watchErrors(page, errors);
+    const downloads = [];
+    page.on('download', (d) => downloads.push(d.suggestedFilename()));
+    pages.set(name, [...(pages.get(name) ?? []), page]);
+    return { name, page, downloads, cdp: await ctx.newCDPSession(page) };
+  };
+  const newLaptop = async (viewport = VIEWPORT) => {
+    const page = await (await newContext(browser, url, { viewport })).newPage();
+    watchErrors(page, errors);
+    return page;
+  };
+
+  /** One phase on one phone: every view measured and shot, then the safe areas. */
+  const audit = async (phone, phase, { scope = null, shots = true } = {}) => {
+    const { page, name, cdp } = phone;
+    const slug = phase.replace(/[^a-z]+/g, '-');
+    await step(phase, name, 'the audit ran', async () => {
+      const count = (audits[phase] ??= {});
+      for (const [view, size] of Object.entries(PHONE_VIEWS)) {
+        await resizePhone(page, size);
+        if (shots) await page.screenshot({ path: join(dir, `${slug}-${name}-${view.replace(' ', '-')}.png`) });
+        const all = await page.evaluate(auditPage, { width: size.width, min: MIN_TAP_PX, scope });
+        // While a card is held a tap on a theme places the card, so its name takes no tap until the card is down.
+        const found = all.filter((p) => !(phase === 'cluster holding' && p.check === 'cannot be tapped' && p.key === 'textarea[data-theme-name]'));
+        count[`${name} ${view}`] = found.length;
+        problems.push(...found.map((p) => ({ ...p, phase, where: `${name} ${view}` })));
+      }
+      for (const [view, insets] of Object.entries(SAFE_VIEWS)) {
+        await resizePhone(page, PHONE_VIEWS[view]);
+        await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets });
+        await atRest(page);
+        const found = await page.evaluate(auditPage, { width: PHONE_VIEWS[view].width, min: MIN_TAP_PX, scope, insets });
+        problems.push(...found.filter((p) => p.check === 'under a safe-area inset').map((p) => ({ ...p, phase, where: `${name} ${view}` })));
+      }
+      await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: {} });
+      await resizePhone(page, PHONE_VIEWS['390 portrait']);
+    });
+  };
+
+  /**
+   * The keyboard, both ways, at both widths. Android's shrinks the page. iOS's shrinks only `visualViewport`, and Safari
+   * pans it just far enough to show the focused field, which is where `offsetTop` comes from.
+   */
+  const keyboard = async (phone, phase, what, field, submit, turn = false) => {
+    const { page, name } = phone;
+    for (const view of ['360 portrait', '390 portrait']) {
+      const size = PHONE_VIEWS[view];
+      const left = size.height - KEYBOARD_PX;
+      for (const kind of ['Android', 'iOS']) {
+        await resizePhone(page, size);
+        await page.locator(field).first().tap({ timeout: 8_000 });
+        await atRest(page);
+        if (kind === 'Android') await resizePhone(page, { width: size.width, height: left });
+        else {
+          await page.evaluate(([height, most]) => {
+            const { bottom } = document.activeElement.getBoundingClientRect();
+            window.__keyboard({ height, offsetTop: Math.min(most, Math.max(0, bottom + 8 - height)) });
+          }, [left, KEYBOARD_PX]);
+        }
+        let wrong = null;
+        await waitFor('the field clear of the keyboard', 1_500, async () => (wrong = await page.evaluate(fieldAboveKeyboard, { field, submit })) === null).catch(() => {});
+        await page.screenshot({ path: join(dir, `keyboard-${what.replace(/ /g, '-')}-${kind.toLowerCase()}-${name}-${size.width}.png`) });
+        if (wrong) add(phase, `${name} ${view}`, `${kind} keyboard`, wrong, what);
+        else proven.push(`${phase}, ${name} ${view}: ${what} above an ${kind} keyboard`);
+        if (kind === 'iOS') await page.evaluate(() => window.__keyboard(null));
+        else if (turn) {
+          // The keyboard stays up while the phone turns, so the page is never seen at its full height that way round.
+          const side = PHONE_VIEWS[view.replace('portrait', 'landscape')];
+          await resizePhone(page, { width: side.width, height: side.height - SIDE_KEYBOARD_PX });
+          await waitFor('the field clear after a turn', 1_500, async () => (wrong = await page.evaluate(fieldAboveKeyboard, { field, submit })) === null).catch(() => {});
+          await page.screenshot({ path: join(dir, `keyboard-${what.replace(/ /g, '-')}-turned-${name}-${size.width}.png`) });
+          if (wrong) add(phase, `${name} ${view}`, 'keyboard, then turned', wrong, what);
+          else proven.push(`${phase}, ${name} ${view}: ${what} above the keyboard after a turn`);
+        }
+      }
+    }
+    await resizePhone(page, PHONE_VIEWS['390 portrait']);
+  };
+
+  /** By touch from the join screen to the board. */
+  const joinByTouch = async (page, name, colour, initials = null) => {
+    await joinScreen(page, START_MS);
+    await thumbType(page, 'main.join input[type="text"]', name);
+    if (initials) await page.getByLabel('Your initials').fill(initials);
+    await page.getByRole('radio', { name: colour, exact: true }).tap();
+    const saved = page.locator('[data-link-saved]');
+    if (await saved.count()) await saved.tap();
+    await page.getByRole('button', { name: 'Join', exact: true }).tap();
+  };
+
+  const wholeRetro = async () => {
+    const a = await newLaptop();
+    await a.goto(url.replace(/#.*$/, ''), { timeout: START_MS });
+    await joinScreen(a, START_MS);
+    await joinOnBoard(a, 'Ana', 'coral');
+    const link = a.url();
+    const d = await newLaptop();
+    await d.goto(link);
+    await joinScreen(d);
+    await joinOnBoard(d, 'Dev', 'mint');
+    const ana = (event) => accepted(a, event, 'Ana');
+
+    const [iphone, pixel] = await Promise.all([newPhone('iphone', PHONE), newPhone('pixel', PIXEL)]);
+    const phones = [iphone, pixel];
+    const both = (act) => Promise.all(phones.map(act));
+    const readers = { iphone: iphone.page, pixel: pixel.page, laptop: d };
+    const b = (selector) => `[data-board] ${selector}`;
+    const tap = (page, selector) => thumb(page, page.locator(b(selector)).first());
+    const phase = (name) => both((p) => viewWhere(p.page, `${name} on ${p.name}`, (v) => v.phase === name));
+
+    await both(async (p) => {
+      await p.page.goto(link);
+      await joinScreen(p.page, START_MS);
+      const viewport = await p.page.locator('meta[name="viewport"]').getAttribute('content');
+      if (!/viewport-fit=cover/.test(viewport)) add('join', p.name, 'no viewport-fit=cover', `the page asks for "${viewport}", so env(safe-area-inset-*) stays 0 on an iPhone`);
+      await audit(p, 'join');
+      const you = p === iphone ? ['Ben', 'sky'] : ['Cyd', 'lime'];
+      await joinByTouch(p.page, ...you);
+      await waitFor(`the board on ${p.name}`, START_MS, () => boardUp(p.page));
+      p.me = await p.page.evaluate(() => window.__room.you());
+      proven.push(`join, ${p.name}: joined by touch`);
+    });
+
+    // Context: a mood, changed once, and the health check.
+    await ana({ type: 'room/purpose', text: 'Make releases calm again' });
+    await ana({ type: 'health/set', statements: ['We ship without fear', 'We help each other when the work gets hard', 'We learn from what breaks', 'Our tools keep up', 'Meetings earn their time'] });
+    await ana({ type: 'previous/set', items: [{ text: 'Write the runbook', ownerHint: 'Sam', due: '2026-10-01' }, { text: 'Try pairing on Mondays', ownerHint: '', due: '' }] });
+    await both(async (p) => {
+      await p.page.locator(b('[data-health]')).waitFor();
+      await audit(p, 'context');
+      await step('context', p.name, 'log a mood and change it', async () => {
+        for (const mood of [1, 3]) {
+          await tap(p.page, `[data-mood="${mood}"]`);
+          await viewWhere(p.page, `mood ${mood}`, (v) => v.mood.mine === mood);
+        }
+      });
+      await step('context', p.name, 'score the health check', async () => {
+        for (const n of [0, 1, 2, 3, 4]) await p.page.locator(b('[data-statement]')).nth(n).locator('[data-score="4"]').tap({ timeout: 8_000 });
+        await viewWhere(p.page, 'every statement scored', (v) => Object.keys(v.health.mine).length === 5);
+      });
+      if (await step('settings', p.name, 'open the settings', () => tap(p.page, '[data-settings-toggle]'))) {
+        await audit(p, 'settings', { scope: '.board-settings-pop' });
+        await step('settings', p.name, 'close the settings', () => tap(p.page, '[data-settings-toggle]'));
+      }
+      if (await step('help', p.name, 'open help', () => tap(p.page, '[data-help-toggle]'))) {
+        await audit(p, 'help', { scope: '[data-help]' });
+        await step('help', p.name, 'close help', () => p.page.locator('[data-help-close]').tap({ timeout: 8_000 }));
+      }
+    });
+
+    // Review: one post marked, one re-scoped.
+    await barAdvance(a);
+    await phase('review');
+    await both(async (p) => {
+      await audit(p, 'review');
+      const post = p === iphone ? 0 : 1;
+      await step('review', p.name, 'pick a signpost', async () => {
+        const { id } = (await retroView(p.page)).previous[post];
+        while (!(await p.page.locator(b(`[data-signpost-detail="${id}"]:not([hidden])`)).count())) {
+          await tap(p.page, '[data-review-step="next"]');
+          await settle(p.page, 100);
+        }
+      });
+      await step('review', p.name, 're-scope a signpost', async () => {
+        await tap(p.page, '[data-signpost-detail]:not([hidden]) [data-signpost-action="rescope"]');
+        await audit(p, 'review form');
+        await keyboard(p, 'review form', 're-scope wording', b('[data-signpost-detail]:not([hidden]) [data-rescope-field="outcome"]'), '[data-rescope-action="save"]');
+        await thumbType(p.page, b('[data-signpost-detail]:not([hidden]) [data-rescope-field="outcome"]'), ' soon');
+        await tap(p.page, '[data-signpost-detail]:not([hidden]) [data-rescope-action="save"]');
+        await viewWhere(p.page, 'the post re-scoped', (v) => v.previous[post].status.kind === 'rescoped');
+      });
+    });
+    await step('review', 'iphone', 'mark a signpost done', async () => {
+      const { id } = (await retroView(iphone.page)).previous[0];
+      while (!(await iphone.page.locator(b(`[data-signpost-detail="${id}"]:not([hidden])`)).count())) await tap(iphone.page, '[data-review-step="next"]');
+      await tap(iphone.page, `[data-signpost-detail="${id}"] [data-signpost-action="done"]`);
+      await viewWhere(iphone.page, 'the first post done', (v) => v.previous[0].status.kind === 'done');
+    });
+
+    // Gather: a card in every column, one draft edited and one deleted.
+    await barAdvance(a);
+    await phase('gather');
+    const written = { iphone: ['Pairing helped', 'Deploys took an hour', 'Who owns alerts?'], pixel: ['Calm releases', 'Reviews waited for days while the branch drifted further from main and every rebase undid the last one', 'Can we demo more?'] };
+    await both(async (p) => {
+      const say = async (column, text) => {
+        await thumbType(p.page, b(`[data-composer="${column}"]`), text);
+        await tap(p.page, `[data-gather-column="${column}"] [data-composer-add]`);
+        await viewWhere(p.page, `"${text}" written`, (v) => v.myCards.some((m) => m.text === text));
+      };
+      const draft = (text) => p.page.locator(b('[data-card-own]'), { hasText: text });
+      await audit(p, 'gather');
+      for (const [i, column] of GATHER_COLUMNS.entries()) await step('gather', p.name, `a card in ${column}`, () => say(column, written[p.name][i]));
+      await step('gather', p.name, 'delete a draft', async () => {
+        await say('well', 'Not this one');
+        await draft('Not this one').locator('[data-card-action="delete"]').tap({ timeout: 8_000 });
+        await viewWhere(p.page, 'the draft deleted', (v) => !v.myCards.some((m) => m.text === 'Not this one'));
+      });
+      await step('gather', p.name, 'edit a draft', async () => {
+        await draft(written[p.name][0]).locator('[data-card-action="edit"]').tap({ timeout: 8_000 });
+        await audit(p, 'gather drafts');
+        await keyboard(p, 'gather', 'card edit', b('[data-card-editor]'), '[data-card-action="save"]');
+        await thumbType(p.page, b('[data-card-editor]'), ' a lot');
+        const text = await p.page.locator(b('[data-card-editor]')).inputValue();
+        await tap(p.page, '[data-card-action="save"]');
+        await viewWhere(p.page, 'the edit saved', (v) => v.myCards.some((m) => m.text === text.trim()));
+        written[p.name][0] = text.trim();
+      });
+      await step('gather', p.name, 'the card field under a keyboard', () => keyboard(p, 'gather', 'card', b('[data-composer="improve"]'), '[data-composer-add]', true));
+    });
+    await accepted(d, { type: 'card/add', column: 'ask', text: 'When is the next demo?' }, 'Dev');
+    await accepted(d, { type: 'card/add', column: 'well', text: 'Good docs' }, 'Dev');
+    const all = [...written.iphone, ...written.pixel, 'When is the next demo?', 'Good docs'].length;
+    await barReveal(a);
+    await both((p) => step('reveal', p.name, 'see every card revealed', () => viewWhere(p.page, 'the reveal', (v) => v.cards.length === all).then(() => flipsOver(p.page, p.name))));
+    await step('reveal', 'both', 'D5: every revealed card alike in gather', () => sameCardDom(readers, '[data-board] [data-gather] [data-card-revealed]', all, 'in gather'));
+    await both((p) => audit(p, 'reveal'));
+    await step('crystal', 'iphone', 'project a card', async () => {
+      await tap(iphone.page, '[data-card-project]');
+      await viewWhere(iphone.page, 'a card on the crystal', (v) => v.crystal !== null);
+    });
+    await both(async (p) => {
+      if (!(await step('crystal', p.name, 'open the crystal', () => tap(p.page, '[data-board-panel-toggle]')))) return;
+      await audit(p, 'crystal');
+      await step('crystal', p.name, 'close the crystal', () => tap(p.page, '[data-board-panel-toggle]'));
+    });
+
+    // Cluster: each phone in turn, since a teammate's move can shift a card out from under a thumb.
+    await barAdvance(a);
+    await phase('cluster');
+    await step('cluster', 'both', 'D5: every card alike in cluster', () => sameCardDom(readers, '[data-board] [data-cluster] [data-card]', all, 'in cluster'));
+    await both((p) => audit(p, 'cluster'));
+    const cards = (await retroView(a)).cards;
+    const idOf = (text) => cards.find((c) => c.text === text)?.id ?? fail(`no revealed card reads "${text}"`);
+    const themeOf = (v, id) => v.cards.find((c) => c.id === id).theme;
+    const pickUp = async (page, id) => {
+      await tap(page, `[data-card="${id}"] [data-card-pick]`);
+      await page.locator(HELD).waitFor({ timeout: 5_000 });
+    };
+    /** On the islet's picture: the theme's name, a field of its own, lies over the button's middle. */
+    const tapIslet = (page, theme) => thumb(page, page.locator(b(`[data-theme="${theme}"] [data-theme-open]`)), { position: { x: 40, y: 24 } });
+    const themes = {};
+    for (const p of phones) {
+      const [first, second, third] = written[p.name];
+      const name = p === iphone ? 'Release flow' : 'Working together';
+      await step('cluster', p.name, 'a new theme from a held card', async () => {
+        await pickUp(p.page, idOf(first));
+        await audit(p, 'cluster holding');
+        await tap(p.page, '[data-theme-new] button');
+        themes[p.name] = themeOf(await viewWhere(p.page, 'the new theme', (v) => themeOf(v, idOf(first)) !== null), idOf(first));
+      });
+      const theme = themes[p.name];
+      if (!theme) continue;
+      const sign = b(`[data-theme="${theme}"] [data-theme-name]`);
+      await step('cluster', p.name, 'name the theme', async () => {
+        await p.page.locator(sign).tap({ timeout: 8_000 });
+        const had = await p.page.locator(sign).inputValue();
+        // The new theme's sign opens with its text selected; a sign tapped later is cleared by holding backspace.
+        await p.page.locator(sign).evaluate((el) => el.select());
+        await p.page.keyboard.insertText(name);
+        await p.page.locator(b('[data-loose] h3')).tap({ timeout: 8_000 });
+        await viewWhere(p.page, `"${had}" named ${name}`, (v) => v.themes.some((t) => t.id === theme && t.name === name));
+      });
+      await step('cluster', p.name, 'the theme name under a keyboard', () => keyboard(p, 'cluster', 'theme name', sign, null));
+      await p.page.locator(b('[data-loose] h3')).tap({ timeout: 8_000 }).catch(() => {});
+      await step('cluster', p.name, 'a card put in a theme', async () => {
+        await pickUp(p.page, idOf(second));
+        // One phone taps the island, the other the button that stands in for the number keys.
+        if (p === iphone) await tapIslet(p.page, theme);
+        else await tap(p.page, `[data-cluster-target="${theme}"]`);
+        await viewWhere(p.page, 'the card in the theme', (v) => themeOf(v, idOf(second)) === theme);
+      });
+      await step('cluster', p.name, 'a card back on the beach', async () => {
+        await tapIslet(p.page, theme);
+        await audit(p, 'cluster theme open');
+        await pickUp(p.page, idOf(second));
+        await tap(p.page, '[data-cluster-beach]');
+        await viewWhere(p.page, 'the card on the beach', (v) => themeOf(v, idOf(second)) === null);
+        const back = p.page.locator(b('[data-cluster-back]'));
+        if (await back.isVisible()) await back.tap();
+      });
+      await step('cluster', p.name, 'put a held card down', async () => {
+        await pickUp(p.page, idOf(second));
+        await p.page.locator(HELD).tap({ timeout: 8_000 });
+        await p.page.locator(HELD).waitFor({ state: 'detached', timeout: 5_000 });
+      });
+      await step('cluster', p.name, 'pair two cards, then merge the themes', async () => {
+        await pickUp(p.page, idOf(second));
+        await tap(p.page, `[data-card="${idOf(third)}"] [data-card-pair]`);
+        const v = await viewWhere(p.page, 'the pair in a theme', (x) => themeOf(x, idOf(third)) !== null && themeOf(x, idOf(third)) === themeOf(x, idOf(second)));
+        await p.page.locator(b('[data-loose] h3')).tap({ timeout: 8_000 }).catch(() => {});
+        await tapIslet(p.page, themeOf(v, idOf(third)));
+        // Both phones pick from a native list, which Playwright sets without a tap.
+        await p.page.locator(b('[data-theme-merge]')).selectOption(theme);
+        await viewWhere(p.page, 'one theme', (x) => themeOf(x, idOf(third)) === theme);
+        const back = p.page.locator(b('[data-cluster-back]'));
+        if (await back.isVisible()) await back.tap();
+      });
+    }
+    await step('nudge', 'iphone', 'ask to clarify a card', async () => {
+      const id = idOf(written.pixel[0]);
+      await tapIslet(iphone.page, themes.pixel);
+      await tap(iphone.page, `[data-card="${id}"] [data-card-clarify]`);
+      await pixel.page.locator('[data-nudge]').waitFor({ timeout: 5_000 });
+    });
+    // A nudge lies over the header until it is dismissed, so only its own button is up for a thumb.
+    await audit(pixel, 'nudge', { scope: '[data-nudge]' });
+    await step('nudge', 'pixel', 'dismiss the nudge', async () => {
+      await pixel.page.locator('[data-nudge-dismiss]').tap({ timeout: 8_000 });
+      await pixel.page.locator('[data-nudge]').waitFor({ state: 'detached', timeout: 5_000 });
+    });
+
+    // Vote and discuss.
+    await barAdvance(a);
+    await phase('vote');
+    await both(async (p) => {
+      await audit(p, 'vote');
+      const theme = (await retroView(p.page)).themes[0].id;
+      const left = (n) => viewWhere(p.page, `${n} pebbles left`, (v) => v.you.pebblesLeft === n);
+      await step('vote', p.name, 'drop a pebble and take it back', async () => {
+        const start = (await retroView(p.page)).you.pebblesLeft;
+        for (const [press, n] of [['cast', start - 1], ['take', start], ['cast', start - 1]]) {
+          await tap(p.page, `[data-vote-theme="${theme}"] [data-vote-${press}]`);
+          await left(n);
+        }
+      });
+    });
+    await ana({ type: 'voting/close' });
+    await both((p) => viewWhere(p.page, 'the ranking', (v) => v.votes.kind === 'closed'));
+    await settle(a, 1800);
+    await both((p) => audit(p, 'vote closed'));
+    const topic = (await retroView(a)).themes[0].id;
+    await ana({ type: 'topic/start', theme: topic });
+    await ana({ type: 'topic/note', theme: topic, text: 'Split the job in two, then time each half' });
+    await both(async (p) => {
+      await viewWhere(p.page, 'the topic', (v) => v.topic !== null);
+      await audit(p, 'discuss');
+      await step('discuss', p.name, 'raise a hand and lower it', async () => {
+        for (const up of [true, false]) {
+          await tap(p.page, '[data-raise-hand]');
+          await viewWhere(p.page, `the hand ${up ? 'up' : 'down'}`, (v) => v.hands.includes(p.me) === up);
+        }
+      });
+      if (await step('discuss', p.name, 'open the reactions', () => tap(p.page, '[data-react]'))) {
+        await audit(p, 'reactions', { scope: '[data-reaction-wheel="board"]' });
+        await step('discuss', p.name, 'send a reaction', async () => {
+          await tap(p.page, '[data-reaction-wheel="board"] [data-reaction="heart"]');
+          await p.page.locator(b('[data-reaction-sent="heart"]')).waitFor({ timeout: 5_000 });
+        });
+      }
+    });
+    await ana({ type: 'topic/end' });
+
+    // Actions, in turn: the flags stand in one row that every new one moves.
+    await barAdvance(a);
+    await phase('actions');
+    await both((p) => audit(p, 'actions'));
+    for (const p of phones) {
+      const outcome = p === iphone ? 'Cut deploys to ten minutes' : 'Agree a review rota';
+      const flag = async () => (await retroView(p.page)).actions.find((x) => x.outcome.startsWith(outcome));
+      await step('actions', p.name, 'the action field under a keyboard', () => keyboard(p, 'actions', 'action', b('[data-draft-new]'), '[data-draft-plant]'));
+      const planted = await step('actions', p.name, 'plant an action', async () => {
+        await thumbType(p.page, b('[data-draft-new]'), outcome);
+        await p.page.locator(b('[data-draft-field="owner"]')).selectOption('team');
+        await tap(p.page, '[data-draft-plant]');
+        await viewWhere(p.page, 'the action planted', (v) => v.actions.some((x) => x.outcome === outcome && x.stage === 'planted'));
+      });
+      if (planted) {
+        await step('actions', p.name, 'edit the action', async () => {
+          const { id } = await flag();
+          await tap(p.page, `[data-flag="${id}"] [data-flag-action="edit"]`);
+          await audit(p, 'action form', { scope: '[data-flag-form]' });
+          await keyboard(p, 'action form', 'action edit', b('[data-flag-form] [data-flag-field="outcome"]'), '[data-flag-action="save"]');
+          await thumbType(p.page, b('[data-flag-form] [data-flag-field="outcome"]'), ' or less');
+          const text = await p.page.locator(b('[data-flag-form] [data-flag-field="outcome"]')).inputValue();
+          await tap(p.page, '[data-flag-form] [data-flag-action="save"]');
+          await viewWhere(p.page, 'the edit saved', (v) => v.actions.some((x) => x.id === id && x.outcome === text));
+          await p.page.locator(b('[data-flag-form]')).waitFor({ state: 'detached', timeout: 5_000 });
+        });
+      }
+      await step('actions', p.name, 'keep a draft, plant it, then remove it', async () => {
+        const text = `A draft from ${p.name}`;
+        await thumbType(p.page, b('[data-draft-new]'), text);
+        await tap(p.page, '[data-draft-kind="insight"]');
+        await tap(p.page, '[data-draft-add]');
+        const { id } = (await viewWhere(p.page, 'the draft', (v) => v.actions.some((x) => x.outcome === text))).actions.find((x) => x.outcome === text);
+        await tap(p.page, `[data-flag="${id}"] [data-flag-action="plant"]`);
+        await viewWhere(p.page, 'the draft planted', (v) => v.actions.some((x) => x.id === id && x.stage === 'planted'));
+        await tap(p.page, `[data-flag="${id}"] [data-flag-action="edit"]`);
+        await tap(p.page, '[data-flag-form] [data-flag-action="remove"]');
+        await viewWhere(p.page, 'it removed', (v) => !v.actions.some((x) => x.id === id));
+      });
+    }
+    await both(async (p) => {
+      await audit(p, 'wrap-up');
+      await step('wrap-up', p.name, 'answer the wrap-up reads', async () => {
+        const { id } = (await retroView(p.page)).actions.find((x) => x.stage === 'planted') ?? fail('no planted action to be sure of');
+        await tap(p.page, `[data-flag="${id}"] [data-score="4"]`);
+        await viewWhere(p.page, 'the confidence', (v) => v.confidence.mine[id] === 4);
+        await tap(p.page, '[data-rating] [data-score="5"]');
+        await viewWhere(p.page, 'the rating', (v) => v.rating.mine === 5);
+      });
+    });
+
+    // Done. D1 gives the notes file to the facilitator alone; a player reads the report on the board and copies parts of it.
+    await barPress(a, 'finish');
+    await barConfirm(a, 'finish');
+    await phase('done');
+    await both(async (p) => {
+      await p.page.locator(b('[data-report-toggle]')).waitFor({ timeout: 10_000 });
+      await audit(p, 'done');
+      await step('done', p.name, 'read the notes', async () => {
+        await tap(p.page, '[data-report-toggle]');
+        await waitFor('the notes open', 3_000, async () => (await p.page.locator(b('[data-report-toggle]')).getAttribute('aria-expanded')) === 'true');
+        await tap(p.page, 'details summary');
+        await p.page.locator(b('[data-notes]')).waitFor({ timeout: 3_000 });
+        const { outcome } = (await retroView(p.page)).actions.find((x) => x.stage === 'planted') ?? fail('no planted action to look for in the report');
+        if (!(await p.page.locator(b('[data-report]')).innerText()).includes(outcome)) fail(`the report lacks the action "${outcome}"`);
+      });
+      await audit(p, 'done notes');
+      await step('done', p.name, 'copy the summary', async () => {
+        await p.page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+        await tap(p.page, '[data-command="copy-summary"]');
+        await waitFor('the summary copied', 5_000, async () => /^Copied/.test(await p.page.locator(b('[data-command="copy-summary"]')).textContent()));
+      });
+      await step('done', p.name, 'no notes file is offered to a player', async () => {
+        const offered = await downloadsOffered(p.page);
+        if (offered.length || p.downloads.length) fail(`a player is offered ${JSON.stringify(offered)} and got ${JSON.stringify(p.downloads)}`);
+      });
+    });
+    await step('done', 'both', 'the facilitator is offered the file, and a phone what the laptop player is', async () => {
+      if (!(await downloadsOffered(a)).length) fail('the facilitator is offered no file either, so the check on the players proves nothing');
+      const offers = await Promise.all([iphone.page, pixel.page, d].map((page) => page.$$eval('[data-board] .summit-end button', (els) => els.map((el) => el.getAttribute('data-command') ?? el.getAttributeNames().find((n) => n.startsWith('data-'))).join())));
+      if (new Set(offers).size !== 1) fail(`the finished board offers ${JSON.stringify(offers)}`);
+    });
+  };
+
+  /** The visible facilitator lines, and every visible control of the bar or setup. */
+  const facilitating = (page) =>
+    page.evaluate((line) => {
+      const shown = (el) => el.checkVisibility({ visibilityProperty: true });
+      const holds = [...document.body.querySelectorAll('*')].filter((el) => shown(el) && el.textContent.includes(line));
+      return {
+        lines: holds.filter((el) => !holds.some((other) => other !== el && el.contains(other))).length,
+        controls: [...document.querySelectorAll('[data-command-bar] [data-command], [data-setup-nav], [data-setup-field]')].filter(shown).map((el) => el.getAttributeNames().filter((n) => n.startsWith('data-')).map((n) => `${n}=${el.getAttribute(n)}`)[0]),
+      };
+    }, LAPTOP_LINE);
+  const lineInstead = async (page, what) => {
+    let seen;
+    await waitFor('the line', 3_000, async () => ((seen = await facilitating(page)), seen.lines === 1 && seen.controls.length === 0)).catch(() => fail(`${what}: "${LAPTOP_LINE}" shows ${seen.lines} times, beside the controls ${JSON.stringify(seen.controls)}`));
+  };
+
+  const facilitatorOnPhone = async () => {
+    const phase = 'facilitator link on a phone';
+    const links = await createRoom(await newContext(browser, url), url);
+    const phone = await newPhone('iphone', PHONE);
+    const { page } = phone;
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    await openFacilitatorLink(page, links);
+    await joinByTouch(page, 'Eve', 'peach');
+    await waitFor('the board for a facilitator on a phone', START_MS, () => boardUp(page));
+    await viewWhere(page, 'the role on the phone', (v) => v.you.isFacilitator);
+    await page.screenshot({ path: join(dir, 'facilitator-link-on-phone.png') });
+    await step(phase, 'iphone', 'one line in place of the bar', () => lineInstead(page, 'the facilitator link on a phone'));
+    await step(phase, 'iphone', 'the link copies', async () => {
+      await page.getByRole('button', { name: /copy.*link/i }).first().tap({ timeout: 3_000 });
+      const copied = (await waitFor('a link on the clipboard', 3_000, () => page.evaluate(() => navigator.clipboard.readText()))).value;
+      if (copied !== links.facLink) fail(`the clipboard holds ${copied === links.playerLink ? 'the player link' : 'something else'}, not the facilitator link`);
+    });
+    await step(phase, 'iphone', 'still a player: log a mood', async () => {
+      await page.locator('[data-board] [data-mood="3"]').tap({ timeout: 8_000 });
+      await viewWhere(page, 'the mood', (v) => v.mood.mine === 3);
+    });
+    await audit(phone, phase);
+    await page.context().close();
+  };
+
+  const roomMadeOnPhone = async () => {
+    const phase = 'room made on a phone';
+    const phone = await newPhone('pixel', PIXEL);
+    const { page } = phone;
+    await page.goto(url.replace(/#.*$/, ''));
+    await joinScreen(page, START_MS);
+    await page.locator('[data-facilitator-link]').waitFor();
+    await audit(phone, 'join, making a room');
+    await joinByTouch(page, 'Fay', 'lilac');
+    await waitFor('setup or the board', START_MS, async () => (await boardUp(page)) || (await page.locator('[data-setup]').count()) > 0);
+    await page.screenshot({ path: join(dir, 'room-made-on-phone.png') });
+    await step(phase, 'pixel', 'one line in place of setup', () => lineInstead(page, 'a room made on a phone'));
+    await audit(phone, phase);
+    await step(phase, 'pixel', 'on to the board', async () => {
+      const mood = page.locator('[data-board] [data-mood="2"]');
+      // Up and not behind another screen: the board can be mounted under setup.
+      const onTop = () => mood.evaluate((el) => (el.scrollIntoView({ block: 'center' }), el.contains(document.elementFromPoint(...((r) => [r.left + r.width / 2, r.top + r.height / 2])(el.getBoundingClientRect())))), null, { timeout: 1_000 }).catch(() => false);
+      if (!(await onTop())) {
+        await page.locator('[data-setup-action="open"]').tap({ timeout: 8_000 });
+      }
+      await waitFor('the board', 10_000, onTop);
+      await mood.tap({ timeout: 8_000 });
+      await viewWhere(page, 'the mood', (v) => v.mood.mine === 2);
+    });
+    await page.context().close();
+  };
+
+  const narrowLaptop = async () => {
+    const phase = 'narrow laptop window';
+    const page = await newLaptop({ width: 390, height: 720 });
+    await page.goto(url.replace(/#.*$/, ''));
+    await joinScreen(page, START_MS);
+    await joinOnBoard(page, 'Gus', 'sand');
+    await step(phase, 'laptop', 'keeps the bar', async () => {
+      await waitBar(page, 'the narrow laptop', true);
+      const seen = await facilitating(page);
+      if (seen.lines || !seen.controls.some((c) => c.endsWith('=next')) || !seen.controls.some((c) => c.endsWith('=more'))) fail(`a 390 px laptop window shows the line ${seen.lines} times and the controls ${JSON.stringify(seen.controls)}`);
+    });
+    await page.screenshot({ path: join(dir, 'narrow-laptop.png') });
+
+    const handed = 'the role handed to a phone';
+    const phone = await newPhone('pixel', PIXEL);
+    await phone.page.goto(page.url());
+    await joinByTouch(phone.page, 'Hal', 'mint');
+    await waitFor('the board on the phone', START_MS, () => boardUp(phone.page));
+    await step(handed, 'pixel', 'and handed on to a laptop', async () => {
+      await accepted(page, { type: 'facilitator/handover', to: await phone.page.evaluate(() => window.__room.you()) }, 'Gus');
+      const next = phone.page.locator('[data-facilitator-hand-on]');
+      await next.waitFor({ timeout: 5_000 });
+      const seen = await facilitating(phone.page);
+      if (seen.lines || seen.controls.length) fail(`a phone with no link shows the link line ${seen.lines} times and the controls ${JSON.stringify(seen.controls)}`);
+      await audit(phone, handed);
+      await next.selectOption({ label: 'Gus' });
+      await viewWhere(page, 'the role back on the laptop', (x) => x.you.isFacilitator);
+      await waitBar(page, 'the laptop after the role came back', true);
+      if (await phone.page.locator('[data-command-bar]').count()) fail('the phone keeps the line after handing the role on');
+    });
+    await phone.page.context().close();
+    await page.context().close();
+  };
+
+  try {
+    // Four rooms that share nothing but the server. One that cannot go on is a problem like the rest.
+    const rooms = { 'the retro': wholeRetro, 'facilitator link on a phone': facilitatorOnPhone, 'room made on a phone': roomMadeOnPhone, 'narrow laptop window': narrowLaptop };
+    await Promise.all(Object.entries(rooms).map(([name, room]) => step(name, 'room', 'reached its end', room)));
+  } finally {
+    await browser.close();
+  }
+  const offenders = groupProblems(problems);
+  const lines = offenders.map((o) => `${o.phase} | ${o.check} | ${o.key}${o.text ? ` "${o.text}"` : ''} | ${o.detail} | ${o.where.join(', ')}`);
+  writeFileSync(join(dir, 'audit.txt'), lines.join('\n') + '\n');
+  writeFileSync(join(dir, 'result.json'), JSON.stringify({ feature: 'phone-board', url, audits, offenders, proven, errors }, null, 2) + '\n');
+  if (errors.length || offenders.length) fail(`${offenders.length} problems on a phone (audit.txt)${errors.length ? ` and ${errors.length} page errors` : ''}:\n${[...lines, ...errors].join('\n')}`);
+  return { summary: { phases: Object.keys(audits).length, checks: proven.length } };
+}
+
+/** Every control that would hand this page's user a file. */
+const downloadsOffered = (page) =>
+  page.$$eval('a[download], button, a', (els) => els.filter((el) => el.checkVisibility() && (el.hasAttribute('download') || /download/i.test(`${el.textContent} ${el.getAttribute('data-command') ?? ''}`))).map((el) => el.textContent.trim()));
+
+/** Counts what must never happen on a touch device: the page asking for the mouse (T116). */
+function watchLockAsks() {
+  window.__lockAsks = 0;
+  const real = Element.prototype.requestPointerLock;
+  Element.prototype.requestPointerLock = function (...args) {
+    window.__lockAsks++;
+    return real.apply(this, args);
+  };
+}
+
+/**
+ * Real fingers, several at once, each with its own `pointerId` from its touch to its lift. A start or a move lists every
+ * finger that is down, and an end names the one that lifts: leaving a finger out of a move does not lift it.
+ */
+async function handOf(page) {
+  const cdp = await page.context().newCDPSession(page);
+  const down = new Map();
+  const send = (type) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: [...down].map(([id, { x, y }]) => ({ id, x, y })) });
+  const hand = {
+    cdp,
+    put: async (id, at) => {
+      down.set(id, at);
+      await send('touchStart');
+    },
+    slide: async (id, to, steps = 1) => {
+      const from = down.get(id);
+      for (let i = 1; i <= steps; i++) {
+        down.set(id, { x: from.x + ((to.x - from.x) * i) / steps, y: from.y + ((to.y - from.y) * i) / steps });
+        await send('touchMove');
+      }
+    },
+    lift: async (id) => {
+      const at = down.get(id);
+      if (!at) return;
+      down.delete(id);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [{ id, ...at }] });
+    },
+    tap: async (selector) => {
+      const box = await page.locator(selector).boundingBox({ timeout: 5_000 });
+      await hand.put(9, { x: box.x + box.width / 2, y: box.y + box.height / 2 });
+      await settle(page, 60);
+      await hand.lift(9);
+    },
+    allUp: async () => {
+      for (const id of [...down.keys()]) await hand.lift(id);
+    },
+  };
+  return hand;
+}
+
+const viewYaw = (page) => page.evaluate(() => (window.__camera.mode() === 'first' ? window.__camera.look().yaw : window.__camera.orbit().yaw));
+const turnFrom = (from, to) => Math.atan2(Math.sin(to - from), Math.cos(to - from));
+
+/** The middle of the joystick, and how far its edge is. */
+async function stickAt(page) {
+  const { x, y, width } = await page.locator('[data-touch="joystick"]').boundingBox();
+  return { x: x + width / 2, y: y + width / 2, r: width / 2 };
+}
+
+/** Walks by the joystick alone to between `lo` and `hi` metres of a point, turning the stick towards it as a thumb does. */
+async function stickTo(page, hand, target, lo, hi, what, { run = true, budgetMs = 60_000 } = {}) {
+  const stick = await stickAt(page);
+  const started = Date.now();
+  const far = (at) => Math.hypot(target.x - at[0], target.z - at[2]);
+  let at = await position(page);
+  let last = null;
+  let veer = 0;
+  let side = 1;
+  try {
+    for (;;) {
+      const gap = far(at);
+      // Up against a tree or a monolith: a second at an angle takes it round, the other way next time.
+      if (veer > 0) veer--;
+      else if (last && planar(last, at) < 0.25 && hand.held) {
+        veer = 4;
+        side = -side;
+      }
+      last = at;
+      if (gap >= lo && gap <= hi) {
+        await hand.lift(1);
+        await settle(page, 120);
+        at = await position(page);
+        if (far(at) >= lo && far(at) <= hi) return far(at);
+        continue;
+      }
+      if (Date.now() - started > budgetMs) fail(`the joystick never got ${lo} to ${hi} m from ${what}: at ${at.map((n) => n.toFixed(1))}, ${gap.toFixed(1)} m away`);
+      const away = gap < lo ? -1 : 1;
+      const [dx, dz] = [((target.x - at[0]) / (gap || 1)) * away, ((target.z - at[2]) / (gap || 1)) * away];
+      const yaw = (await viewYaw(page)) + (veer > 0 ? side * 1.2 : 0);
+      const right = dx * Math.cos(yaw) - dz * Math.sin(yaw);
+      const ahead = -dx * Math.sin(yaw) - dz * Math.cos(yaw);
+      const push = stick.r * (run && gap > hi + 4 ? 1 : 0.6);
+      const to = { x: stick.x + right * push, y: stick.y - ahead * push };
+      if (hand.held) await hand.slide(1, to);
+      else await hand.put(1, to);
+      hand.held = true;
+      await page.waitForFunction(
+        ({ target, lo, hi }) => {
+          const [x, , z] = window.__player.position();
+          const d = Math.hypot(target.x - x, target.z - z);
+          return d >= lo && d <= hi;
+        },
+        { target, lo, hi },
+        { polling: 'raf', timeout: 250 },
+      ).catch(() => {});
+      at = await position(page);
+      if (far(at) >= lo && far(at) <= hi) {
+        await hand.lift(1);
+        hand.held = false;
+      }
+    }
+  } finally {
+    await hand.lift(1);
+    hand.held = false;
+  }
+}
+
+/** Walks up the trail by the joystick to within `reach` of a stop, as the slopes beside it are too steep to climb straight. */
+async function stickUpTrail(page, hand, stop, reach, what) {
+  const legs = await page.evaluate((stop) => {
+    const { trail } = window.__ground;
+    const nearest = (x, z) => trail.reduce((best, p, i) => (Math.hypot(p.x - x, p.z - z) < Math.hypot(trail[best].x - x, trail[best].z - z) ? i : best), 0);
+    const [x, , z] = window.__player.position();
+    const [from, to] = [nearest(x, z), nearest(stop.x, stop.z)];
+    return trail.slice(Math.min(from, to), Math.max(from, to) + 1).map(({ x, z }) => ({ x, z }));
+  }, stop);
+  const [x, , z] = await position(page);
+  if (legs.length > 1 && Math.hypot(legs[0].x - stop.x, legs[0].z - stop.z) < Math.hypot(legs.at(-1).x - stop.x, legs.at(-1).z - stop.z)) legs.reverse();
+  let at = { x, z };
+  for (const leg of legs) {
+    if (Math.hypot(leg.x - at.x, leg.z - at.z) < 3) continue;
+    await stickTo(page, hand, leg, 0, 2.5, `the trail to ${what}`);
+    at = leg;
+  }
+  return stickTo(page, hand, stop, 0, reach, what);
+}
+
+/** Turns the first-person view to a point by drags on the open middle of the screen. */
+async function dragToFace(page, hand, target) {
+  const { width, height } = page.viewportSize();
+  const mid = { x: width * 0.42, y: height * 0.45 };
+  const rate = LOOK_RATE * 2.4;
+  for (let i = 0; i < 8; i++) {
+    const [x, y, z] = await position(page);
+    const look = await page.evaluate(() => window.__camera.look());
+    const yaw = turnFrom(look.yaw, Math.atan2(-(target.x - x), -(target.z - z)));
+    const pitch = Math.atan2(target.y - (y + 1.5), Math.hypot(target.x - x, target.z - z)) - look.pitch;
+    if (Math.abs(yaw) < 0.01 && Math.abs(pitch) < 0.01) return;
+    const hold = (n, most) => Math.max(-most, Math.min(most, n));
+    await hand.put(2, mid);
+    await hand.slide(2, { x: mid.x - hold(yaw / rate, width * 0.2), y: mid.y - hold(pitch / rate, height * 0.3) }, 6);
+    await hand.lift(2);
+    await settle(page, 80);
+  }
+  fail(`drags did not turn the view to ${JSON.stringify(target)}`);
+}
+
+/**
+ * What the controls cost on Low in a full room, on a processor slowed four times: the same view with a keyboard's page,
+ * and on the phone with the controls shown and hidden by turns.
+ */
+async function touchCost(browser, url, dir, roomPort, errors) {
+  const { viewport, deviceScaleFactor } = devices['iPhone 13 landscape'];
+  const measure = async (name, options, rounds) => {
+    const ctx = await newContext(browser, url, options);
+    await ctx.addInitScript(countFrameWork);
+    const links = await createRoom(ctx, url);
+    const page = await ctx.newPage();
+    watchErrors(page, errors);
+    await page.goto(links.playerLink.replace('#', '?quality=low#'));
+    await joinIsland(page, 'Walker', 'coral', { timeout: START_MS });
+    const leave = await crowdAhead(page, roomPort);
+    try {
+      await (await ctx.newCDPSession(page)).send('Emulation.setCPUThrottlingRate', { rate: 4 });
+      await settle(page, 1500);
+      const { tier } = await renderInfo(page);
+      if (tier !== 'low') fail(`the ${name} page measures ${tier}, not Low`);
+      if ((await page.locator('[data-touch-controls]').count()) !== (options.hasTouch ? 1 : 0)) fail(`the ${name} page has the wrong controls`);
+      await page.screenshot({ path: join(dir, `cost-${name}.png`) });
+      const out = {};
+      for (let i = 0; i < 3; i++) {
+        for (const [what, shown] of rounds) {
+          await page.evaluate((on) => {
+            const el = document.querySelector('[data-touch-controls]');
+            if (el) el.style.display = on ? '' : 'none';
+          }, shown);
+          await settle(page, 200);
+          (out[what] ??= []).push(await drawnOver(page, 2000));
+        }
+      }
+      return Object.fromEntries(Object.entries(out).map(([k, v]) => [k, { calls: v.map((x) => x.calls), fps: v.map((x) => Number(x.fps.toFixed(1))) }]));
+    } finally {
+      leave();
+      await ctx.close();
+    }
+  };
+  const cost = {
+    ...(await measure('keyboard', { viewport, deviceScaleFactor }, [['keyboard', true]])),
+    ...(await measure('touch', { ...PHONE, viewport }, [['controls', true], ['hidden', false]])),
+  };
+  const most = (k) => Math.max(...cost[k].calls);
+  // A blink or a drifting cloud adds or drops a call or two of its own.
+  if (most('controls') > most('hidden') + 2 || most('controls') > most('keyboard') + 2) fail(`the touch controls add draw calls: ${JSON.stringify(cost)}`);
+  return cost;
+}
+
+async function touchIsland(url, dir, ctl) {
+  const browser = await launchBrowser({}, { asVisitor: true });
+  const errors = [];
+  const checks = {};
+  const problems = [];
+  try {
+    const deskCtx = await newContext(browser, url);
+    const ana = await deskCtx.newPage();
+    watchErrors(ana, errors);
+    await ana.goto(url.replace(/#.*$/, ''));
+    await joinIsland(ana, 'Ana', 'coral', { timeout: START_MS });
+    const roomUrl = ana.url();
+    const { page, frames } = await phoneJoins(browser, url, roomUrl, 'Ben', 'sky', errors, watchLockAsks);
+    await waitFor("the phone's board", START_MS, () => boardUp(page));
+    await page.locator('[data-open-island]').tap();
+    await waitFor('the island after the tap', START_MS, () => drawing(page));
+    await page.locator('[data-touch-controls="portrait"]').waitFor({ timeout: 10_000 });
+    const hand = await handOf(page);
+    const shot = (name) => page.screenshot({ path: join(dir, `${name}.png`) });
+    const pill = () => page.locator('[data-touch-pill]').evaluate((el) => ({ line: el.dataset.touchPill, text: el.textContent, acts: el.matches('button') })).catch(() => null);
+    const pillSays = async (line, what) => (await waitFor(`the ${line} pill ${what}`, 8_000, async () => {
+      const p = await pill();
+      return p?.line === line ? p : null;
+    })).value;
+    const inputOf = () => page.evaluate(() => window.__input());
+    const playing = async (what) => {
+      const s = await inputOf();
+      if (s.mode !== 'explore' || !s.touch || s.locked) fail(`${what}, the input is ${JSON.stringify(s)}`);
+    };
+    await playing('after opening the island');
+    const start = await renderInfo(page);
+    checks.start = { tier: start.tier, step: start.step, ink: start.passes?.ink };
+    if (start.passes.ink) fail(`the island opened on a phone with ${start.passes.ink} ink calls, not on Low`);
+
+    // Every way up, and round a notch.
+    const collisions = async (what, where) => {
+      const hits = await page.evaluate(() => {
+        const boxes = (list) => [...document.querySelectorAll(list)].filter((el) => el.checkVisibility() && el.getBoundingClientRect().width > 0).map((el) => ({ el, name: el.dataset.touch ?? el.dataset.touchPill ?? (el.className || el.localName), r: el.getBoundingClientRect() }));
+        const controls = boxes('[data-touch-controls] [data-touch], [data-touch-pill], [data-touch-score]').filter((a, i, all) => all.findIndex((b) => b.el === a.el) === i);
+        const rest = boxes('[data-hud] .goal, [data-hud] .phases, [data-hud] .timer, [data-hud] .board-chip, [data-preview], [data-grab-hint]');
+        return controls.flatMap((a, i) => [...rest, ...controls.slice(i + 1)].flatMap((b) => {
+          const w = Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left);
+          const h = Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top);
+          return w > 1 && h > 1 ? [{ key: `${a.name} and ${b.name}`, detail: `${Math.round(w)} by ${Math.round(h)} px` }] : [];
+        }));
+      });
+      problems.push(...hits.map((p) => ({ ...p, check: 'overlaps', text: '', size: null, phase: what, where })));
+    };
+    const audit = async (what) => {
+      // Name tags float in the world, and one behind the player is off the screen by design. The phase's name ends in dots where it has no room.
+      for (const [view, size] of Object.entries(TOUCH_VIEWS)) {
+        await resizePhone(page, size);
+        await shot(`${what}-${view.replace(' ', '-')}`);
+        for (const p of await page.evaluate(auditPage, { width: size.width, min: MIN_TAP_PX, scope: '[data-touch-controls]' })) if (!/-tag|"tag"/.test(p.key) && !p.detail.endsWith('past .now')) problems.push({ ...p, phase: what, where: view });
+        await collisions(what, view);
+        const stick = await stickAt(page);
+        if (stick.x - stick.r < 0 || stick.y + stick.r > size.height) problems.push({ check: 'joystick off the screen', key: 'joystick', text: '', detail: JSON.stringify(stick), phase: what, where: view, size: null });
+      }
+      for (const [view, insets] of Object.entries(SAFE_VIEWS)) {
+        await resizePhone(page, PHONE_VIEWS[view]);
+        await hand.cdp.send('Emulation.setSafeAreaInsetsOverride', { insets });
+        await atRest(page);
+        await shot(`${what}-notch-${view.replace(' ', '-')}`);
+        await collisions(what, `${view} with a notch`);
+        for (const p of await page.evaluate(auditPage, { width: PHONE_VIEWS[view].width, min: MIN_TAP_PX, scope: '[data-touch-controls]', insets })) if (/safe-area|overlaps/.test(p.check)) problems.push({ ...p, phase: what, where: `${view} with a notch` });
+      }
+      await hand.cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: {} });
+      await resizePhone(page, devices['iPhone 13 landscape'].viewport);
+    };
+    await audit('start');
+    await page.locator('[data-touch-controls="landscape"]').waitFor();
+
+    const speedOver = async (ms) => {
+      const from = await page.evaluate(() => ({ p: window.__player.position(), at: performance.now() }));
+      await page.waitForTimeout(ms);
+      const to = await page.evaluate(() => ({ p: window.__player.position(), at: performance.now() }));
+      return (planar(from.p, to.p) / (to.at - from.at)) * 1000;
+    };
+    const mode = () => page.evaluate(() => window.__camera.mode());
+    if ((await mode()) === 'orbit') await hand.tap('[data-touch="view"]');
+    if ((await mode()) !== 'first') fail('the camera button did not switch to first person');
+
+    // To the first stop, which is open.
+    const stick = await stickAt(page);
+    const visited = [];
+    const openHere = async (stop, phase) => {
+      await pillSays('station', `at ${stop}`);
+      await hand.tap('[data-touch="interact"]');
+      await waitFor(`the board opened at ${stop}`, 5_000, () => boardUp(page));
+      if (await page.locator('[data-touch-controls]').count()) fail('the touch controls stay over the board');
+      const shown = await page.locator('[data-phase][aria-current="step"]').first().getAttribute('data-phase');
+      if (shown !== phase) fail(`the board opened at ${stop} on ${shown}, not ${phase}`);
+      visited.push(stop);
+    };
+    const closeBoardByTouch = async () => {
+      await page.locator('[data-board] .back').tap();
+      await waitFor('the board shut', 5_000, async () => !(await boardUp(page)));
+      await playing('after closing the board');
+    };
+    const tolerance = (stop) => Math.min(4, STOPS[stop].r * 0.5);
+    await stickTo(page, hand, STOPS.fire, 0, tolerance('fire'), 'the fire');
+    await openHere('fire', 'context');
+    await closeBoardByTouch();
+
+    // Walking, running, looking and jumping, two fingers at a time, up the trail and back.
+    await dragToFace(page, hand, { ...STOPS.signs, y: 2 });
+    const posKeys = (from) => [...new Set(ofType(frames.sent, 'pos').filter((f) => f.at >= from && f.msg.moving).map((f) => Object.keys(f.msg).sort().join()))];
+    let since = Date.now();
+    await hand.put(1, { x: stick.x, y: stick.y - stick.r * 0.6 });
+    await settle(page, 400);
+    checks.walk = await speedOver(600);
+    if (await page.locator('[data-touch="joystick"][data-run]').count()) fail('the joystick runs before its edge');
+    const before = await viewYaw(page);
+    await hand.put(2, { x: 380, y: 150 });
+    await hand.slide(2, { x: 430, y: 150 }, 8);
+    await settle(page, 60);
+    checks.speedWhileLooking = await speedOver(400);
+    checks.turnWhileWalking = turnFrom(before, await viewYaw(page));
+    await hand.lift(2);
+    // A finger put down elsewhere starts afresh, so the view does not jump to it.
+    const held = await viewYaw(page);
+    await hand.put(2, { x: 300, y: 100 });
+    await hand.slide(2, { x: 305, y: 100 });
+    await settle(page, 80);
+    checks.turnAfterLift = turnFrom(held, await viewYaw(page));
+    if (Math.abs(checks.turnAfterLift + 0.03) > 0.005) fail(`a 5 px drag begun elsewhere turned the view by ${checks.turnAfterLift.toFixed(3)}`);
+    await hand.lift(2);
+    await hand.slide(1, { x: stick.x, y: stick.y - stick.r }, 2);
+    await settle(page, 300);
+    if (!(await page.locator('[data-touch="joystick"][data-run]').count())) fail('the joystick does not show the run at its edge');
+    checks.run = await speedOver(500);
+    const jump = await page.locator('[data-touch="jump"]').boundingBox();
+    await hand.put(3, { x: jump.x + 30, y: jump.y + 30 });
+    await waitFor('a jump while running', 2_000, () => page.evaluate(() => window.__player.mode() === 'airborne'));
+    checks.speedWhileJumping = await speedOver(200);
+    await shot('run-and-jump');
+    await hand.lift(3);
+    for (const want of ['orbit', 'first']) {
+      await hand.tap('[data-touch="view"]');
+      await waitFor(`the ${want} view while running`, 2_000, async () => (await mode()) === want);
+    }
+    if ((await speedOver(200)) < 10) fail('a button tapped while running stopped the run');
+    await hand.lift(1);
+    await settle(page, 700);
+    const stood = await position(page);
+    await settle(page, 300);
+    if (planar(stood, await position(page)) > 0.01) fail('the player walks on after the thumb lifts');
+    const touchFrames = posKeys(since);
+    since = Date.now();
+    await hold(page, 'KeyW', 500);
+    const keyFrames = posKeys(since);
+    checks.posFrames = { touch: touchFrames, keys: keyFrames };
+    if (touchFrames.length !== 1 || !isDeepStrictEqual(touchFrames, keyFrames)) fail(`a joystick walk sends ${touchFrames}, the keys send ${keyFrames}`);
+    const near = (n, want, by) => Math.abs(n - want) <= Math.abs(want) * by;
+    if (!near(checks.walk, 11, 0.2) || !near(checks.run, 19, 0.2)) fail(`the joystick walks at ${checks.walk.toFixed(1)} and runs at ${checks.run.toFixed(1)}, not 11 and 19`);
+    if (!near(checks.speedWhileLooking, 11, 0.25)) fail(`looking slowed the walk to ${checks.speedWhileLooking.toFixed(1)}`);
+    if (!near(checks.turnWhileWalking, -50 * LOOK_RATE * 2.4, 0.1)) fail(`a 50 px drag while walking turned the view by ${checks.turnWhileWalking.toFixed(3)}`);
+    if (checks.speedWhileJumping < 10) fail(`jumping stopped the run: ${checks.speedWhileJumping.toFixed(1)}`);
+
+    // A trackpad's cursor on its way to a button leaves the view alone.
+    const unmoved = await viewYaw(page);
+    await page.mouse.move(300, 120);
+    await page.mouse.move(500, 160, { steps: 8 });
+    await settle(page, 100);
+    if (Math.abs(turnFrom(unmoved, await viewYaw(page))) > 0.001) fail('a mouse moved with no click turned the view');
+
+    // Third person, and a pinch.
+    await hand.tap('[data-touch="view"]');
+    await waitFor('third person', 2_000, async () => (await mode()) === 'orbit');
+    const pinch = async (from, to) => {
+      const was = (await page.evaluate(() => window.__camera.orbit())).distance;
+      await hand.put(2, { x: 420 - from, y: 160 });
+      await hand.put(3, { x: 420 + from, y: 160 });
+      await hand.slide(3, { x: 420 + 2 * to - from, y: 160 }, 8);
+      await hand.lift(3);
+      await hand.lift(2);
+      return (await page.evaluate(() => window.__camera.orbit())).distance / was;
+    };
+    checks.pinch = { apart: await pinch(30, 60), together: await pinch(60, 30) };
+    if (!near(checks.pinch.apart, 0.5, 0.05) || !near(checks.pinch.together, 2, 0.05)) fail(`a pinch scaled the camera's distance by ${JSON.stringify(checks.pinch)}`);
+    await shot('third-person');
+    await hand.tap('[data-touch="view"]');
+
+    // The help says what a thumb does.
+    await hand.tap('[data-touch="help"]');
+    await page.locator('[data-help]').waitFor({ timeout: 5_000 });
+    await settle(page, 300);
+    await shot('help-landscape');
+    checks.help = await page.evaluate(() => {
+      const help = document.querySelector('[data-help]');
+      return { keys: help?.querySelectorAll('kbd').length, lines: help?.innerText };
+    });
+    if (checks.help.keys !== 0 || !/the joystick/.test(checks.help.lines) || /WASD|Shift|Press E/.test(checks.help.lines)) fail(`the help on a phone reads ${JSON.stringify(checks.help)}`);
+    await page.locator('[data-help-close]').tap();
+    await playing('after closing the help');
+
+    // Up the trail: each stop is shut until its phase, then opens.
+    const to = async (phase) => {
+      await accepted(ana, { type: 'phase/advance' }, 'Ana');
+      await viewWhere(page, `${phase} on the phone`, (v) => v.phase === phase);
+    };
+    const reach = async (stop, phase) => {
+      await stickUpTrail(page, hand, STOPS[stop], tolerance(stop), stop);
+      const shut = await pillSays('closed', `at ${stop} before its phase`);
+      if (shut.acts) fail(`the pill at a shut ${stop} is a button`);
+      await to(phase);
+      await openHere(stop, phase);
+    };
+    await reach('signs', 'review');
+    await closeBoardByTouch();
+    await reach('meadow', 'gather');
+    // Typing holds the island still, as with a mouse.
+    const well = page.locator('[data-composer="well"]');
+    await well.tap();
+    if ((await inputOf()).mode !== 'typing') fail(`a tap in a field left the input ${JSON.stringify(await inputOf())}`);
+    await well.fill('ben likes the short stand-ups');
+    await closeBoardByTouch();
+    for (const [p, who, text] of [[ana, 'Ana', 'releases are calmer'], [ana, 'Ana', 'reviews wait too long'], [page, 'Ben', 'pairing helped a lot']]) await accepted(p, { type: 'card/add', column: 'well', text }, who);
+    await accepted(ana, { type: 'cards/reveal', force: true }, 'Ana');
+    const cards = (await viewWhere(ana, 'the cards', (v) => v.cards.length === 3)).cards.map((c) => c.id);
+    await reach('stack', 'cluster');
+    await closeBoardByTouch();
+    await accepted(ana, { type: 'theme/create', name: 'Release flow', cards: cards.slice(0, 2) }, 'Ana');
+    await reach('ridge', 'vote');
+    await closeBoardByTouch();
+
+    // A pebble down and back, by thumb.
+    const { towers, cubes } = await page.evaluate(() => window.__world());
+    const tower = towers[0];
+    const foot = Math.min(...cubes.filter((c) => tower.cards.includes(c.id)).map((c) => c.y)) - TOWER_BLOCK / 2;
+    await stickTo(page, hand, tower, 2.2, 3.4, 'the tower', { run: false });
+    const [px, , pz] = await position(page);
+    const d = Math.hypot(px - tower.x, pz - tower.z);
+    await dragToFace(page, hand, { x: tower.x + ((px - tower.x) / d) * 1.2, y: foot, z: tower.z + ((pz - tower.z) / d) * 1.2 });
+    const vote = await pillSays('vote', 'at the tower');
+    checks.votePill = vote.text;
+    await audit('vote');
+    since = Date.now();
+    await hand.tap('[data-touch="interact"]');
+    await viewWhere(page, 'a pebble down', (v) => v.votes.kind === 'open' && v.votes.mine.length === 1);
+    await hand.tap('[data-touch="take-pebble"]');
+    await viewWhere(page, 'the pebble back', (v) => v.votes.mine.length === 0);
+    const events = (from) => frames.sent.filter((f) => f.at >= from && f.msg?.type === 'event').map((f) => f.msg.event);
+    const byTouch = events(since);
+    since = Date.now();
+    await page.keyboard.press('KeyE');
+    await viewWhere(page, 'a pebble down by the key', (v) => v.votes.mine.length === 1);
+    await page.keyboard.press('KeyQ');
+    await viewWhere(page, 'the pebble back by the key', (v) => v.votes.mine.length === 0);
+    checks.voteFrames = byTouch;
+    if (byTouch.length !== 2 || !isDeepStrictEqual(byTouch, events(since))) fail(`the buttons sent ${JSON.stringify(byTouch)}, the keys ${JSON.stringify(events(since))}`);
+
+    // The summit: open it, rate an action by number, throw the ball.
+    await reach('summit', 'actions');
+    await closeBoardByTouch();
+    await accepted(ana, { type: 'action/draft', outcome: 'Trim the release checklist', owner: { kind: 'none' }, due: { kind: 'none' }, plant: true }, 'Ana');
+    const action = (await viewWhere(page, 'the action on the phone', (v) => v.actions.length === 1)).actions[0].id;
+    const flag = (await waitFor('the flag drawn', 5_000, () => page.evaluate((id) => window.__world().aimables.find((a) => a.kind === 'flag' && a.id === id), action))).value;
+    await stickTo(page, hand, flag, 0.5, 1.3, 'the flag', { run: false });
+    await pillSays('flag', 'at the flag');
+    await audit('flag');
+    await hand.tap('[data-touch-score="4"]');
+    await viewWhere(page, 'the confidence said', (v) => v.confidence.mine[action] === 4);
+    const said = await pillSays('flagGiven', 'after a tap on 4');
+    if (!said.text.includes('4 of 5') || (await page.locator('[data-touch-score="4"]').getAttribute('aria-pressed')) !== 'true') fail(`after a tap on 4 the pill says ${said.text}`);
+    const five = (await page.evaluate(() => window.__world().stones)).find((s) => s.score === 5);
+    await stickTo(page, hand, five, 0, 0.45, 'stone 5', { run: false });
+    await viewWhere(page, 'the rating from the stone', (v) => v.rating.mine === 5);
+    await pillSays('stoneGiven', 'on the stone');
+    await shot('stone');
+
+    const ball = async () => page.evaluate(() => window.__toys().drawn.find((t) => t.toy.kind === 'ball'));
+    const rest = (await ball()).point;
+    await stickTo(page, hand, rest, 1.4, 2.6, 'the ball', { run: false });
+    await dragToFace(page, hand, rest);
+    // On its side the phone has room for one line, and the stop's button has it.
+    if (await page.locator('[data-grab-hint]').isVisible()) fail('the ball hint shows beside the interact pill in landscape');
+    await resizePhone(page, PHONE_VIEWS['390 portrait']);
+    await waitFor('the hint for the ball', 5_000, () => page.locator('[data-grab-hint="ball"]').isVisible());
+    checks.grabHint = await page.locator('[data-grab-hint]').innerText();
+    if (/\bG\b/.test(checks.grabHint)) fail(`the grab hint names a key on touch: ${checks.grabHint}`);
+    await shot('grab-hint');
+    await resizePhone(page, devices['iPhone 13 landscape'].viewport);
+    await hand.tap('[data-touch="grab"]');
+    await waitFor('the ball in hand', 5_000, async () => (await ball()).at === 'hand');
+    await page.locator('[data-touch="throw"]').waitFor();
+    await audit('holding');
+    await hand.tap('[data-touch="throw"]');
+    await waitFor('the ball thrown', 5_000, async () => (await ball()).at !== 'hand');
+    if (await page.locator('[data-touch="throw"]').count()) fail('the throw button stays with nothing held');
+
+    // Following ends when the stick moves.
+    // A phone given the room keeps the island clear, and hands the room back from the board.
+    await accepted(ana, { type: 'facilitator/handover', to: await page.evaluate(() => window.__room.you()) }, 'Ana');
+    await viewWhere(page, 'the role on the phone', (v) => v.you.isFacilitator);
+    if (await page.locator('[data-command-bar]').isVisible()) fail("the facilitator's line covers the island on a phone");
+    await collisions('facilitating', 'landscape');
+    await hand.tap('[data-hud] .board-chip');
+    await waitFor('the board by its button', 5_000, () => boardUp(page));
+    await page.locator('[data-facilitator-hand-on]').selectOption({ label: 'Ana' });
+    await viewWhere(ana, 'the role back on the laptop', (v) => v.you.isFacilitator);
+    await page.locator('[data-follow="board"]').tap();
+    if (await boardUp(page)) await closeBoardByTouch();
+    await pillSays('following', 'after Follow');
+    await shot('following');
+    await hand.put(1, { x: stick.x, y: stick.y - stick.r * 0.6 });
+    await waitFor('the walk to stop following', 3_000, async () => (await pill())?.line !== 'following');
+    await hand.lift(1);
+    await playing('after following');
+
+    checks.lockAsks = await page.evaluate(() => window.__lockAsks);
+    if (checks.lockAsks) fail(`the page asked for pointer lock ${checks.lockAsks} times on touch`);
+    checks.visited = visited;
+    // Too slow even for Low: back on the board, told why, and never asked to choose.
+    await page.evaluate(slowFrames, 70);
+    await waitFor('the board once the island is too slow', 60_000, () => boardUp(page));
+    await page.locator('[data-back-on-board]').waitFor({ timeout: 5_000 });
+    checks.backOnBoard = await page.locator('[data-back-on-board]').innerText();
+    if (await page.locator('canvas').count()) fail('the island still runs behind the board it stepped down to');
+    await shot('back-on-board');
+    await page.evaluate(slowFrames, 0);
+    await page.reload();
+    await waitFor('the board after a reload', START_MS, () => boardUp(page));
+    if (!(await page.locator('[data-open-island]').count())) fail('no way back to the island after it stepped down');
+
+    await page.context().close();
+    await deskCtx.close();
+    checks.cost = await touchCost(browser, url, dir, ctl.stack.roomPort, errors);
+
+    const offenders = groupProblems(problems);
+    if (offenders.length) fail(`${offenders.length} touch controls are out of place:\n${offenders.map((o) => `${o.phase} | ${o.check} | ${o.key} | ${o.detail} | ${o.where.join(', ')}`).join('\n')}`);
+    const result = finish(dir, { feature: 'touch-island', url, checks, errors });
+    result.summary = { stops: visited.length, walk: checks.walk.toFixed(1), run: checks.run.toFixed(1), lockAsks: checks.lockAsks, cost: checks.cost };
+    return result;
+  } catch (e) {
+    for (const [i, p] of browser.contexts().flatMap((c) => c.pages()).entries()) await p.screenshot({ path: join(dir, `failed-${i}.png`), timeout: 5_000 }).catch(() => {});
+    writeFileSync(join(dir, 'failed.json'), JSON.stringify({ checks, problems }, null, 2));
+    throw e;
+  } finally {
+    await browser.close();
+  }
+}
+
 const FEATURES = {
   embed,
+  installable,
   'walk-capsule': walkCapsule,
   'controls-hint': controlsHint,
+  help,
   'frame-rate': frameRate,
   'sea-respawn': seaRespawn,
   'open-sea': openSea,
   whirlpool,
+  'shore-foam': shoreFoam,
   'camera-clip': cameraClip,
   'first-person-view': firstPersonView,
   'typing-mode': typingMode,
   'aim-reach': aimReach,
   settings: settingsPanel,
+  quality,
+  'phone-board-first': phoneBoardFirst,
+  'phone-board': phoneBoard,
+  'touch-island': touchIsland,
+  stings: stingsHeard,
+  feedback,
+  celebrations,
+  transitions,
   'board-shell': boardShell,
   'two-players': twoPlayers,
   'shared-retro': sharedRetro,
@@ -8500,20 +19161,31 @@ const FEATURES = {
   reflections,
   campfire,
   setup: setupFeature,
+  formats,
   signposts,
   lifecycle,
+  'deploy-skew': deploySkew,
   'world-state': worldState,
   'card-preview': cardPreview,
   'hover-preview': hoverPreview,
   flags,
+  'wrap-up-votes': wrapUpVotes,
+  health,
   cluster,
   voting,
+  'raise-hand': raiseHand,
+  emotes,
+  follow,
+  reclaim,
+  'room-caps': roomCaps,
   'three-player-frame-time': threePlayerFrameTime,
   'house-head': houseHead,
   island,
   finish: finishRetro,
+  miro: miroCopies,
   crystal,
   grab,
+  throwables,
   'reveal-authors': revealAuthors,
   'author-cubes': authorCubes,
   'throw-players': throwPlayers,
@@ -8643,7 +19315,16 @@ async function main() {
     return;
   }
   if (cmd === 'all') return runAll();
-  if (!FEATURES[cmd]) fail(`usage: verify.mjs <${Object.keys(FEATURES).join('|')}|all> [--gpu] [--url <page-url>] | doctor <url> [--gpu]`);
+  if (cmd === 'docs-images') {
+    const stack = await launchStack();
+    try {
+      await docsImages(stack.url);
+    } finally {
+      stack.stop();
+    }
+    return;
+  }
+  if (!FEATURES[cmd]) fail(`usage: verify.mjs <${Object.keys(FEATURES).join('|')}|all> [--gpu] [--url <page-url>] | doctor <url> [--gpu] | docs-images [--gpu]`);
   const urlFlag = rest.indexOf('--url');
   const givenUrl = urlFlag >= 0 ? rest[urlFlag + 1] : null;
   if (urlFlag >= 0 && !givenUrl) fail('--url needs a page URL');

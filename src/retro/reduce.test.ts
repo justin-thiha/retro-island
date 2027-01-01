@@ -19,6 +19,8 @@ import {
   testCtx,
   SAMPLE,
   PLAYER_TYPES,
+  ownedBy,
+  dueOn,
 } from './testkit';
 import {
   OPEN_PHASES,
@@ -26,7 +28,9 @@ import {
   type CardId,
   type DraftId,
   type PlayerEventType,
+  type ActionPatch,
   type PlayerId,
+  type RetroEvent,
   type RetroState,
   type ThemeId,
 } from './types';
@@ -44,6 +48,7 @@ const BRIEF_FACILITATOR_ONLY = [
   'topic/start',
   'topic/extend',
   'topic/end',
+  'topic/note',
   'facilitator/handover',
   'next/set',
   'next/spin',
@@ -56,6 +61,12 @@ const BRIEF_FACILITATOR_ONLY = [
   'retro/finish',
   'agenda/set',
   'rules/set',
+  'format/set',
+  'confidence/close',
+  'rating/close',
+  'nudge/dismiss',
+  'health/set',
+  'health/close',
 ].sort();
 
 /** The state's data, minus the fields a phase change is meant to touch. */
@@ -103,7 +114,6 @@ describe('gates', () => {
         'crystal/place',
         'facilitator/handover',
         'phase/advance',
-        'phase/back',
         'player/remove',
         'room/icebreaker',
         'room/purpose',
@@ -131,7 +141,11 @@ describe('gates', () => {
       'clarify/ping': 'cluster vote',
       'mood/log': 'context',
       'moods/close': 'context',
+      'health/set': 'context',
+      'health/score': 'context',
+      'health/close': 'context',
       'previous/set': 'context review',
+      'format/set': 'context review',
       'rules/set': 'context review gather cluster',
       'previous/mark': 'review',
       'vote/cast': 'vote',
@@ -140,14 +154,23 @@ describe('gates', () => {
       'topic/start': 'vote',
       'topic/extend': 'vote',
       'topic/end': 'vote',
+      'topic/note': 'vote',
+      'hand/raise': 'vote',
+      'hand/lower': 'vote',
       'action/draft': 'actions',
       'action/edit': 'actions',
       'action/plant': 'actions',
       'action/remove': 'actions',
+      'confidence/vote': 'actions',
+      'confidence/close': 'actions',
+      'rating/give': 'actions',
+      'rating/close': 'actions',
+      'nudge/dismiss': 'actions',
       'next/set': 'actions',
       'next/spin': 'actions',
       'retro/finish': 'actions',
       'room/close': PHASES.join(' '),
+      'phase/back': PHASES.join(' '),
     });
   });
 
@@ -259,10 +282,38 @@ describe('phases', () => {
     expect(outcome(attempt(s, ctx, as(B), { type: 'mood/log', mood: 2 }))).toBe('moods-closed');
   });
 
-  test('a phase change resets the timer to that phase default, idle', () => {
+  const by = (type: 'phase/back' | 'phase/advance' | 'timer/pause' | 'timer/resume') => [as(F), { type }] as const;
+
+  test('advancing starts the next phase timer', () => {
     const ctx = testCtx();
+    ctx.now = 5_000;
     const s = goTo(room(ctx), ctx, 'vote');
-    expect(s.timer).toEqual({ kind: 'idle', durationMs: 20 * 60_000 });
+    expect(s.timer).toEqual({ kind: 'running', durationMs: 20 * 60_000, endsAt: 5_000 + 20 * 60_000 });
+  });
+
+  test('a running phase timer takes up where it was left after back and return', () => {
+    const ctx = testCtx();
+    const gather = goTo(room(ctx), ctx, 'gather');
+    ctx.now += 120_000;
+    const away = play(gather, ctx, by('phase/back'));
+    ctx.now += 900_000;
+    expect(play(away, ctx, by('phase/advance')).timer).toEqual({ kind: 'running', durationMs: 600_000, endsAt: ctx.now + 480_000 });
+  });
+
+  test('a paused phase timer is still paused, at the same place, after back and return', () => {
+    const ctx = testCtx();
+    const gather = goTo(room(ctx), ctx, 'gather');
+    ctx.now += 120_000;
+    const paused = play(gather, ctx, by('timer/pause'));
+    const away = play(paused, ctx, by('phase/back'));
+    ctx.now += 60_000;
+    expect(play(away, ctx, by('phase/advance')).timer).toEqual({ kind: 'paused', durationMs: 600_000, remainingMs: 480_000 });
+  });
+
+  test('back leaves an unstarted timer unstarted, and advancing from it changes only the next one', () => {
+    const ctx = testCtx();
+    const s = play(room(ctx), ctx, [as(F), { type: 'timer/set', durationMs: 90_000 }], by('phase/advance'), by('phase/back'));
+    expect(s.timer).toEqual({ kind: 'idle', durationMs: 90_000 });
   });
 });
 
@@ -281,6 +332,27 @@ describe('timer', () => {
     ctx.now = 100_000;
     s = play(s, ctx, [as(F), { type: 'timer/resume' }]);
     expect(s.timer).toEqual({ kind: 'running', durationMs: 65_000, endsAt: 145_000 });
+  });
+
+  test('set keeps a running timer running for the new length, and leaves an idle or paused one unstarted', () => {
+    const ctx = testCtx();
+    const set = [as(F), { type: 'timer/set', durationMs: 60_000 }] as const;
+    const idle = play(room(ctx), ctx, set);
+    expect(idle.timer).toEqual({ kind: 'idle', durationMs: 60_000 });
+    const running = play(idle, ctx, [as(F), { type: 'timer/resume' }]);
+    ctx.now = 30_000;
+    const reset = play(running, ctx, set);
+    expect(reset.timer).toEqual({ kind: 'running', durationMs: 60_000, endsAt: 90_000 });
+    expect(play(reset, ctx, [as(F), { type: 'timer/pause' }], set).timer).toEqual({ kind: 'idle', durationMs: 60_000 });
+  });
+
+  test('a timer paused past its end keeps how far over it is, and extend takes that back first', () => {
+    const ctx = testCtx();
+    const running = play(room(ctx), ctx, [as(F), { type: 'timer/set', durationMs: 60_000 }], [as(F), { type: 'timer/resume' }]);
+    ctx.now += 90_000;
+    const paused = play(running, ctx, [as(F), { type: 'timer/pause' }]);
+    expect(paused.timer).toEqual({ kind: 'paused', durationMs: 60_000, remainingMs: -30_000 });
+    expect(play(paused, ctx, [as(F), { type: 'timer/extend', ms: 60_000 }]).timer).toEqual({ kind: 'paused', durationMs: 120_000, remainingMs: 30_000 });
   });
 
   test('a zero or fractional duration is rejected', () => {
@@ -589,7 +661,7 @@ describe('clustering', () => {
     }
   });
 
-  test('merge remaps pebbles and discussion onto the target (the topic ended with the vote phase)', () => {
+  test('merge remaps pebbles and discussion and a running topic onto the target', () => {
     const ctx = testCtx();
     const { s: c, t1, t2 } = clustered(ctx);
     let s = play(
@@ -606,7 +678,29 @@ describe('clustering', () => {
     const r = play(s, ctx, [as(C), { type: 'theme/merge', from: t2, into: t1 }]);
     expect(r.votes).toEqual({ [A]: [t1, t1], [B]: [t1] });
     expect(r.discussed).toEqual([t1]);
-    expect(r.topic).toBeNull();
+    expect(r.topic).toEqual({ ...s.topic, theme: t1 });
+  });
+
+  test('merge joins the topic notes, the target first, and cuts them at the limit between characters', () => {
+    const ctx = testCtx();
+    const { s: c, t1, t2 } = clustered(ctx);
+    const merged = (...notes: (readonly [ThemeId, string])[]) => {
+      const s = play(
+        goTo(c, ctx, 'vote'),
+        ctx,
+        [as(F), { type: 'voting/close' }],
+        [as(F), { type: 'topic/start', theme: t1 }],
+        [as(F), { type: 'topic/start', theme: t2 }],
+        ...notes.map(([theme, text]) => [as(F), { type: 'topic/note', theme, text }] as const),
+      );
+      return play(goTo(s, ctx, 'cluster'), ctx, [as(C), { type: 'theme/merge', from: t2, into: t1 }]).topicNotes;
+    };
+    expect(merged([t2, 'second'], [t1, 'first'])).toEqual({ [t1]: 'first\nsecond' });
+    expect(merged([t2, 'second'])).toEqual({ [t1]: 'second' });
+    expect(merged([t1, 'first'])).toEqual({ [t1]: 'first' });
+    expect(merged()).toEqual({});
+    expect(merged([t1, 'x'.repeat(278)], [t2, '😀😀😀'])).toEqual({ [t1]: `${'x'.repeat(278)}\n😀` });
+    expect(merged([t1, 'x'.repeat(279)], [t2, 'y'])).toEqual({ [t1]: 'x'.repeat(279) });
   });
 
   test('restarting a theme lists it as discussed once', () => {
@@ -627,7 +721,7 @@ describe('clustering', () => {
     expect(r.topic?.theme).toBe(t1);
   });
 
-  test('pruning drops pebbles, discussion and the topic that named the removed theme', () => {
+  test('pruning drops pebbles, discussion, the note and the topic that named the removed theme', () => {
     const ctx = testCtx();
     const { s: c, card, t1, t2 } = clustered(ctx);
     let s = play(
@@ -639,6 +733,8 @@ describe('clustering', () => {
       [as(F), { type: 'voting/close' }],
       [as(F), { type: 'topic/start', theme: t2 }],
       [as(F), { type: 'topic/start', theme: t1 }],
+      [as(F), { type: 'topic/note', theme: t1, text: 'goes with its theme' }],
+      [as(F), { type: 'topic/note', theme: t2, text: 'stays' }],
     );
     s = goTo(s, ctx, 'cluster');
     const r = play(
@@ -650,6 +746,7 @@ describe('clustering', () => {
     expect(r.themes.map((t) => t.id)).toEqual([t2]);
     expect(r.votes).toEqual({ [A]: [t2, t2] });
     expect(r.discussed).toEqual([t2]);
+    expect(r.topicNotes).toEqual({ [t2]: 'stays' });
     expect(r.topic).toBeNull();
   });
 
@@ -745,19 +842,21 @@ describe('voting', () => {
     expect(s.discussed).toEqual([t1]);
   });
 
-  test('a theme off the agenda cannot be started', () => {
+  test('a theme with no votes waits for the close, then can be started', () => {
     const { ctx, s: v, t1, t2 } = voting();
-    const s = play(v, ctx, [as(A), { type: 'vote/cast', theme: t1 }], [as(F), { type: 'voting/close' }]);
-    expect(outcome(attempt(s, ctx, as(F), { type: 'topic/start', theme: t2 }))).toBe('not-on-agenda');
-    expect(outcome(attempt(s, ctx, as(F), { type: 'topic/start', theme: t1 }))).toBe('ok');
+    const open = play(v, ctx, [as(A), { type: 'vote/cast', theme: t1 }]);
+    const start = [as(F), { type: 'topic/start', theme: t2 }] as const;
+    expect(outcome(attempt(open, ctx, ...start))).toBe('voting-open');
+    const s = play(open, ctx, [as(F), { type: 'voting/close' }], start);
+    expect(s.topic?.theme).toBe(t2);
   });
 
-  test('when a tie forces a pick, the facilitator starts exactly the free slots of tied themes', () => {
+  test('when a tie forces a pick, the facilitator can start more tied themes than there are slots', () => {
     const { ctx, s: v } = voting();
     const x = ['x1', 'x2', 'x3', 'x4', 'x5', 'x6'] as ThemeId[];
     const [x1, x2, x3, x4, x5, x6] = x as [ThemeId, ThemeId, ThemeId, ThemeId, ThemeId, ThemeId];
     const cast = (who: PlayerId, theme: ThemeId) => [as(who), { type: 'vote/cast', theme }] as const;
-    let s = play(
+    const s = play(
       { ...v, themes: x.map((id) => ({ id, name: id })) },
       ctx,
       cast(A, x1), cast(A, x1), cast(A, x1),
@@ -767,12 +866,163 @@ describe('voting', () => {
       [as(F), { type: 'topic/start', theme: x1 }],
       [as(F), { type: 'topic/start', theme: x2 }],
       [as(F), { type: 'topic/start', theme: x5 }],
+      [as(F), { type: 'topic/start', theme: x3 }],
+      [as(F), { type: 'topic/end' }],
+      [as(F), { type: 'topic/start', theme: x4 }],
     );
-    expect(outcome(attempt(s, ctx, as(F), { type: 'topic/start', theme: x3 }))).toBe('not-on-agenda');
-    s = play(s, ctx, [as(F), { type: 'topic/end' }]);
-    expect(outcome(attempt(s, ctx, as(F), { type: 'topic/start', theme: x4 }))).toBe('not-on-agenda');
-    expect(outcome(attempt(s, ctx, as(F), { type: 'topic/start', theme: x5 }))).toBe('ok');
-    expect(outcome(attempt(s, ctx, as(F), { type: 'topic/start', theme: x1 }))).toBe('ok');
+    expect(s.discussed).toEqual([x1, x2, x5, x3]);
+    expect(s.topic?.theme).toBe(x4);
+  });
+});
+
+describe('topic notes', () => {
+  /** Vote phase, voting closed, t1 running and t2 never discussed. */
+  const discussing = () => {
+    const ctx = testCtx();
+    const { s: c, t1, t2 } = clustered(ctx);
+    const s = play(goTo(c, ctx, 'vote'), ctx, [as(F), { type: 'voting/close' }], [as(F), { type: 'topic/start', theme: t1 }]);
+    const note = (theme: ThemeId, text: string) => [as(F), { type: 'topic/note', theme, text }] as const;
+    return { ctx, s, t1, t2, note };
+  };
+
+  test('the facilitator writes the running topic, trimmed, replaces it, and an empty text deletes it', () => {
+    const { ctx, s, t1, note } = discussing();
+    const first = play(s, ctx, note(t1, '  Split the job\nand time it \n'));
+    expect(first.topicNotes).toEqual({ [t1]: 'Split the job\nand time it' });
+    expect(play(first, ctx, note(t1, 'Try it for a week')).topicNotes).toEqual({ [t1]: 'Try it for a week' });
+    expect(play(first, ctx, note(t1, ' \n ')).topicNotes).toEqual({});
+    expect(play(s, ctx, note(t1, '')).topicNotes).toEqual({});
+  });
+
+  test('nobody else can write one', () => {
+    const { ctx, s, t1 } = discussing();
+    expect(outcome(attempt(s, ctx, as(A), { type: 'topic/note', theme: t1, text: 'mine' }))).toBe('not-facilitator');
+  });
+
+  test('it holds 280 characters, counted as people count them', () => {
+    const { ctx, s, t1, note } = discussing();
+    expect(play(s, ctx, note(t1, '😀'.repeat(280))).topicNotes[t1]).toBe('😀'.repeat(280));
+    expect(outcome(attempt(s, ctx, ...note(t1, 'x'.repeat(281))))).toBe('invalid-text');
+  });
+
+  test('a theme never discussed is refused, and so is one that does not exist', () => {
+    const { ctx, s, t2, note } = discussing();
+    expect(outcome(attempt(s, ctx, ...note(t2, 'early')))).toBe('no-topic');
+    expect(outcome(attempt(s, ctx, ...note('id-9999' as ThemeId, 'x')))).toBe('no-topic');
+  });
+
+  test('it outlives its topic, can still be changed then, and stays through back, return and finish', () => {
+    const { ctx, s, t1, note } = discussing();
+    let r = play(s, ctx, note(t1, 'during'), [as(F), { type: 'topic/end' }]);
+    expect(r.topicNotes).toEqual({ [t1]: 'during' });
+    r = play(r, ctx, note(t1, 'after'), [as(F), { type: 'phase/back' }]);
+    expect(r.topicNotes).toEqual({ [t1]: 'after' });
+    r = goTo(r, ctx, 'done');
+    expect(r.topicNotes).toEqual({ [t1]: 'after' });
+  });
+});
+
+describe('raise hand', () => {
+  /** Vote phase, voting closed, with a topic running. */
+  const discussing = () => {
+    const ctx = testCtx();
+    const { s: c, t1, t2 } = clustered(ctx);
+    const s = play(
+      goTo(c, ctx, 'vote'),
+      ctx,
+      [as(A), { type: 'vote/cast', theme: t1 }],
+      [as(A), { type: 'vote/cast', theme: t2 }],
+      [as(F), { type: 'voting/close' }],
+      [as(F), { type: 'topic/start', theme: t1 }],
+    );
+    return { ctx, s, t1, t2 };
+  };
+  const raise = (who: PlayerId) => [as(who), { type: 'hand/raise' }] as const;
+  const lower = (who: PlayerId, player: PlayerId) => [as(who), { type: 'hand/lower', player }] as const;
+
+  test('hands queue in the order raised, and a repeat raise changes nothing', () => {
+    const { ctx, s: d } = discussing();
+    const s = play(d, ctx, raise(B), raise(C), raise(A));
+    expect(s.hands).toEqual([B, C, A]);
+    const again = attempt(s, ctx, ...raise(B));
+    expect(again.ok && again.value).toBe(s);
+  });
+
+  test('the raise names nobody: it is always the sender who goes in the queue', () => {
+    const { ctx, s: d } = discussing();
+    // A client cannot smuggle a player field through the type, and the rule never reads one.
+    const sneaky = { type: 'hand/raise', player: C } as unknown as RetroEvent;
+    expect(play(d, ctx, [as(B), sneaky]).hands).toEqual([B]);
+  });
+
+  test('a player lowers their own hand; the rest keep their places', () => {
+    const { ctx, s: d } = discussing();
+    const s = play(d, ctx, raise(B), raise(C), raise(A), lower(C, C));
+    expect(s.hands).toEqual([B, A]);
+  });
+
+  test('the facilitator lowers anyone, and lowering a hand that is down changes nothing', () => {
+    const { ctx, s: d } = discussing();
+    const s = play(d, ctx, raise(B), raise(C), lower(F, C));
+    expect(s.hands).toEqual([B]);
+    const again = attempt(s, ctx, ...lower(F, C));
+    expect(again.ok && again.value).toBe(s);
+  });
+
+  test('the room clears every hand at once, and only the room may', () => {
+    const { ctx, s: d } = discussing();
+    const s = play(d, ctx, raise(B), raise(C), [ROOM, { type: 'hands/clear' }]);
+    expect(s.hands).toEqual([]);
+    const empty = attempt(s, ctx, ROOM, { type: 'hands/clear' });
+    expect(empty.ok && empty.value).toBe(s);
+    expect(outcome(attempt(play(d, ctx, raise(B)), ctx, as(F), { type: 'hands/clear' } as unknown as RetroEvent))).toBe('wrong-actor');
+  });
+
+  test("a player cannot lower someone else's hand", () => {
+    const { ctx, s: d } = discussing();
+    const s = play(d, ctx, raise(B), raise(C));
+    expect(outcome(attempt(s, ctx, ...lower(B, C)))).toBe('not-facilitator');
+    expect(s.hands).toEqual([B, C]);
+  });
+
+  test('leaving lowers the hand, and coming back does not raise it again', () => {
+    const { ctx, s: d } = discussing();
+    let s = play(d, ctx, raise(B), raise(C), [ROOM, { type: 'player/presence', player: B, present: false }]);
+    expect(s.hands).toEqual([C]);
+    s = play(s, ctx, [ROOM, { type: 'player/presence', player: B, present: true }]);
+    expect(s.hands).toEqual([C]);
+  });
+
+  test('removal lowers the hand', () => {
+    const { ctx, s: d } = discussing();
+    const s = play(d, ctx, raise(B), raise(C), [as(F), { type: 'player/remove', player: B }]);
+    expect(s.hands).toEqual([C]);
+  });
+
+  test('a raise outside the vote is refused with wrong-phase, and in the vote with no topic running with no-topic', () => {
+    const ctx = testCtx();
+    for (const phase of PHASES) {
+      if (phase === 'vote') continue;
+      const s = goTo(room(ctx), ctx, phase);
+      expect(attempt(s, ctx, ...raise(A))).toEqual({ ok: false, error: { code: 'wrong-phase', opensIn: ['vote'] } });
+    }
+    const { s: c } = clustered(ctx);
+    const open = goTo(c, ctx, 'vote');
+    expect(outcome(attempt(open, ctx, ...raise(A)))).toBe('no-topic');
+    const closed = play(open, ctx, [as(F), { type: 'voting/close' }]);
+    expect(outcome(attempt(closed, ctx, ...raise(A)))).toBe('no-topic');
+  });
+
+  test('the queue clears whenever its topic ends: topic/end, the next topic, and the phase leaving the vote', () => {
+    const { ctx, s: d, t2 } = discussing();
+    const up = play(d, ctx, raise(B), raise(C));
+    expect(play(up, ctx, [as(F), { type: 'topic/end' }]).hands).toEqual([]);
+    expect(play(up, ctx, [as(F), { type: 'topic/start', theme: t2 }]).hands).toEqual([]);
+    expect(play(up, ctx, [as(F), { type: 'phase/advance' }]).hands).toEqual([]);
+    expect(play(up, ctx, [as(F), { type: 'phase/back' }]).hands).toEqual([]);
+    // retro/finish ends the topic too, but none can run in actions: leaving the vote already cleared it.
+    const finished = goTo(play(up, ctx, [as(F), { type: 'phase/advance' }]), ctx, 'done');
+    expect(finished.hands).toEqual([]);
   });
 });
 
@@ -786,74 +1036,76 @@ describe('actions and previous actions', () => {
     return { ctx, s, id: s.actions[0]!.id };
   };
 
-  test('planting lists exactly the missing fields', () => {
+  test('an action needs only its outcome: planted as it is added, it is the team\u2019s and due next retro', () => {
     const ctx = testCtx();
-    const s = play(goTo(room(ctx), ctx, 'actions'), ctx, [as(A), { type: 'action/draft', outcome: ' ' }]);
-    const r = attempt(s, ctx, as(A), { type: 'action/plant', id: s.actions[0]!.id });
-    expect(r.ok ? null : r.error).toEqual({
-      code: 'not-plantable',
-      missing: ['outcome', 'owner', 'due'],
-    });
-    const { ctx: c2, s: s2, id } = inActions();
-    const half = play(s2, c2, [as(A), { type: 'action/edit', id, patch: { owner: B } }]);
-    const r2 = attempt(half, c2, as(A), { type: 'action/plant', id });
-    expect(r2.ok ? null : r2.error).toEqual({ code: 'not-plantable', missing: ['due'] });
+    const s = play(goTo(room(ctx), ctx, 'actions'), ctx, [as(A), { type: 'action/draft', outcome: ' fix the build ', plant: true }]);
+    expect(s.actions).toMatchObject([
+      { stage: 'planted', outcome: 'fix the build', owner: { kind: 'team' }, due: { kind: 'next-retro' }, progress: 'not started' },
+    ]);
   });
 
-  test('planting needs an owner who is present', () => {
+  test('a draft plants with only an outcome, and its owner may have left since', () => {
     const { ctx, s: d, id } = inActions();
-    const s = play(d, ctx, [as(A), { type: 'action/edit', id, patch: { owner: B, due: '2026-10-20' } }]);
-    const away = play(s, ctx, [ROOM, { type: 'player/presence', player: B, present: false }]);
-    expect(outcome(attempt(away, ctx, as(A), { type: 'action/plant', id }))).toBe('owner-not-present');
-    const removed = play(s, ctx, [as(F), { type: 'player/remove', player: B }]);
-    expect(outcome(attempt(removed, ctx, as(A), { type: 'action/plant', id }))).toBe(
-      'owner-not-present',
-    );
+    expect(play(d, ctx, [as(A), { type: 'action/plant', id }]).actions[0]).toMatchObject({ stage: 'planted', owner: { kind: 'team' }, due: { kind: 'next-retro' } });
+    const s = play(d, ctx, [as(A), { type: 'action/edit', id, patch: { owner: ownedBy(B), due: dueOn('2026-10-20') } }]);
+    const removed = play(s, ctx, [as(F), { type: 'player/remove', player: B }], [as(A), { type: 'action/plant', id }]);
+    expect(removed.actions[0]).toMatchObject({ stage: 'planted', owner: ownedBy(B), due: dueOn('2026-10-20') });
+  });
+
+  test('an empty outcome never plants, and a planted flag cannot lose its outcome', () => {
+    const { ctx, s, id } = inActions();
+    expect(outcome(attempt(s, ctx, as(A), { type: 'action/draft', outcome: ' ', plant: true }))).toBe('invalid-text');
+    const blank = play(s, ctx, [as(A), { type: 'action/edit', id, patch: { outcome: ' ' } }]);
+    expect(outcome(attempt(blank, ctx, as(A), { type: 'action/plant', id }))).toBe('invalid-text');
     const planted = play(s, ctx, [as(A), { type: 'action/plant', id }]);
-    expect(planted.actions[0]).toMatchObject({
-      stage: 'planted',
-      owner: B,
-      due: '2026-10-20',
-      progress: 'not started',
-    });
+    expect(outcome(attempt(planted, ctx, as(A), { type: 'action/edit', id, patch: { outcome: ' ' } }))).toBe('invalid-text');
+  });
+
+  test.each(['draft', 'edit a draft', 'edit a flag'] as const)('%s takes each owner and due, and refuses a bad one', (how) => {
+    const { ctx, s: d, id } = inActions();
+    const base = how === 'edit a flag' ? play(d, ctx, [as(A), { type: 'action/plant', id }]) : d;
+    const away = play(base, ctx, [ROOM, { type: 'player/presence', player: C, present: false }]);
+    const set = (patch: Pick<ActionPatch, 'owner' | 'due'>) =>
+      attempt(away, ctx, as(A), how === 'draft' ? { type: 'action/draft', outcome: 'x', ...patch } : { type: 'action/edit', id, patch });
+    const last = (patch: Pick<ActionPatch, 'owner' | 'due'>) => {
+      const r = set(patch);
+      if (!r.ok) throw new Error(r.error.code);
+      return r.value.actions.at(-1);
+    };
+    for (const owner of [{ kind: 'team' }, { kind: 'none' }, ownedBy(B), { kind: 'outside', name: 'Sam' }] as const) expect(last({ owner })).toMatchObject({ owner });
+    for (const due of [{ kind: 'next-retro' }, { kind: 'none' }, dueOn('2026-10-20')] as const) expect(last({ due })).toMatchObject({ due });
+    expect(last({ owner: { kind: 'outside', name: ' Sam ' } })).toMatchObject({ owner: { kind: 'outside', name: 'Sam' } });
+    // Someone who types the team's name as an outsider means the team.
+    expect(last({ owner: { kind: 'outside', name: 'The Team' } })).toMatchObject({ owner: { kind: 'team' } });
+
+    expect(outcome(set({ owner: { kind: 'outside', name: '  ' } }))).toBe('invalid-text');
+    expect(outcome(set({ owner: { kind: 'outside', name: 'x'.repeat(281) } }))).toBe('invalid-text');
+    expect(outcome(set({ owner: ownedBy('nobody' as PlayerId) }))).toBe('no-such-player');
+    expect(outcome(set({ owner: ownedBy(C) }))).toBe('owner-not-present');
+    expect(outcome(set({ due: dueOn('Friday') }))).toBe('invalid-date');
+  });
+
+  test.each([
+    ['stepped away', [ROOM, { type: 'player/presence', player: B, present: false }]],
+    ['was removed', [as(F), { type: 'player/remove', player: B }]],
+  ] as const)('a flag whose owner %s still takes edits that leave the owner alone', (_, leave) => {
+    const { ctx, s: d, id } = inActions();
+    const s = play(d, ctx, [as(A), { type: 'action/edit', id, patch: { owner: ownedBy(B) } }], [as(A), { type: 'action/plant', id }], leave);
+    const edit = (patch: ActionPatch) => attempt(s, ctx, as(A), { type: 'action/edit', id, patch });
+    for (const patch of [{ link: 'https://example.com' }, { progress: 'in progress' }, { outcome: 'fix it' }, { link: 'x', owner: ownedBy(B) }] as const) {
+      const r = edit(patch);
+      expect(r.ok && r.value.actions[0]).toMatchObject({ ...patch, owner: ownedBy(B) });
+    }
+    expect(outcome(edit({ owner: ownedBy(C) }))).toBe('ok');
   });
 
   test('planting can set the status in the same event', () => {
     const { ctx, s: d, id } = inActions();
-    const s = play(d, ctx, [as(A), { type: 'action/edit', id, patch: { owner: B, due: '2026-10-20' } }]);
+    const s = play(d, ctx, [as(A), { type: 'action/edit', id, patch: { owner: ownedBy(B), due: dueOn('2026-10-20') } }]);
     const started = play(s, ctx, [as(A), { type: 'action/plant', id, progress: 'in progress' }]);
     expect(started.actions[0]).toMatchObject({ stage: 'planted', progress: 'in progress' });
     const plain = play(s, ctx, [as(A), { type: 'action/plant', id }]);
     expect(plain.actions[0]).toMatchObject({ stage: 'planted', progress: 'not started' });
-  });
-
-  test('a planted action cannot lose its owner or date', () => {
-    const { ctx, s: d, id } = inActions();
-    const s = play(
-      d,
-      ctx,
-      [as(A), { type: 'action/edit', id, patch: { owner: B, due: '2026-10-20' } }],
-      [as(A), { type: 'action/plant', id }],
-    );
-    const cleared = attempt(s, ctx, as(A), { type: 'action/edit', id, patch: { owner: null } });
-    expect(cleared.ok ? null : cleared.error).toEqual({ code: 'not-plantable', missing: ['owner'] });
-    const blank = attempt(s, ctx, as(A), { type: 'action/edit', id, patch: { outcome: ' ' } });
-    expect(blank.ok ? null : blank.error).toEqual({ code: 'not-plantable', missing: ['outcome'] });
-    expect(outcome(attempt(s, ctx, as(A), { type: 'action/edit', id, patch: { due: null } }))).toBe(
-      'not-plantable',
-    );
-    const moved = play(s, ctx, [as(A), { type: 'action/edit', id, patch: { progress: 'in progress' } }]);
-    expect(moved.actions[0]).toMatchObject({ stage: 'planted', progress: 'in progress' });
-  });
-
-  test('a due date must be a calendar date', () => {
-    const { ctx, s, id } = inActions();
-    expect(
-      outcome(attempt(s, ctx, as(A), { type: 'action/edit', id, patch: { owner: 'nobody' as PlayerId } })),
-    ).toBe('no-such-player');
-    expect(outcome(attempt(s, ctx, as(A), { type: 'action/edit', id, patch: { due: 'Friday' } }))).toBe(
-      'invalid-date',
-    );
   });
 
   test('marking a previous action carried twice yields one draft; done removes it', () => {
@@ -873,14 +1125,14 @@ describe('actions and previous actions', () => {
     expect(s.actions[0]).toMatchObject({
       stage: 'draft',
       outcome: 'write the runbook',
-      owner: null,
-      due: null,
-      ownerHint: 'Ben',
+      owner: ownedBy(B),
+      due: { kind: 'next-retro' },
+      dueHint: 'soon',
       from: id,
     });
     s = play(s, ctx, [as(A), { type: 'previous/mark', id, status: { kind: 'rescoped', outcome: 'half of it', ownerHint: 'Ana', due: null } }]);
     expect(s.actions).toHaveLength(1);
-    expect(s.actions[0]).toMatchObject({ outcome: 'half of it', ownerHint: 'Ana', due: null, from: id });
+    expect(s.actions[0]).toMatchObject({ outcome: 'half of it', owner: ownedBy(A), due: { kind: 'next-retro' }, dueHint: '', from: id });
     s = play(s, ctx, [as(A), { type: 'previous/mark', id, status: { kind: 'done' } }]);
     expect(s.actions).toEqual([]);
     expect(s.previous[0]?.status).toEqual({ kind: 'done' });
@@ -902,7 +1154,7 @@ describe('actions and previous actions', () => {
     );
   });
 
-  test('a rescoped mark hands its wording, owner hint and date to the draft', () => {
+  test('a rescoped mark hands its wording, owner and date to the draft', () => {
     const { ctx, s, ids } = inReview({ text: 'write the runbook', ownerHint: 'Ben', due: '' });
     const id = ids[0]!;
     const out = play(s, ctx, [
@@ -914,9 +1166,8 @@ describe('actions and previous actions', () => {
         stage: 'draft',
         from: id,
         outcome: 'draft one page',
-        ownerHint: 'Cyd',
-        due: '2026-11-02',
-        owner: null,
+        owner: ownedBy(C),
+        due: dueOn('2026-11-02'),
       }),
     ]);
     expect(out.previous[0]?.status).toEqual({
@@ -933,37 +1184,22 @@ describe('actions and previous actions', () => {
     expect(outcome(bad)).toBe('invalid-date');
   });
 
-  test('a carried mark keeps the due only when it is a calendar date', () => {
+  test('a carried mark reads last retro\u2019s owner and due, our own export\u2019s words included', () => {
     const { ctx, s, ids } = inReview(
       { text: 'dated', ownerHint: 'Ben', due: '2026-10-30' },
       { text: 'loose', ownerHint: '', due: 'Friday' },
+      { text: 'ours', ownerHint: 'The team', due: 'Next retro' },
+      { text: 'bare', ownerHint: '', due: '' },
     );
-    const out = play(
-      s,
-      ctx,
-      [as(A), { type: 'previous/mark', id: ids[0]!, status: { kind: 'carried' } }],
-      [as(A), { type: 'previous/mark', id: ids[1]!, status: { kind: 'carried' } }],
-    );
-    expect(out.actions.map((a) => [a.from, a.outcome, a.ownerHint, a.due])).toEqual([
-      [ids[0], 'dated', 'Ben', '2026-10-30'],
-      [ids[1], 'loose', '', null],
+    const out = play(s, ctx, ...ids.map((id) => [as(A), { type: 'previous/mark', id, status: { kind: 'carried' } }] as const));
+    const team = { kind: 'team' };
+    const next = { kind: 'next-retro' };
+    expect(out.actions.map((a) => [a.from, a.outcome, a.owner, a.due, a.dueHint])).toEqual([
+      [ids[0], 'dated', ownedBy(B), dueOn('2026-10-30'), ''],
+      [ids[1], 'loose', team, next, 'Friday'],
+      [ids[2], 'ours', team, next, ''],
+      [ids[3], 'bare', team, next, ''],
     ]);
-  });
-
-  test('a carried draft needs an owner and a date before it plants', () => {
-    const { ctx, s, ids } = inReview({ text: 'loose', ownerHint: 'Ben', due: 'Friday' });
-    let out = play(s, ctx, [as(A), { type: 'previous/mark', id: ids[0]!, status: { kind: 'carried' } }]);
-    out = goTo(out, ctx, 'actions');
-    const id = out.actions[0]!.id;
-    const r = attempt(out, ctx, as(A), { type: 'action/plant', id });
-    expect(r.ok ? null : r.error).toEqual({ code: 'not-plantable', missing: ['owner', 'due'] });
-    out = play(
-      out,
-      ctx,
-      [as(A), { type: 'action/edit', id, patch: { owner: B, due: '2026-10-30' } }],
-      [as(A), { type: 'action/plant', id }],
-    );
-    expect(out.actions[0]).toMatchObject({ stage: 'planted', owner: B, due: '2026-10-30', from: ids[0] });
   });
 
   test('previous/set replaces the list and rejects a blank item', () => {
@@ -1148,7 +1384,6 @@ describe('purity', () => {
       goTo(c, ctx, 'vote'),
       ctx,
       [as(A), { type: 'vote/cast', theme: t1 }],
-      [as(F), { type: 'timer/resume' }],
     );
     expect(JSON.parse(JSON.stringify(s))).toEqual(s);
   });

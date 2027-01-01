@@ -1,11 +1,14 @@
 import { describe, expect, test } from 'vitest';
+import { columnOf, formatOf } from '../../retro/formats';
 import type { PlayerView } from '../../retro/project';
+import { asInsight } from '../../retro/rules';
 import type { ActionId, CardId, DraftId, PlayerId, PrevId } from '../../retro/types';
-import type { Aim } from '../../world/aim';
+import type { Aim } from '../../world/aimTarget';
 import { nextShown, PREVIEW_LINGER_MS, previewOf, type CardPreview } from './preview';
 
 const view = {
   you: { id: 'player-me' as PlayerId, isFacilitator: false, pebblesLeft: 3 },
+  format: formatOf('classic'),
   pending: { well: 0, improve: 2, ask: 0 },
   myCards: [
     { ref: { kind: 'draft', id: 'draft-1' as DraftId }, column: 'well', text: 'my secret draft' },
@@ -20,16 +23,16 @@ const view = {
     { id: 'player-ben' as PlayerId, name: 'Ben', colour: '#4AA8F0', present: true },
   ],
   actions: [
-    { id: 'act-planted' as ActionId, stage: 'planted', outcome: 'Pair on flaky tests', owner: 'player-ben' as PlayerId, ownerHint: '', dueHint: '', due: '2026-10-20', link: 'https://example.com/flaky', progress: 'in progress', from: null },
-    { id: 'act-bare' as ActionId, stage: 'planted', outcome: 'Book a demo slot', owner: 'player-me' as PlayerId, ownerHint: '', dueHint: '', due: '2026-10-27', link: '', progress: 'not started', from: null },
-    { id: 'act-draft' as ActionId, stage: 'draft', outcome: 'Tidy the runbook', owner: null, ownerHint: 'Cyd', dueHint: '', due: null, link: '', from: 'prev-carried' as PrevId },
-    { id: 'act-gone' as ActionId, stage: 'planted', outcome: 'Owner left', owner: 'player-gone' as PlayerId, ownerHint: '', dueHint: '', due: '2026-11-01', link: '', progress: 'not started', from: null },
+    { id: 'act-planted' as ActionId, kind: 'action', stage: 'planted', outcome: 'Pair on flaky tests', owner: { kind: 'player', id: 'player-ben' as PlayerId }, dueHint: '', due: { kind: 'date', date: '2026-10-20' }, link: 'https://example.com/flaky', progress: 'in progress', from: null },
+    { id: 'act-bare' as ActionId, kind: 'action', stage: 'planted', outcome: 'Book a demo slot', owner: { kind: 'team' }, dueHint: '', due: { kind: 'next-retro' }, link: '', progress: 'not started', from: null },
+    { id: 'act-draft' as ActionId, kind: 'action', stage: 'draft', outcome: 'Tidy the runbook', owner: { kind: 'outside', name: 'Cyd' }, dueHint: 'next sprint', due: { kind: 'none' }, link: '', from: 'prev-carried' as PrevId },
+    { id: 'act-gone' as ActionId, kind: 'action', stage: 'planted', outcome: 'Owner left', owner: { kind: 'player', id: 'player-gone' as PlayerId }, dueHint: '', due: { kind: 'date', date: '2026-11-01' }, link: '', progress: 'not started', from: null },
   ],
   previous: [
-    { id: 'prev-open' as PrevId, text: 'Write the onboarding guide', ownerHint: 'Ben', due: '2026-10-01', status: { kind: 'open' } },
-    { id: 'prev-done' as PrevId, text: 'Retire the old dashboard', ownerHint: '', due: '', status: { kind: 'done' } },
-    { id: 'prev-carried' as PrevId, text: 'Tidy the runbook', ownerHint: 'Cyd', due: 'soon', status: { kind: 'carried' } },
-    { id: 'prev-rescoped' as PrevId, text: 'Rewrite the build', ownerHint: 'Ana', due: '2026-09-30', status: { kind: 'rescoped', outcome: 'Cache the slow build step', ownerHint: 'Cyd', due: '2026-11-03' } },
+    { id: 'prev-open' as PrevId, text: 'Write the onboarding guide', ownerHint: 'Ben', due: '2026-10-01', kind: 'experiment', waited: 0, status: { kind: 'open' } },
+    { id: 'prev-done' as PrevId, text: 'Retire the old dashboard', ownerHint: '', due: '-', kind: 'action', waited: 3, status: { kind: 'done' } },
+    { id: 'prev-carried' as PrevId, text: 'Tidy the runbook', ownerHint: 'Cyd', due: 'soon', kind: 'action', waited: 1, status: { kind: 'carried' } },
+    { id: 'prev-rescoped' as PrevId, text: 'Rewrite the build', ownerHint: 'Ana', due: '2026-09-30', kind: 'action', waited: 0, status: { kind: 'rescoped', outcome: 'Cache the slow build step', ownerHint: 'Cyd', due: '2026-11-03' } },
   ],
 } as unknown as PlayerView;
 
@@ -37,11 +40,11 @@ const aim = (kind: Aim['kind'], id: string): Aim => ({ kind, id, distance: 2 });
 
 describe('previewOf', () => {
   test('an own draft shows its text, marked only you', () => {
-    expect(previewOf(view, aim('card', 'draft-1'))).toEqual({ kind: 'card', id: 'draft-1', column: 'well', text: 'my secret draft', onlyYou: true, author: null });
+    expect(previewOf(view, aim('card', 'draft-1'))).toEqual({ kind: 'card', id: 'draft-1', column: columnOf(view.format, 'well'), text: 'my secret draft', onlyYou: true, author: null });
   });
 
   test('a revealed card shows its text, not marked only you, own or not', () => {
-    expect(previewOf(view, aim('card', 'card-2'))).toEqual({ kind: 'card', id: 'card-2', column: 'improve', text: 'builds were slow', onlyYou: false, author: null });
+    expect(previewOf(view, aim('card', 'card-2'))).toEqual({ kind: 'card', id: 'card-2', column: columnOf(view.format, 'improve'), text: 'builds were slow', onlyYou: false, author: null });
     expect(previewOf(view, aim('card', 'card-mine'))).toMatchObject({ text: 'my revealed card', onlyYou: false });
   });
 
@@ -65,39 +68,51 @@ describe('previewOf a flag', () => {
     expect(previewOf(view, aim('flag', 'act-planted'))).toEqual({
       kind: 'flag',
       id: 'act-planted',
+      outcomeKind: 'action',
       stage: 'planted',
       outcome: 'Pair on flaky tests',
-      owner: { name: 'Ben', hint: false },
+      owner: 'Ben',
       due: '2026-10-20',
       link: 'https://example.com/flaky',
       progress: 'in progress',
     });
   });
 
-  test('an empty link is no link, and progress still shows', () => {
-    expect(previewOf(view, aim('flag', 'act-bare'))).toMatchObject({ owner: { name: 'Ana', hint: false }, link: null, progress: 'not started' });
+  test('the team and next retro read as words, an empty link is no link, and progress still shows', () => {
+    expect(previewOf(view, aim('flag', 'act-bare'))).toMatchObject({ owner: 'the team', due: 'next retro', link: null, progress: 'not started' });
   });
 
-  test('a draft shows its owner hint as a suggestion, with no due or progress', () => {
+  test('a draft shows its outside owner by name, with no progress; no due is null, whatever last retro said', () => {
     expect(previewOf(view, aim('flag', 'act-draft'))).toEqual({
       kind: 'flag',
       id: 'act-draft',
+      outcomeKind: 'action',
       stage: 'draft',
       outcome: 'Tidy the runbook',
-      owner: { name: 'Cyd', hint: true },
+      owner: 'Cyd',
       due: null,
       link: null,
       progress: null,
     });
   });
 
-  test('a carried draft whose due was not a date shows last retro\u2019s words as a suggestion', () => {
-    const carried = { ...view, actions: view.actions.map((a) => (a.id === 'act-draft' ? { ...a, dueHint: 'next sprint' } : a)) };
-    expect(previewOf(carried, aim('flag', 'act-draft'))).toMatchObject({ due: 'next sprint (suggested)' });
+  test('a lantern shows its insight, with no owner, due or progress', () => {
+    const lit = asInsight({ id: 'act-lit' as ActionId, stage: 'planted', outcome: 'Two people catch more', link: '', from: null });
+    expect(previewOf({ ...view, actions: [lit] }, aim('flag', 'act-lit'))).toEqual({
+      kind: 'flag',
+      id: 'act-lit',
+      outcomeKind: 'insight',
+      stage: 'planted',
+      outcome: 'Two people catch more',
+      owner: null,
+      due: null,
+      link: null,
+      progress: null,
+    });
   });
 
   test('an owner who left the room is named as such, never by id', () => {
-    expect(previewOf(view, aim('flag', 'act-gone'))).toMatchObject({ owner: { name: 'someone who left', hint: false } });
+    expect(previewOf(view, aim('flag', 'act-gone'))).toMatchObject({ owner: 'someone who left' });
   });
 
   test('a flag id the view does not hold, or a flag id aimed as another kind, shows nothing', () => {
@@ -109,9 +124,9 @@ describe('previewOf a flag', () => {
 
 describe('previewOf a signpost', () => {
   test('each status shows the action text, owner and due', () => {
-    expect(previewOf(view, aim('signpost', 'prev-open'))).toEqual({ kind: 'signpost', id: 'prev-open', text: 'Write the onboarding guide', owner: 'Ben', due: '2026-10-01', status: { kind: 'open' } });
-    expect(previewOf(view, aim('signpost', 'prev-done'))).toEqual({ kind: 'signpost', id: 'prev-done', text: 'Retire the old dashboard', owner: null, due: null, status: { kind: 'done' } });
-    expect(previewOf(view, aim('signpost', 'prev-carried'))).toMatchObject({ text: 'Tidy the runbook', due: 'soon', status: { kind: 'carried' } });
+    expect(previewOf(view, aim('signpost', 'prev-open'))).toEqual({ kind: 'signpost', id: 'prev-open', text: 'Write the onboarding guide', owner: 'Ben', due: '2026-10-01', outcomeKind: 'experiment', waited: 0, status: { kind: 'open' } });
+    expect(previewOf(view, aim('signpost', 'prev-done'))).toEqual({ kind: 'signpost', id: 'prev-done', text: 'Retire the old dashboard', owner: null, due: null, outcomeKind: 'action', waited: 3, status: { kind: 'done' } });
+    expect(previewOf(view, aim('signpost', 'prev-carried'))).toMatchObject({ text: 'Tidy the runbook', due: 'soon', waited: 2, status: { kind: 'carried' } });
   });
 
   test('a re-scoped signpost carries its new outcome, owner and due', () => {

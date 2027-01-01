@@ -3,5 +3,6 @@
 !package-lock.json
 !server
 !src
+!art/house-head/spec.json
 !art/island/look.json
 !scripts/build-room.mjs

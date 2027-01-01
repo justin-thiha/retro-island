@@ -1,0 +1,13 @@
+ts	phase	decision	why	evidence	result
+2026-12-27T10:35:15Z	T96	start	no blockers; gates R1 and R2 hold	origin/main 90556aa	started
+2026-12-27T10:52:54Z	T96	the gather is one sting, a chain yank then the horn, on a bus that undoes the quiet master	the brief asks for its sound to be kept, and the prompt predates the yank	verify-evidence/t96/render-compare.json: rendered in Chromium, old and new differ by at most 4.5e-8 a sample, peak 0.49	chosen
+2026-12-27T10:52:54Z	T96	a welcome clears the last view, so joining and reconnecting are silent	T95 says the same of its covers; the room keeps its old view across a reconnect	src/world/stings.test.ts	chosen
+2026-12-27T10:52:54Z	T96	leaving the campfire, which also closes the mood check, plays the phase banner only	one step by the facilitator is one beat	src/world/stings.ts	chosen
+2026-12-27T10:52:54Z	T96	a sting that would start over another is skipped; the horn always plays	the prompt says to duck or skip, and a gather must be heard	src/app/sound.test.ts	chosen
+2026-12-27T10:52:54Z	T96	criteria shown in the browser: stings per beat, silence for own cards, moods, pebbles and pending counts, mute kept over a reload, no context before a gesture	merge bar items 1 and 3; no server output changed, so no new frame assertions	stings on Metal verify-evidence/stings/2026-12-27T10-42-26-200Z and SwiftShader verify-evidence/stings/2026-12-27T10-49-05-233Z; settings verify-evidence/settings/2026-12-27T10-47-47-964Z; world-state verify-evidence/world-state/2026-12-27T10-47-58-773Z	pass
+2026-12-27T10:52:54Z	T96	typecheck, 1848 tests and build	merge bar item 2	run on origin/main 90556aa plus this branch	pass
+2026-12-27T10:52:54Z	T96	adversarial review by one Opus and one Sonnet reviewer, both driving the real room client and server core	merge bar item 4	no findings from either	no blocker
+2026-12-27T10:52:54Z	T96	pause	the push gate needs the maintainer to approve the push	branch t96-stings, ready to push	elapsed 18m
+2026-12-27T11:55:44Z	T96	start	the maintainer approved the push	origin/main moved 9 commits, so rebase and recheck first	resumed
+2026-12-27T12:01:50Z	T96	recheck after the rebase onto the new cluster board: typecheck, 1855 tests, build, and stings, settings and world-state on Metal	main moved before the first push	verify-evidence/stings/2026-12-27T11-59-31-752Z; verify-evidence/settings/2026-12-27T12-00-17-973Z; verify-evidence/world-state/2026-12-27T12-00-28-956Z	pass
+2026-12-27T12:01:50Z	T96	done	merge bar met: criteria shown, checks and verify pass, review left no blocker, diff holds only T96	PR #119	elapsed 24m, interventions 1

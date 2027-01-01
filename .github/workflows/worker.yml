@@ -11,6 +11,7 @@ on:
       - src/toys/**
       - src/world/ground/**
       - src/world/vec3.ts
+      - art/house-head/spec.json
       - art/island/look.json
       - wrangler.jsonc
       - package.json

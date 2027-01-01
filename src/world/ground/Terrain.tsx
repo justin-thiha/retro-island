@@ -1,20 +1,31 @@
-import { Fragment, Suspense, useLayoutEffect, useMemo, useRef } from 'react';
+import { Suspense, useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
-import { BufferAttribute, BufferGeometry, Color, Object3D, Path, PlaneGeometry, Quaternion, Shape, ShapeGeometry, Vector3, type InstancedMesh } from 'three';
+import { BufferAttribute, BufferGeometry, Color, CylinderGeometry, Object3D, Path, PlaneGeometry, Quaternion, Shape, ShapeGeometry, Vector3, type InstancedMesh } from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { reducedMotion } from '../../app/motion';
+import { createSea } from '../look/foam';
 import { inkOnly, noInk } from '../look/InkHull';
 import { KitInstances, place } from '../look/KitInstances';
+import type { Prop } from '../look/scenery';
 import { LOOK, PALETTE, type PaletteRole } from '../look/palette';
 import { toonMaterial } from '../look/toon';
 import { WHIRLPOOL } from '../whirlpool';
-import type { Ground } from './ground';
-import { HORIZON_ISLANDS } from './height';
 import { STOPS } from './stops';
+import { trailStones, type Ground } from './ground';
+import { HORIZON_ISLANDS } from './height';
+import { bakeShore, foamTime } from './shore';
 import type { Cloud, IslandScatter, Tree } from './island';
-import { ShedMesh } from './Shed';
+
+declare global {
+  interface Window {
+    __foam?: { time(): number; show(on: boolean): void };
+  }
+}
 
 const SIZE = 280;
 const SEGMENTS = 140;
 const CLOUD_WRAP = 320;
+const GROUND = toonMaterial('white', { vertexColors: true, castsFromFront: true });
 
 /** look.json terrainBands, first match wins. */
 function band(y: number, normalY: number, x: number, z: number): PaletteRole {
@@ -56,6 +67,7 @@ function terrainGeometry(ground: Ground) {
   indexed.rotateX(-Math.PI / 2);
   const p = indexed.attributes.position!;
   for (let i = 0; i < p.count; i++) p.setY(i, ground.heightAt(p.getX(i), p.getZ(i)));
+  indexed.deleteAttribute('uv');
   return paintedGeometry(indexed);
 }
 
@@ -124,78 +136,59 @@ function hullGeometry(ground: Ground) {
   return g;
 }
 
-/** Flat stones along the trail, each laid on the slope beneath it. */
-// The trail ends at the fire; stones stop short of the ring, as in the station study.
-const FIRE_CLEARANCE = 3.4;
+/** The island and the ones on the horizon as one mesh to paint and one to ink. */
+export function landGeometry(ground: Ground): { readonly painted: BufferGeometry; readonly ink: BufferGeometry } {
+  const horizon = horizonIslandsGeometry(ground);
+  const horizonInk = horizon.clone();
+  horizonInk.computeVertexNormals();
+  return {
+    painted: mergeGeometries([terrainGeometry(ground), paintedGeometry(horizon)])!,
+    ink: mergeGeometries([hullGeometry(ground), horizonInk])!,
+  };
+}
 
-function TrailStones({ ground }: { ground: Ground }) {
-  const mesh = useRef<InstancedMesh>(null);
-  const trail = useMemo(
-    () => ground.trail.filter((p) => Math.hypot(p.x - STOPS.fire.x, p.z - STOPS.fire.z) > FIRE_CLEARANCE),
-    [ground],
-  );
-  useLayoutEffect(() => {
-    const m = mesh.current;
-    if (!m) return;
+const STONE = new CylinderGeometry(1, 1, 1, 8);
+
+/** Flat stones along the trail, each laid on the slope beneath it, and the worn floor where the towers will stand, in one mesh. */
+function Paving({ ground }: { ground: Ground }) {
+  const geometry = useMemo(() => {
     const d = new Object3D();
     const up = new Vector3(0, 1, 0);
     const n = new Vector3();
-    trail.forEach((p, i) => {
-      const s = 0.8 + ((i * 37) % 10) / 25;
-      const x = p.x + (i % 2 ? 0.5 : -0.5);
-      const z = p.z;
+    const stones = trailStones(ground.trail).map(({ x, z, radius }, i) => {
       n.set(ground.heightAt(x - 0.5, z) - ground.heightAt(x + 0.5, z), 1, ground.heightAt(x, z - 0.5) - ground.heightAt(x, z + 0.5)).normalize();
       d.position.set(x, ground.heightAt(x, z) + 0.04, z);
       d.quaternion.setFromUnitVectors(up, n).multiply(new Quaternion().setFromAxisAngle(up, i));
-      d.scale.set(0.8 * s, 0.3, 0.8 * s);
+      d.scale.set(radius, 0.3, radius);
       d.updateMatrix();
-      m.setMatrixAt(i, d.matrix);
+      return STONE.clone().applyMatrix4(d.matrix);
     });
-    m.instanceMatrix.needsUpdate = true;
-    m.computeBoundingSphere();
-  }, [ground, trail]);
-  return (
-    <instancedMesh ref={mesh} args={[undefined, toonMaterial('path'), trail.length]} receiveShadow>
-      <cylinderGeometry args={[1, 1, 1, 8]} />
-    </instancedMesh>
-  );
+    const { x, z, r } = STOPS.stack;
+    return mergeGeometries([...stones, new CylinderGeometry(r * 0.6, r * 0.6, 0.12, 24).translate(x, ground.heightAt(x, z), z)])!;
+  }, [ground]);
+  return <mesh name="paving" geometry={geometry} material={toonMaterial('path')} receiveShadow />;
 }
 
-/**
- * The candy forest of look.json trees in four draws: per tree kind, the trunks, and the
- * crowns painted white and tinted per tree by an instance colour.
- */
-function Scatter({ island }: { island: IslandScatter }) {
-  const at = useMemo(() => {
-    const trees = (kind: Tree['kind']) => {
-      const list = island.trees.filter((t) => t.kind === kind);
-      return { at: list.map((t) => place(t.x, t.y - 0.1, t.z, t.yaw, t.scale)), tints: list.map((t) => t.crown) };
-    };
-    return {
-      round: trees('round'),
-      pine: trees('pine'),
-      rocks: island.rocks.map((r) => place(r.x, r.y - r.r * 0.3, r.z, r.yaw, [r.r * 1.9, r.r * 1.6, r.r * 1.8])),
-      flowers: island.flowers.map((f) => place(f.x, f.y, f.z, f.yaw)),
-    };
-  }, [island]);
-  return (
-    <>
-      {(['round', 'pine'] as const).map((kind) => (
-        <Fragment key={kind}>
-          <KitInstances piece={KIND_PIECE[kind]} at={at[kind].at} only={TRUNK} />
-          <KitInstances piece={KIND_PIECE[kind]} at={at[kind].at} only={CROWN} recolour={WHITE_CROWN} tints={at[kind].tints} />
-        </Fragment>
-      ))}
-      <KitInstances piece="rockRound" at={at.rocks} />
-      <KitInstances piece="flower" at={at.flowers} castShadow={false} />
-    </>
-  );
+/** The candy forest of look.json trees and the rocks. */
+export function scatterProps(island: IslandScatter): Prop[] {
+  const trees = (kind: Tree['kind']): Prop => {
+    const list = island.trees.filter((t) => t.kind === kind);
+    return { shape: KIND_PIECE[kind], at: list.map((t) => place(t.x, t.y - 0.1, t.z, t.yaw, t.scale)), tints: list.map((t) => t.crown) };
+  };
+  return [
+    trees('round'),
+    trees('pine'),
+    { shape: 'rockRound', at: island.rocks.map((r) => place(r.x, r.y - r.r * 0.3, r.z, r.yaw, [r.r * 1.9, r.r * 1.6, r.r * 1.8])) },
+  ];
 }
 
 const KIND_PIECE = { round: 'treeRound', pine: 'treePine' } as const;
-const TRUNK = ['trunk'] as const;
-const CROWN = ['foliage'] as const;
-const WHITE_CROWN = { foliage: 'white' } as const;
+
+/** Apart from the rest of the scatter, since they cast no shadow. */
+function Flowers({ flowers }: { flowers: IslandScatter['flowers'] }) {
+  const at = useMemo(() => flowers.map((f) => place(f.x, f.y, f.z, f.yaw)), [flowers]);
+  return <KitInstances piece="flower" at={at} />;
+}
 
 /** The lab's clouds: lumpy white puffs that drift east and wrap round, all in one draw. */
 function Clouds({ clouds }: { clouds: readonly Cloud[] }) {
@@ -220,33 +213,40 @@ function Clouds({ clouds }: { clouds: readonly Cloud[] }) {
     m.instanceMatrix.needsUpdate = true;
   });
   return (
-    <instancedMesh ref={mesh} args={[undefined, toonMaterial('white', { emissive: 0.25 }), puffs.length]} frustumCulled={false}>
+    <instancedMesh ref={mesh} args={[undefined, toonMaterial('white', { emissive: 0.25, kind: 'instanced' }), puffs.length]} frustumCulled={false}>
       <icosahedronGeometry args={[1, 1]} />
     </instancedMesh>
   );
 }
 
+/** The sea and its foam, which follows the waterline of the land as drawn. */
+function Sea({ land }: { land: BufferGeometry }) {
+  const geometry = useMemo(seaGeometry, []);
+  const sea = useMemo(() => createSea(bakeShore(land.attributes.position!.array)), [land]);
+  useEffect(() => () => sea.dispose(), [sea]);
+  useEffect(() => {
+    if (!import.meta.env.DEV) return;
+    window.__foam = { time: () => sea.time.value, show: (on) => (sea.shown.value = on ? 1 : 0) };
+    return () => {
+      delete window.__foam;
+    };
+  }, [sea]);
+  useFrame((_, dt) => {
+    sea.time.value = foamTime(sea.time.value, dt, LOOK.sea.foam.speed, reducedMotion());
+  });
+  return <mesh name="sea" rotation-x={-Math.PI / 2} geometry={geometry} material={sea.material} receiveShadow onUpdate={noInk} />;
+}
+
 export function Terrain({ ground, island }: { ground: Ground; island: IslandScatter }) {
-  const geometry = useMemo(() => terrainGeometry(ground), [ground]);
-  const hull = useMemo(() => hullGeometry(ground), [ground]);
-  const sea = useMemo(seaGeometry, []);
-  const horizon = useMemo(() => {
-    const indexed = horizonIslandsGeometry(ground);
-    const ink = indexed.clone();
-    ink.computeVertexNormals();
-    return { painted: paintedGeometry(indexed), ink };
-  }, [ground]);
+  const { painted, ink } = useMemo(() => landGeometry(ground), [ground]);
   return (
     <>
-      <mesh geometry={geometry} material={toonMaterial('white', { vertexColors: true })} receiveShadow onUpdate={noInk} />
-      <mesh geometry={hull} onUpdate={inkOnly} />
-      <mesh name="horizon-islands" geometry={horizon.painted} material={toonMaterial('white', { vertexColors: true })} receiveShadow onUpdate={noInk} />
-      <mesh geometry={horizon.ink} onUpdate={inkOnly} />
-      <mesh rotation-x={-Math.PI / 2} geometry={sea} material={toonMaterial('sea', { opacity: LOOK.sea.opacity })} receiveShadow onUpdate={noInk} />
-      <TrailStones ground={ground} />
-      <ShedMesh shed={island.shed} />
+      <mesh name="land" geometry={painted} material={GROUND} castShadow receiveShadow onUpdate={noInk} />
+      <mesh name="land-ink" geometry={ink} onUpdate={inkOnly} />
+      <Sea land={painted} />
+      <Paving ground={ground} />
       <Suspense fallback={null}>
-        <Scatter island={island} />
+        <Flowers flowers={island.flowers} />
       </Suspense>
       <Clouds clouds={island.clouds} />
     </>

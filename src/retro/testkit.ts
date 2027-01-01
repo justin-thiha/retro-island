@@ -1,5 +1,6 @@
 // Shared fixtures for the retro tests. Kept free of view imports like the module it tests.
 
+import type { ColumnId } from './formats';
 import { initialState } from './initial';
 import { reduce } from './reduce';
 import {
@@ -18,6 +19,7 @@ import {
   type Result,
   type RetroEvent,
   type RetroState,
+  type StatementId,
   type ThemeId,
 } from './types';
 
@@ -40,6 +42,9 @@ export const SAMPLE: { [K in PlayerEventType]: EventOf<K> } = {
   'theme/merge': { type: 'theme/merge', from: 't' as ThemeId, into: 'u' as ThemeId },
   'mood/log': { type: 'mood/log', mood: 2 },
   'moods/close': { type: 'moods/close' },
+  'health/set': { type: 'health/set', statements: [] },
+  'health/score': { type: 'health/score', statement: 's' as StatementId, score: 3 },
+  'health/close': { type: 'health/close' },
   'phase/advance': { type: 'phase/advance' },
   'phase/back': { type: 'phase/back' },
   'timer/set': { type: 'timer/set', durationMs: 60_000 },
@@ -51,6 +56,7 @@ export const SAMPLE: { [K in PlayerEventType]: EventOf<K> } = {
   'room/close': { type: 'room/close' },
   'agenda/set': { type: 'agenda/set', minutes: { context: 5, review: 5, gather: 10, cluster: 10, vote: 20, actions: 10 } },
   'rules/set': { type: 'rules/set', rules: { pebbles: 3, maxOnOneTheme: 3, topics: 3, topicMinutes: 6 } },
+  'format/set': { type: 'format/set', format: 'starfish' },
   'previous/set': { type: 'previous/set', items: [] },
   'previous/mark': { type: 'previous/mark', id: 'p' as PrevId, status: { kind: 'done' } },
   'vote/cast': { type: 'vote/cast', theme: 't' as ThemeId },
@@ -59,10 +65,18 @@ export const SAMPLE: { [K in PlayerEventType]: EventOf<K> } = {
   'topic/start': { type: 'topic/start', theme: 't' as ThemeId },
   'topic/extend': { type: 'topic/extend', ms: 1 },
   'topic/end': { type: 'topic/end' },
+  'topic/note': { type: 'topic/note', theme: 't' as ThemeId, text: 'n' },
+  'hand/raise': { type: 'hand/raise' },
+  'hand/lower': { type: 'hand/lower', player: A },
   'action/draft': { type: 'action/draft', outcome: 'o' },
   'action/edit': { type: 'action/edit', id: 'a' as ActionId, patch: {} },
   'action/plant': { type: 'action/plant', id: 'a' as ActionId },
   'action/remove': { type: 'action/remove', id: 'a' as ActionId },
+  'confidence/vote': { type: 'confidence/vote', action: 'a' as ActionId, score: 3 },
+  'confidence/close': { type: 'confidence/close' },
+  'rating/give': { type: 'rating/give', score: 4 },
+  'rating/close': { type: 'rating/close' },
+  'nudge/dismiss': { type: 'nudge/dismiss' },
   'next/set': { type: 'next/set', player: null },
   'next/spin': { type: 'next/spin' },
   'crystal/place': { type: 'crystal/place', card: 'c' as CardId },
@@ -75,6 +89,8 @@ export const SAMPLE: { [K in PlayerEventType]: EventOf<K> } = {
 export const PLAYER_TYPES = Object.keys(SAMPLE) as PlayerEventType[];
 
 export const as = (id: PlayerId): Actor => ({ kind: 'player', id });
+export const ownedBy = (id: PlayerId) => ({ kind: 'player', id }) as const;
+export const dueOn = (date: string) => ({ kind: 'date', date }) as const;
 export const ROOM: Actor = { kind: 'room' };
 export const tick = [ROOM, { type: 'room/tick' }] as const;
 
@@ -147,18 +163,18 @@ export function room(ctx: Ctx): RetroState {
 }
 
 /** Advance (or step back) until `phase`. `done` is reached by finishing from actions. */
-export function goTo(s: RetroState, ctx: Ctx, phase: Phase): RetroState {
-  if (phase === 'done') return play(goTo(s, ctx, 'actions'), ctx, [as(F), { type: 'retro/finish', header: '' }]);
+export function goTo(s: RetroState, ctx: Ctx, phase: Phase, facilitator: PlayerId = F): RetroState {
+  if (phase === 'done') return play(goTo(s, ctx, 'actions', facilitator), ctx, [as(facilitator), { type: 'retro/finish', header: '' }]);
   const order: readonly Phase[] = OPEN_PHASES;
   let out = s;
   while (out.phase !== phase) {
     const type = order.indexOf(out.phase) < order.indexOf(phase) ? 'phase/advance' : 'phase/back';
-    out = play(out, ctx, [as(F), { type }]);
+    out = play(out, ctx, [as(facilitator), { type }]);
   }
   return out;
 }
 
-export const add = (who: PlayerId, text: string, column: 'well' | 'improve' | 'ask' = 'well') =>
+export const add = (who: PlayerId, text: string, column: ColumnId = 'well') =>
   [as(who), { type: 'card/add', column, text }] as const;
 
 /**

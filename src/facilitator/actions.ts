@@ -8,9 +8,10 @@ import type { PlayerView } from '../retro/project';
 import { runSheet, type RunSheet } from '../retro/runsheet';
 import type { PlayerEvent } from '../retro/types';
 import { backAsks } from './confirm';
+import { download, notesContent, notesFile } from './files';
 import type { BarActions, BarState } from './parts';
 
-const CLOSED: BarState = { drawer: false, confirm: null, tool: null, header: '', pick: null };
+const CLOSED: BarState = { drawer: false, confirm: null, tool: null, header: null, downloaded: null, pick: null };
 
 /**
  * The facilitator's run sheet at render time. Re-renders every 250 ms while a clock runs, unless
@@ -24,7 +25,7 @@ export function useRunSheet(view: PlayerView, now?: number): RunSheet {
 
 /** rules.onePrimary: the primary while it is to do and not soft, otherwise Next (or Finish) once the room is ready; none under a confirm. */
 export function suns(sheet: RunSheet, confirmOpen: boolean): { readonly primary: boolean; readonly next: boolean } {
-  const primary = !confirmOpen && sheet.primary !== null && !sheet.primary.soft && sheet.primary.disabled === null;
+  const primary = !confirmOpen && sheet.primary !== null && !sheet.primary.soft;
   return { primary, next: !confirmOpen && sheet.ready && !primary };
 }
 
@@ -33,11 +34,11 @@ export function useFacilitatorActions(now?: number): BarActions {
   const view = useRetro((s) => s.view);
   const dispatch = useRetro((s) => s.dispatch);
   const [state, setState] = useState<BarState>(CLOSED);
-  // A new phase starts with the panels shut and no stale confirm or pick; the drawer and header stay.
+  // A new phase starts with the panels shut and no stale confirm or pick; the drawer stays, and so does the header until a finish has taken it.
   const [seenPhase, setSeenPhase] = useState(view.phase);
   if (seenPhase !== view.phase) {
     setSeenPhase(view.phase);
-    setState((s) => ({ ...s, confirm: null, tool: null, pick: null }));
+    setState((s) => ({ ...s, confirm: null, tool: null, pick: null, header: view.phase === 'done' ? null : s.header }));
   }
   const sheet = useRunSheet(view, now);
   const set = (patch: Partial<BarState>) => setState((s) => ({ ...s, ...patch }));
@@ -52,7 +53,8 @@ export function useFacilitatorActions(now?: number): BarActions {
   const send = (event: PlayerEvent) => dispatch(event);
   const reveal = async (event: PlayerEvent) => {
     const refused = await send(event);
-    if (refused?.code === 'batch-too-small') set({ confirm: { kind: 'revealAnyway' }, drawer: false });
+    // With nothing counted there is nothing to force. The count can lag a card just written, so the bar shows its age.
+    if (refused?.code === 'batch-too-small' && sheet.waiting > 0) set({ confirm: { kind: 'revealAnyway' }, drawer: false });
   };
 
   return {
@@ -72,6 +74,11 @@ export function useFacilitatorActions(now?: number): BarActions {
         return;
       }
       await reveal(p.event);
+    },
+    downloadNotes: () => {
+      const { text, name } = notesFile(view, state.header, Date.now());
+      download(text, name, 'text/markdown');
+      set({ downloaded: notesContent(view, state.header) });
     },
     reveal: () => reveal({ type: 'cards/reveal', force: false }),
   };

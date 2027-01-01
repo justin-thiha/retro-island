@@ -1,20 +1,20 @@
 /* The command bar, built to art/facilitator/lab.html (layout B). T78's console (layout C) shares
-   its buttons, checks, lines and confirm through :is(.command-dock, .console). The dock stacks, bottom up:
+   its buttons, checks, lines and confirm through :is(.command-dock, .console, .command-handsbox). The dock stacks, bottom up:
    the strip, the drawer, then a toast or confirm. Colours and type come from board.css. */
 
 .command-dock {
   position: fixed;
   left: 50%;
-  bottom: 16px;
+  bottom: calc(16px + env(safe-area-inset-bottom) + var(--keyboard-bottom, 0px));
   transform: translateX(-50%);
-  /* Above the board, and above the island's name tags: drei's Html stacks them from 16777271 down. Setup hides the bar. */
-  z-index: 16777271;
+  /* Above the board and the HUD (10 to 12), which sit above the name tags. Setup hides the bar. */
+  z-index: 20;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 12px;
   width: max-content;
-  max-width: min(1180px, calc(100vw - 16px));
+  max-width: min(1180px, calc(100vw - 16px - env(safe-area-inset-left) - env(safe-area-inset-right)));
   color: var(--ink);
   font: 15px/1.4 var(--body);
   pointer-events: none;
@@ -28,24 +28,24 @@
   pointer-events: auto;
 }
 
-:is(.command-dock, .console) button,
-:is(.command-dock, .console) input,
-:is(.command-dock, .console) textarea {
+:is(.command-dock, .console, .command-handsbox) button,
+:is(.command-dock, .console, .command-handsbox) input,
+:is(.command-dock, .console, .command-handsbox) textarea {
   font: inherit;
   color: inherit;
 }
 
-:is(.command-dock, .console) button {
+:is(.command-dock, .console, .command-handsbox) button {
   cursor: pointer;
 }
 
-:is(.command-dock, .console) :focus-visible {
+:is(.command-dock, .console, .command-handsbox) :focus-visible {
   outline: 3px solid var(--ask);
   outline-offset: 2px;
   box-shadow: 0 0 0 2px var(--paper);
 }
 
-:is(.command-dock, .console) .btn {
+:is(.command-dock, .console, .command-handsbox) .btn {
   min-height: 40px;
   padding: 0 14px;
   border: 3px solid var(--ink);
@@ -60,38 +60,37 @@
   white-space: nowrap;
 }
 
-:is(.command-dock, .console) .btn.primary {
+:is(.command-dock, .console, .command-handsbox) .btn.primary {
   background: var(--sun);
 }
 
-:is(.command-dock, .console) .btn.sm {
+:is(.command-dock, .console, .command-handsbox) .btn.sm {
   min-height: 34px;
   padding: 0 10px;
   font-size: 13px;
 }
 
-:is(.command-dock, .console) .btn.danger {
+:is(.command-dock, .console, .command-handsbox) .btn.danger {
   background: #fff;
   border-style: dashed;
 }
 
-:is(.command-dock, .console) .btn:disabled {
+:is(.command-dock, .console, .command-handsbox) .btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }
 
-:is(.command-dock, .console) .btn[aria-pressed='true'] {
+:is(.command-dock, .console, .command-handsbox) .btn[aria-pressed='true'] {
   background: var(--ink);
   color: var(--paper);
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  :is(.command-dock, .console) .btn {
-    transition: transform 0.08s;
-  }
-  :is(.command-dock, .console) .btn:active {
-    transform: translateY(2px);
-  }
+:is(.command-dock, .console, .command-handsbox) .btn:where(:not([data-reduced-motion] *)) {
+  transition: transform 0.08s;
+}
+
+:is(.command-dock, .console, .command-handsbox) .btn:active:where(:not([data-reduced-motion] *)) {
+  transform: translateY(2px);
 }
 
 /* The strip */
@@ -139,6 +138,17 @@
 .command-time {
   font: 600 22px var(--display);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.command-time small {
+  font-size: 13px;
+}
+
+.command-time[data-timer-over='true'] {
+  padding: 0 8px;
+  border-radius: 8px;
+  background: #f08a7a;
 }
 
 /* An irreversible action's line, always directly under its button. */
@@ -159,11 +169,6 @@
   line-height: 1.3;
   color: var(--muted);
   font-weight: 500;
-}
-
-.command-line.why {
-  color: var(--ink);
-  font-weight: 600;
 }
 
 /* Toast, confirm and pill */
@@ -209,6 +214,7 @@
 
 .command-confirm input,
 .command-field input,
+.command-field textarea,
 .command-copy {
   font: 15px var(--body);
   border: 3px solid var(--ink);
@@ -220,6 +226,12 @@
 
 .command-field input {
   width: 6em;
+}
+
+.command-field textarea {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
 }
 
 .command-hint {
@@ -244,7 +256,7 @@
 .command-drawer {
   width: min(860px, 100%);
   box-sizing: border-box;
-  max-height: calc(100vh - 140px);
+  max-height: calc(100dvh - 140px - env(safe-area-inset-bottom) - var(--keyboard-bottom, 0px));
   overflow: auto;
   padding: 16px;
   display: grid;
@@ -403,15 +415,25 @@
   resize: vertical;
 }
 
-/* While the board is open it ends above the bar, so the bar never covers a field. */
-.board {
-  padding-bottom: var(--command-bar-h, 0px);
+.command-link {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.command-link code {
+  font-size: 12.5px;
+  background: #f4efe0;
+  border-radius: 6px;
+  padding: 4px 6px;
+  overflow-wrap: anywhere;
+  user-select: all;
 }
 
 /* A phone: the strip wraps into rows and the drawer stacks its two columns. */
 @media (max-width: 760px) {
   .command-dock {
-    bottom: 8px;
+    bottom: calc(8px + env(safe-area-inset-bottom) + var(--keyboard-bottom, 0px));
     width: calc(100vw - 16px);
   }
   .command-strip {
@@ -429,6 +451,117 @@
   }
   .command-drawer {
     grid-template-columns: 1fr;
-    max-height: calc(100vh - 220px);
+    max-height: calc(100dvh - 220px - env(safe-area-inset-bottom) - var(--keyboard-bottom, 0px));
+  }
+}
+
+/* T69's hands-up queue, from the lab's .hand rows: in the drawer, the console's room column and the hands box. */
+.command-hands {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.command-hands li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: #fff;
+  border: 2px solid var(--ink);
+  border-radius: 10px;
+  padding: 4px 6px 4px 8px;
+  font-size: 14px;
+}
+
+.command-hand-n {
+  font-weight: 700;
+  width: 16px;
+}
+
+:is(.command-dock, .console, .command-handsbox) .command-hands .btn {
+  min-height: 28px;
+  padding: 0 8px;
+  font-size: 12.5px;
+  border-width: 2px;
+  margin-left: auto;
+}
+
+/* The lab's .handsbox: top right of the island while the drawer is shut. */
+.command-handsbox {
+  position: fixed;
+  right: calc(16px + env(safe-area-inset-right));
+  top: calc(96px + env(safe-area-inset-top));
+  z-index: 20;
+  width: 220px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  padding: 8px 12px;
+  font-size: 14px;
+}
+
+/* A phone's line in place of the bar (T115). */
+.command-dock[data-command-bar='phone'] {
+  bottom: calc(8px + env(safe-area-inset-bottom));
+}
+
+.command-elsewhere {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: 6px 8px 6px 14px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.command-elsewhere p {
+  flex: 1 1 180px;
+  margin: 0;
+}
+
+.command-elsewhere .command-link {
+  flex-basis: 100%;
+}
+
+.command-elsewhere select {
+  box-sizing: border-box;
+  min-height: 44px;
+  max-width: 100%;
+  padding: 0 8px;
+  border: 3px solid var(--ink);
+  border-radius: 12px;
+  background: #fff;
+  color: var(--ink);
+  font: 600 16px var(--body);
+}
+
+/* A keyboard has shortened a phone held sideways, and the field being typed in needs the room. */
+@media (max-height: 260px) {
+  .command-dock[data-command-bar='phone'] {
+    display: none;
+  }
+}
+
+@media (pointer: coarse) {
+  :is(.command-dock, .console, .command-handsbox) :is(.btn, .btn.sm),
+  :is(.command-dock, .console, .command-handsbox) .command-hands .btn,
+  .command-seg button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .command-confirm input,
+  .command-field :is(input, textarea),
+  .command-copy {
+    min-height: 44px;
+    font-size: 16px;
   }
 }

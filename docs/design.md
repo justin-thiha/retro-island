@@ -17,12 +17,12 @@ A compact island, about 20 seconds to cross on foot, laid out as an ascending tr
 
 | Stop | Phase | Interaction | Min |
 |---|---|---|---|
-| Campfire (beach) | Set the context | Sit, toss a coloured log as a mood check. The fire shows the aggregate so nobody is singled out. | 5 |
-| Signposts (trail) | Review previous actions | One signpost per prior action: knock it down (done), carry it uphill (still relevant), re-carve it (re-scope). | 5 |
-| Monoliths (meadow) | Gather reflections | Three giant monoliths: went well (green), could be improved (coral), questions (blue). Press E, type a card, it lands as a face-down block. | 10 |
+| Campfire (beach) | Set the context | Sit, toss a coloured log as a mood check. The fire shows the aggregate so nobody is singled out. An optional health check has five to seven statements scored 1 to 5 on the board: each person who answers adds one plain stone by the fire, and a radar of the averages shows after the close, for statements three or more people scored (T83). | 5 |
+| Signposts (trail) | Review previous actions | One signpost per prior action: knock it down (done), carry it uphill (still relevant), re-carve it (re-scope). An experiment is asked whether it worked: keep it, drop it, or make it a habit (done). Each shows its kind and how many retros it has waited. | 5 |
+| Monoliths (meadow) | Gather reflections | One giant monolith per column of the room's format, three to five, each with its name on a plaque. The default is went well (green), to improve (coral), questions (blue); the facilitator picks another in setup (`src/retro/formats.ts`). Press E, type a card, it lands as a face-down block. | 10 |
 | Stacking ground | Cluster and clarify | Group cards on the board; the world stacks the blocks into one tower per theme. Tower height shows theme weight. | 10 |
-| Ridge | Vote and discuss | Three pebbles each. Tallies stay hidden until voting closes. The top voted towers are discussed (`src/retro/agenda.ts` holds the tie rule), each with a brazier that burns down its timebox. | 20 |
-| Summit | Agree actions | Plant a flag per action or experiment. A flag needs only its outcome; owner (the team by default) and due (next retro by default) are optional (D21). Insights are recorded without a flag. Spin the compass for the next facilitator. | 10 |
+| Ridge | Vote and discuss | Three pebbles each. Tallies stay hidden until voting closes. The top voted towers are suggested as topics (`src/retro/agenda.ts` holds the tie rule) and the facilitator can start any other, each with a brazier that burns down its timebox. A sign shows the running topic and the facilitator's notes on it. | 20 |
+| Summit | Agree actions | Plant a flag per action or experiment. A flag needs only its outcome; owner (the team by default) and due (next retro by default) are optional (D21). A draft stands as a furled flag until it is planted, and a fourth action or experiment shows a note that one to three get done more often. Insights are recorded without a flag. Two quick reads on the way out: at a flag, press 1 to 5 for how sure you are it happens; step onto one of five stones for how worthwhile the retro was. Nobody sees another's number, and an average shows only once the facilitator closes the read with three answers or more (D5). Spin the compass for the next facilitator. | 10 |
 
 ## Characters
 

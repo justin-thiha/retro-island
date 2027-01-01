@@ -1,9 +1,10 @@
-import { useMemo, useRef } from 'react';
-import { useFrame } from '@react-three/fiber';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useFrame, useThree } from '@react-three/fiber';
 import { BackSide, Color, Vector3, type DirectionalLight, type Fog, type HemisphereLight, type Mesh, ShaderMaterial } from 'three';
+import { compileLit, SUN } from '../ShaderWarmup';
 import { noInk } from './InkHull';
 import { LOOK } from './palette';
-import { retroMinute, skyAt } from './sky';
+import { createSky, retroMinute, skyAt } from './sky';
 
 const DOME_RADIUS = 500;
 const SUN_DISTANCE = 160;
@@ -53,19 +54,40 @@ function skyMaterial() {
 }
 
 /**
+ * Whether the sun casts, which follows `shadows` once every material mounted by then has a program for it.
+ * three rebuilds the lights' state when castShadow changes, so the materials take their new programs by themselves.
+ */
+function useCasting(shadows: boolean): boolean {
+  const get = useThree((s) => s.get);
+  const [casting, setCasting] = useState(shadows);
+  useEffect(() => {
+    if (shadows === casting) return;
+    let live = true;
+    const { gl, scene, camera } = get();
+    void compileLit(gl, scene, camera, [shadows]).then(() => live && setCasting(shadows));
+    return () => {
+      live = false;
+    };
+  }, [shadows, casting, get]);
+  return casting;
+}
+
+/**
  * The sky dome, fog, hemisphere fill and the one shadow-casting sun, all set from the
  * minute of the retro: dawn at the campfire, golden hour by the summit.
  */
-export function SkyAndLight({ startedAt }: { startedAt: number | null }) {
+export function SkyAndLight({ startedAt, shadows }: { startedAt: number | null; shadows: boolean }) {
+  const casting = useCasting(shadows);
   // Dev only: `?minute=<0..60>` pins the hour, to compare with the lab's sky renders.
   const pinned = import.meta.env.DEV ? new URLSearchParams(window.location.search).get('minute') : null;
   const dome = useRef<Mesh>(null);
   const hemi = useRef<HemisphereLight>(null);
   const sun = useRef<DirectionalLight>(null);
   const material = useMemo(skyMaterial, []);
+  const sky = useMemo(createSky, []);
 
   useFrame(({ camera, scene }) => {
-    const s = skyAt(pinned !== null ? Number(pinned) : retroMinute(startedAt, Date.now()));
+    const s = skyAt(pinned !== null ? Number(pinned) : retroMinute(startedAt, Date.now()), sky);
     const u = material.uniforms;
     (u.top!.value as Color).copy(s.top);
     (u.horizon!.value as Color).copy(s.horizon);
@@ -98,7 +120,8 @@ export function SkyAndLight({ startedAt }: { startedAt: number | null }) {
       <hemisphereLight ref={hemi} intensity={LOOK.shading.ambient} />
       <directionalLight
         ref={sun}
-        castShadow
+        name={SUN}
+        castShadow={casting}
         shadow-mapSize={[2048, 2048]}
         shadow-bias={-0.0006}
         shadow-normalBias={0.09}

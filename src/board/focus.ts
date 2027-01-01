@@ -9,11 +9,15 @@ export function controls(...roots: readonly (HTMLElement | null)[]): HTMLElement
   );
 }
 
-/** Tab inside a modal: moves focus to the next control in `roots`, wrapping at either end. */
+/**
+ * Tab inside a modal: moves focus to the next control in `roots`, wrapping at either end. From something focused
+ * that is not a control itself, such as a vote plinth, it goes on from that place in the document.
+ */
 export function cycle(roots: readonly (HTMLElement | null)[], back: boolean): void {
   const list = controls(...roots);
   if (list.length === 0) return;
-  const i = list.indexOf(document.activeElement as HTMLElement);
-  const next = back ? (i <= 0 ? list.length - 1 : i - 1) : i === -1 || i === list.length - 1 ? 0 : i + 1;
-  list[next]?.focus();
+  const active = document.activeElement ?? document.body;
+  const toward = back ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING;
+  const ahead = list.filter((el) => active.compareDocumentPosition(el) & toward);
+  (back ? (ahead.at(-1) ?? list.at(-1)) : (ahead[0] ?? list[0]))?.focus();
 }

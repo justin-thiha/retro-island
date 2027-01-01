@@ -24,6 +24,7 @@ describe('parseNotes', () => {
       '## Discussed',
       '',
       '1. Release flow',
+      '   - Note: Split the **deploy** job',
       '2. Teamwork',
       '',
       '## Actions',
@@ -53,7 +54,15 @@ describe('parseNotes', () => {
         kind: 'list',
         ordered: true,
         items: [
-          { marker: '1.', text: plain('Release flow') },
+          {
+            marker: '1.',
+            text: plain('Release flow'),
+            under: [
+              { text: 'Note: Split the ', bold: false },
+              { text: 'deploy', bold: true },
+              { text: ' job', bold: false },
+            ],
+          },
           { marker: '2.', text: plain('Teamwork') },
         ],
       },

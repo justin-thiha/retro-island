@@ -131,7 +131,7 @@ pre{background:var(--panel);border:1px solid var(--line);border-radius:12px;padd
       <div class="row"><label class="lbl" for="ease">Flip ease</label>
         <select id="ease" data-k="ease"><option value="power2.inOut">power2.inOut (even)</option><option value="power3.out">power3.out (fast start)</option><option value="back.out">back.out(1.7) (overshoot)</option><option value="expo.out">expo.out (snap)</option></select></div>
       <div class="row"><label class="lbl" for="lift">Lift during flip <output data-o="lift"></output></label><input type="range" id="lift" data-k="lift" min="0" max="30" step="1"></div>
-      <div class="row"><label class="lbl" for="wobble">Landing wobble <output data-o="wobble"></output></label><input type="range" id="wobble" data-k="wobble" min="0" max="1" step="0.05"></div>
+      <div class="row"><label class="lbl" for="wobble">Landing wobble <output data-o="wobble"></output></label><input type="range" id="wobble" data-k="wobble" min="0" max="1" step="0.01"></div>
       <div>
         <label class="chk"><input type="checkbox" id="glow" data-k="glow"> Breathing glow on face-down cards</label>
         <label class="chk"><input type="checkbox" id="authors" data-k="authors"> Show who wrote each card (debug only)</label>
@@ -213,7 +213,7 @@ const EASE={
   'expo.out':p=>p>=1?1:1-2**(-10*p)
 };
 /* defaults mirror art/motion/motion.json, the chosen values */
-const DEF={n:18,order:'column',timing:'fixed',gap:110,cap:2000,flip:420,ease:'expo.out',lift:14,wobble:.3,glow:true,authors:false,reduce:false,dur:.4,bounce:.3,lean:1.1,maxLean:14,follow:'trail',mode:'spring'};
+const DEF={n:18,order:'column',timing:'fixed',gap:110,cap:2000,flip:420,ease:'expo.out',lift:14,wobble:.07,glow:true,authors:false,reduce:false,dur:.4,bounce:.3,lean:1.1,maxLean:14,follow:'trail',mode:'spring'};
 const S={...DEF};
 try{const saved=JSON.parse(localStorage.getItem('retro-motion-lab')||'{}');for(const k in DEF) if(k in saved && typeof saved[k]===typeof DEF[k]) S[k]=saved[k]}catch(e){}
 let sound=false;

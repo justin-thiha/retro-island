@@ -7,11 +7,12 @@ Another site's page mounts the whole game into an element of its own, names the 
 ## Sub-features
 
 - `mount` the host page calls `mountRetroIsland(element, { roomHost, assetBase })` from `dist-embed/retro-island.js`, and a player joins and walks in a room on that server.
-- `unmount` `unmount()` leaves the element empty: no canvas, no open socket, no frame sent, no `window.__*` key.
+- `unmount` `unmount()` leaves the element empty: no canvas, no open socket, no frame sent, no `window.__*` key and no GSAP global.
 - `early-unmount` a mount taken away before its room exists leaves the address bar alone, and its old handle cannot disturb a later mount.
 - `remount` a second mount on the same page opens a different room with one player in it.
 - `sub-path` every model is fetched under the path the host chose, never from the site's root, and the ordinary page build does the same from a folder it was not told about.
 - `no-off-site` the embedded game reaches only the host's own server and the room server.
+- `no-install` the embed build ships no service worker, manifest or icons, and registers no worker on the host's page (T117).
 
 ## How to get to it (user POV)
 
@@ -24,10 +25,10 @@ Preconditions: none beyond the baseline. There is no `--url` mode: the feature m
 
 - **Launch.** Run `node .claude/skills/verify/scripts/verify.mjs embed`. The room server is the one the run launched.
 - **First mount.** `Ana` joins in coral through the example page's button, clicks the canvas and holds W until the positions her page sends are more than 1 metre from the first. `first-mount.png`.
-- **Unmount.** The page clicks its own button while the pointer is still locked in the game, which calls `unmount()`. The pointer must come free. Every socket must close, the element must have no child nodes, the page no canvas and no `window.__*` key it did not have before the first mount, and no frame may be sent in the next 1.5 seconds. `unmounted.png`.
+- **Unmount.** The page clicks its own button while the pointer is still locked in the game, which calls `unmount()`. The pointer must come free. Every socket must close, the element must have no child nodes, the page no canvas and no `window.__*` or GSAP key it did not have before the first mount, and no frame may be sent in the next 1.5 seconds. `unmounted.png`.
 - **Early unmount.** The script mounts with no `assetBase`, unmounts while the request that creates its room is held open, lets it through (201) and requires an empty fragment.
 - **Second mount.** `Ben` joins in sky and walks. The room ID must differ from Ana's and the `welcome` must list one player. Calling the early mount's `unmount()` again must leave Ben's canvas up and a further mount refused. `second-mount.png`.
-- **Sub-path.** A fresh context opens the ordinary build at `/site/`. Every `.glb` request of the run must start with `/retro/models/` or `/site/models/`, with at least one of each.
+- **Sub-path.** A fresh context opens the ordinary build at `/site/`, which must fetch nothing of the island until it joins (T59). Every `.glb` request of the run must start with `/retro/models/` or `/site/models/`, with at least one of each.
 - **Evidence.** `result.json` (rooms, distances walked, what unmount left, model paths, off-site origins) and the screenshots above. Written even when a step fails.
 
 ## Gotchas

@@ -34,6 +34,14 @@ export function firstPersonAnchor(): Vec3 | null {
   return anchor;
 }
 
+/** Every frame's right mitten in camera space; null out of first person. */
+let mitten: Vec3 | null = null;
+
+/** Where the first-person right hand is this frame, in camera space, or null. */
+export function firstPersonMitten(): Vec3 | null {
+  return mitten;
+}
+
 // The mitten centre in the bone frame (build.py: hand at -span - T * 0.35, then the rest
 // spread), turned to face the way the camera looks: the chibi faces +z, the camera -z.
 function restHand(s: -1 | 1): Vector3 {
@@ -88,6 +96,7 @@ export function Hands({ preset, visible, motion, hold, gesture }: HandsProps) {
       material.dispose();
       for (const a of arms) (a.pivot.children[0] as Mesh).geometry.dispose();
       anchor = null;
+      mitten = null;
     },
     [arms, material],
   );
@@ -135,6 +144,7 @@ export function Hands({ preset, visible, motion, hold, gesture }: HandsProps) {
       a.pivot.quaternion.premultiply(scratch.q.setFromAxisAngle(scratch.dir, a.s * 0.35));
     }
     anchor = shown && pose.anchor ? (anchor ?? new Vector3()).set(pose.anchor.x, pose.anchor.y, pose.anchor.z) : null;
+    mitten = shown ? pose.R.hand : null;
     last.current = { visible: shown, loco, hold: holding, gesture: state.gesture?.kind ?? null, hands: [pose.R.hand, pose.L.hand], anchor: pose.anchor };
   }, 0.5);
 

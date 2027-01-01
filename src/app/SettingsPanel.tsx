@@ -1,13 +1,23 @@
 import { useClientStore } from './clientStore';
+import { useSystemReducedMotion } from './motion';
+import { QualitySelect } from './QualitySelect';
 import { FOV_RANGE, ORBIT_FOV_RANGE, SENSITIVITY_RANGE } from './settings';
 
 export function SettingsPanel() {
   const settings = useClientStore((s) => s.settings);
+  const systemReduced = useSystemReducedMotion();
   const setSettings = useClientStore((s) => s.setSettings);
+  const edgesWait = useClientStore((s) => s.recipe !== null && s.canvasMsaa !== null && s.recipe.msaa !== s.canvasMsaa);
 
   return (
     <section className="board-settings" aria-label="Settings" data-settings>
       <h3>Settings</h3>
+      <QualitySelect />
+      {edgesWait && (
+        <p className="quality-note" role="status" data-quality-reload>
+          Edges change after a reload.
+        </p>
+      )}
       <label>
         <span>
           First-person field of view <output data-setting-value="fov">{settings.fov}</output>°
@@ -50,6 +60,26 @@ export function SettingsPanel() {
           onChange={(e) => setSettings({ ...settings, orbitFov: Number(e.target.value) })}
         />
       </label>
+      <label className="setting-check">
+        Sound
+        <input
+          type="checkbox"
+          checked={settings.sound}
+          data-setting="sound"
+          onChange={(e) => setSettings({ ...settings, sound: e.target.checked })}
+        />
+      </label>
+      <label className="setting-check">
+        Reduce motion
+        <input
+          type="checkbox"
+          checked={systemReduced || settings.reduceMotion}
+          disabled={systemReduced}
+          data-setting="reduceMotion"
+          onChange={(e) => setSettings({ ...settings, reduceMotion: e.target.checked })}
+        />
+      </label>
+      {systemReduced && <p className="quality-note">Your system asks for reduced motion.</p>}
     </section>
   );
 }

@@ -123,6 +123,19 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--sea); outli
       <p class="study" id="studyNote"></p>
     </fieldset>
 
+    <fieldset id="f-meadow">
+      <legend>Monoliths per column</legend>
+      <div class="row" id="meadowPick"></div>
+      <div id="meadowBoard" style="display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:4px"></div>
+      <p class="note" id="meadowNote"></p>
+    </fieldset>
+
+    <fieldset id="f-outcomes">
+      <legend>Outcomes on the summit (T90)</legend>
+      <div id="outcomePick"></div>
+      <p class="note">An experiment flies the notched teal cloth. A draft's cloth is rolled at the pole until it is planted. An insight lights a stone lantern on the rim beside the walk up, never on it.</p>
+    </fieldset>
+
     <fieldset>
       <legend>Sky across the hour</legend>
       <div class="ctl"><label for="minute">Retro minute</label><output id="minuteOut">0</output><input type="range" id="minute" min="0" max="60" step="0.5" value="15"></div>
@@ -173,7 +186,7 @@ const COLOUR_GROUPS = [
   ["Water", [["sea", "Sea"], ["shallows", "Sea bed"]]],
   ["Plants and rock", [["foliage", "Foliage"], ["foliageDark", "Foliage dark"], ["trunk", "Trunk"], ["rock", "Rock"]]],
   ["Station props", [["wood", "Wood"], ["card", "Card blocks"], ["flame", "Flame"], ["ember", "Ember"], ["flag", "Flag cloth"], ["cave", "Cave mouth"]]],
-  ["Monoliths", [["wentWell", "Went well"], ["improve", "Could improve"], ["question", "Questions"]]],
+  ["Monoliths", [["wentWell", "Went well"], ["improve", "Could improve"], ["question", "Questions"], ["columnSun", "Fourth column"], ["columnPlum", "Fifth column"]]],
 ];
 const SKY_ROWS = [["top", "Zenith"], ["horizon", "Horizon"], ["sun", "Sun"]];
 const SKY_KEYS = [["dawn", "Dawn · 0"], ["day", "Day · 30"], ["golden", "Golden · 60"]];
@@ -182,7 +195,7 @@ const DIRECTIONS = [
   { id: "peak", name: "Peak pastel", blurb: "Soft mint and lilac, three steps, thin slate outline on props only.",
     palette: { sand: "#F6E3B4", wetSand: "#E6CB95", grassLow: "#AEDD92", grassMid: "#9FD488", grassHigh: "#8FC97E", alpine: "#C6E4AA", cliff: "#CDC1DC", snow: "#FFFFFF", path: "#FFF4D6",
       sea: "#79CFE0", shallows: "#A9E3D9", foliage: "#8FCF7E", foliageDark: "#6DB57A", trunk: "#9C7458", rock: "#BCB0CB",
-      wood: "#C99A6E", card: "#FFF8EE", flame: "#FFC65C", ember: "#FF8A5B", flag: "#F7B6C8", cave: "#4B3F5C", wentWell: "#8ED6A0", improve: "#F6A08E", question: "#8EC5F0" },
+      wood: "#C99A6E", card: "#FFF8EE", flame: "#FFC65C", ember: "#FF8A5B", flag: "#F7B6C8", cave: "#4B3F5C", wentWell: "#8ED6A0", improve: "#F6A08E", question: "#8EC5F0", columnSun: "#FFD84A", columnPlum: "#7A4FD0" },
     shading: { toonSteps: 3, shadowFloor: 0.45, ambient: 1.25, sun: 1.7 },
     outline: { props: true, terrain: false, thickness: 0.004, colour: "#2B3A44" },
     sky: { dawn: { top: "#8FB4E6", horizon: "#FBD5C2", sun: "#FFB98A" }, day: { top: "#6EC1F0", horizon: "#D9F0F6", sun: "#FFF4DC" }, golden: { top: "#7B98D6", horizon: "#FFC98B", sun: "#FF9A55" },
@@ -190,7 +203,7 @@ const DIRECTIONS = [
   { id: "bigwalk", name: "Big Walk bold", blurb: "Saturated chunky colour, two hard steps, heavy ink outline on everything.",
     palette: { sand: "#FFD98A", wetSand: "#F0BE66", grassLow: "#78CC5C", grassMid: "#66C04F", grassHigh: "#55B046", alpine: "#A3D86A", cliff: "#A58BC4", snow: "#FFFFFF", path: "#FFE9B8",
       sea: "#2DB3D3", shallows: "#6EDCCF", foliage: "#4FB85A", foliageDark: "#2E9A57", trunk: "#8A5638", rock: "#9C8AAF",
-      wood: "#B5774A", card: "#FFFDF5", flame: "#FFB31F", ember: "#FF6A2B", flag: "#FF6B8B", cave: "#2E2440", wentWell: "#4CC37A", improve: "#FF7A5C", question: "#4AA8F0" },
+      wood: "#B5774A", card: "#FFFDF5", flame: "#FFB31F", ember: "#FF6A2B", flag: "#FF6B8B", cave: "#2E2440", wentWell: "#4CC37A", improve: "#FF7A5C", question: "#4AA8F0", columnSun: "#FFD84A", columnPlum: "#7A4FD0" },
     shading: { toonSteps: 2, shadowFloor: 0.55, ambient: 1.1, sun: 1.9 },
     outline: { props: true, terrain: true, thickness: 0.006, colour: "#1E2430" },
     sky: { dawn: { top: "#5C8FE0", horizon: "#FFC2A8", sun: "#FF9E6B" }, day: { top: "#3DA9F2", horizon: "#BDE9FA", sun: "#FFF1C9" }, golden: { top: "#5872CF", horizon: "#FFB066", sun: "#FF7F3A" },
@@ -198,7 +211,7 @@ const DIRECTIONS = [
   { id: "storybook", name: "Storybook dusk", blurb: "Muted warm paper tones, four soft steps, fine brown outline.",
     palette: { sand: "#EBD9B4", wetSand: "#D5BE93", grassLow: "#B7CC93", grassMid: "#A6BF85", grassHigh: "#94B078", alpine: "#C9D3A2", cliff: "#B9A9A6", snow: "#FBF6EC", path: "#F3E6CC",
       sea: "#86BFC4", shallows: "#B4D6C8", foliage: "#93B57A", foliageDark: "#6F9A6A", trunk: "#86634C", rock: "#AEA09C",
-      wood: "#B48863", card: "#FBF3E4", flame: "#FFC870", ember: "#F08A5D", flag: "#E9A1A1", cave: "#4A3B3A", wentWell: "#9CC79A", improve: "#E79C86", question: "#94B7D6" },
+      wood: "#B48863", card: "#FBF3E4", flame: "#FFC870", ember: "#F08A5D", flag: "#E9A1A1", cave: "#4A3B3A", wentWell: "#9CC79A", improve: "#E79C86", question: "#94B7D6", columnSun: "#FFD84A", columnPlum: "#7A4FD0" },
     shading: { toonSteps: 4, shadowFloor: 0.35, ambient: 1.35, sun: 1.5 },
     outline: { props: true, terrain: false, thickness: 0.003, colour: "#4A3428" },
     sky: { dawn: { top: "#A9B6D6", horizon: "#F4D2BC", sun: "#F7B48B" }, day: { top: "#9CC6E0", horizon: "#E8EEE6", sun: "#FFF1D8" }, golden: { top: "#9A93C2", horizon: "#F6BF92", sun: "#F09160" },
@@ -206,7 +219,7 @@ const DIRECTIONS = [
   { id: "current", name: "Current build", blurb: "What the game draws today: Terrain.tsx colours, smooth light, flat sky, no outline.",
     palette: { sand: "#F3E2AE", wetSand: "#E3D197", grassLow: "#A6DC8A", grassMid: "#98D482", grassHigh: "#8BCB7B", alpine: "#BCE0A2", cliff: "#B2A4BF", snow: "#FFFFFF", path: "#FFF6DA",
       sea: "#62C6DC", shallows: "#E3D197", foliage: "#98D482", foliageDark: "#8BCB7B", trunk: "#A99C8C", rock: "#A99C8C",
-      wood: "#A99C8C", card: "#FFF6DA", flame: "#FFC65C", ember: "#FF8A5B", flag: "#F7B6C8", cave: "#4B3F5C", wentWell: "#8ED6A0", improve: "#F6A08E", question: "#8EC5F0" },
+      wood: "#A99C8C", card: "#FFF6DA", flame: "#FFC65C", ember: "#FF8A5B", flag: "#F7B6C8", cave: "#4B3F5C", wentWell: "#8ED6A0", improve: "#F6A08E", question: "#8EC5F0", columnSun: "#FFD84A", columnPlum: "#7A4FD0" },
     shading: { toonSteps: 8, shadowFloor: 0.15, ambient: 1.4, sun: 1.6 },
     outline: { props: false, terrain: false, thickness: 0.004, colour: "#2B3A44" },
     sky: { dawn: { top: "#AEDDF3", horizon: "#AEDDF3", sun: "#FFFFFF" }, day: { top: "#AEDDF3", horizon: "#AEDDF3", sun: "#FFFFFF" }, golden: { top: "#AEDDF3", horizon: "#AEDDF3", sun: "#FFFFFF" },
@@ -221,17 +234,17 @@ const STOPS = { fire: { x: -55, z: 55, r: 10 }, signs: { x: -32, z: 36, r: 8 }, 
 // Phase windows in the 60-minute retro, from docs/design.md. A study shows its station at the middle of its window.
 const STATION = {
   fire: { name: "Campfire", phase: "Set the context", from: 0, to: 5, dist: 12, side: 0.35, h: 4.5,
-    note: "Dawn on the beach. Log benches round a stone ring; the fire takes the mood logs. The flame and ember colours carry the whole scene, so judge them here." },
+    note: "Dawn on the beach. Log benches round a stone ring; the fire takes the mood logs. The flame and ember colours carry the whole scene, so judge them here. The flat stones between the fire and the benches count who has answered the health check." },
   signs: { name: "Signposts", phase: "Review previous actions", from: 5, to: 10, dist: 11, side: -0.5, h: 4,
     note: "One signpost per prior action: standing, knocked down (done) and carried uphill. Wood and card colours should separate cleanly." },
   meadow: { name: "Monoliths", phase: "Gather reflections", from: 10, to: 20, dist: 19, side: 0.3, h: 6,
-    note: "Three giant monoliths for went well, could improve and questions, with face-down card blocks at their feet. They must read apart at a glance, also for colour-blind teammates." },
+    note: "One giant monolith per column of the retro's format, its name on a card plaque, with face-down card blocks at their feet. They must read apart at a glance, also for colour-blind teammates." },
   stack: { name: "Stacking ground", phase: "Cluster and clarify", from: 20, to: 30, dist: 14, side: -0.4, h: 5,
     note: "One tower of card blocks per theme. Tower height is the signal, so blocks need a clear edge against the sky and each other." },
-  ridge: { name: "Ridge", phase: "Vote and discuss", from: 30, to: 50, dist: 16, side: 0.45, h: 5,
-    note: "Pebble piles at each tower, a brazier per discussed topic, and the parking cave in the rock. Check the cave mouth reads as a place you can walk into." },
+  ridge: { name: "Ridge", phase: "Vote and discuss", from: 30, to: 50, dist: 20, side: 0.45, h: 5,
+    note: "Pebble piles at each tower, a brazier per discussed topic, the parking cave in the rock, and the sign with the topic and its note. Check the cave mouth reads as a place you can walk into." },
   summit: { name: "Summit", phase: "Agree actions", from: 50, to: 60, dist: 13, side: -0.3, h: 4,
-    note: "Golden hour. A flag per action round a stone cairn and the facilitator compass. The flag cloth has to hold up against the warm sky." },
+    note: "Golden hour. A flag per action round a stone cairn and the facilitator compass, the five rating stones, and a small flag held up by a player. The flag cloth has to hold up against the warm sky, and the numbers have to read from the centre." },
 };
 
 function smoothstep(a, b, x) { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
@@ -306,7 +319,7 @@ const M = {
   sea: mat("sea", { transparent: true, opacity: 0.84 }, "none"),
   path: mat("path"), foliage: mat("foliage"), foliageDark: mat("foliageDark"), trunk: mat("trunk"), rock: mat("rock"),
   wood: mat("wood"), card: mat("card"), flag: mat("flag", { side: THREE.DoubleSide }), cave: mat("cave"),
-  wentWell: mat("wentWell"), improve: mat("improve"), question: mat("question"),
+  wentWell: mat("wentWell"), improve: mat("improve"), question: mat("question"), columnSun: mat("columnSun"), columnPlum: mat("columnPlum"),
   cloud: mat(null, { color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 0.25 }, "props"),
   flame: mat("flame", { emissiveIntensity: 1 }, "none"), ember: mat("ember", { emissiveIntensity: 0.9 }, "none"),
 };
@@ -381,7 +394,7 @@ function terrainColourAttr(palette) {
   const a = new THREE.BufferAttribute(arr, 3); if (terrainColours.size > 8) terrainColours.clear(); terrainColours.set(key, a); return a;
 }
 terrainGeo.setAttribute("color", terrainColourAttr(look.palette));
-const terrain = new THREE.Mesh(terrainGeo, M.terrain); terrain.receiveShadow = true; scene.add(terrain);
+const terrain = new THREE.Mesh(terrainGeo, M.terrain); terrain.castShadow = terrain.receiveShadow = true; M.terrain.shadowSide = THREE.FrontSide; scene.add(terrain);
 const sea = new THREE.Mesh(new THREE.CircleGeometry(900, 64), M.sea); sea.rotation.x = -Math.PI / 2; sea.receiveShadow = true; scene.add(sea);
 
 /* ================= scatter: trail stones, rocks, trees, clouds ================= */
@@ -442,7 +455,14 @@ function cardBlock(parent, x, y, z, accent, ry = 0, s = 0.62) {
   return b;
 }
 
-// Campfire: stone ring, log teepee, flame, four log benches, mood logs tossed in.
+// look.json `stations.fire.answerStones` is this object: one plain stone per person who has answered the health check (T83), in metres and a palette role.
+const ANSWER_STONES = { r: 2.2, start: 100, step: 15, most: 24, size: [0.24, 0.13, 0.2], role: "rock" };
+function buildAnswerStones(g, count) {
+  const { r, start, step, most, size: [sx, sy, sz], role } = ANSWER_STONES, stones = [];
+  for (let i = 0; i < Math.min(count, most); i++) { const a = (start + i * step) * Math.PI / 180, x = Math.cos(a) * r, z = Math.sin(a) * r; stones.push(part(G.dodec, { x, y: groundAt(g, x, z) + sy * 0.6, z, ry: Math.PI / 2 - a, sx, sy, sz })) }
+  g.add(merged(stones, M[role]));
+}
+// Campfire: stone ring, log teepee, flame, four log benches, mood logs tossed in, and the answer stones.
 {
   const g = stationGroup("fire");
   const ring = []; for (let i = 0; i < 9; i++) { const a = (i / 9) * Math.PI * 2; ring.push(part(G.dodec, { x: Math.cos(a) * 1.25, y: 0.18, z: Math.sin(a) * 1.25, ry: i, sx: 0.36, sy: 0.28, sz: 0.36 })) }
@@ -452,6 +472,7 @@ function cardBlock(parent, x, y, z, accent, ry = 0, s = 0.62) {
   const benches = []; for (let i = 0; i < 4; i++) { const a = (i / 4) * Math.PI * 2 + 0.4; const x = Math.cos(a) * 4, z = Math.sin(a) * 4; benches.push(part(G.cyl, { x, y: groundAt(g, x, z) + 0.28, z, ry: -a, rx: Math.PI / 2, sx: 0.3, sy: 2.2, sz: 0.3 })) }
   g.add(merged(benches, M.wood));
   flame(g, 0, 0.25, 0, 1.0);
+  buildAnswerStones(g, 7);
   [0, 3, 6].forEach((p, i) => { const m = mat(null, { color: PLAYER[p] }); const l = new THREE.Mesh(G.cyl, m); l.scale.set(0.09, 0.7, 0.09); l.position.set(0.7 * Math.cos(i * 2), 0.25, 0.7 * Math.sin(i * 2)); l.rotation.set(1.2, i * 2, 0.3); l.castShadow = true; g.add(l) });
 }
 // Signposts: three standing, one knocked down. Board colour = card, post = wood.
@@ -467,15 +488,9 @@ function cardBlock(parent, x, y, z, accent, ry = 0, s = 0.62) {
     if (i === 3) { sp.rotation.z = Math.PI / 2 - 0.08; sp.position.y = y + 0.12 } // knocked down: done
   });
 }
-// Monoliths: three giant rounded stones in the reflection colours, card blocks at their feet.
+// The meadow's flowers. Its monoliths follow the column count, below (T82).
 {
   const g = stationGroup("meadow");
-  [["wentWell", -7], ["improve", 0], ["question", 7]].forEach(([role, x], i) => {
-    const z = -3 + Math.abs(x) * 0.25, y = groundAt(g, x, z);
-    const m = new THREE.Mesh(roundedBox(2.4, 5.4, 1.3, 0.45), M[role]); m.position.set(x, y + 2.55, z); m.rotation.set(0.03 * (i - 1), -x * 0.03, (i - 1) * -0.03); m.castShadow = m.receiveShadow = true; g.add(m);
-    const plinth = new THREE.Mesh(G.dodec, M.rock); plinth.scale.set(1.9, 0.45, 1.2); plinth.position.set(x, y + 0.05, z); plinth.castShadow = true; g.add(plinth);
-    for (let k = 0; k < 4; k++) { const cx = x + (k - 1.5) * 0.85, cz = z + 2.0 + (k % 2) * 0.6; cardBlock(g, cx, groundAt(g, cx, cz), cz, M[role], k * 0.4) }
-  });
   const flowers = []; const rnd = mulberry32(5);
   for (let i = 0; i < 60; i++) { const a = rnd() * Math.PI * 2, r = 9 + rnd() * 10, x = Math.cos(a) * r, z = Math.sin(a) * r; flowers.push(part(G.ico0, { x, y: groundAt(g, x, z) + 0.15, z, sx: 0.16, sy: 0.16, sz: 0.16 })) }
   const fm = merged(flowers, M.flag, true, false); g.add(fm);
@@ -488,7 +503,28 @@ function cardBlock(parent, x, y, z, accent, ry = 0, s = 0.62) {
     for (let k = 0; k < n; k++) cardBlock(g, x + Math.sin(k * 2.1) * 0.06, y + k * 0.41, z + Math.cos(k * 1.7) * 0.06, M[role], k * 0.35 + x, 0.66);
   });
 }
-// Ridge: braziers by the towers, pebble piles, the parking cave cut into a rock.
+// look.json `stations.ridge.sign` is this object: the running topic's name and note (T85), in metres and palette roles.
+const SIGN = { x: 8, z: 5, yaw: -1.7, board: { width: 4.2, height: 2.5, depth: 0.14, base: 1 }, frame: 0.12, post: { width: 0.24, height: 3.8 }, roles: { board: "card", frame: "wood", post: "wood" } };
+function buildSign(g) {
+  const { x, z, yaw, board, frame, post, roles } = SIGN, sign = new THREE.Group();
+  const box = (role, w, h, d, px, py, pz) => { const m = new THREE.Mesh(G.box, M[role]); m.scale.set(w, h, d); m.position.set(px, py, pz); m.castShadow = m.receiveShadow = true; sign.add(m) };
+  sign.position.set(x, groundAt(g, x, z), z); sign.rotation.y = yaw;
+  const mid = board.base + board.height / 2;
+  box(roles.board, board.width, board.height, board.depth, 0, mid, 0);
+  for (const s of [-1, 1]) {
+    box(roles.frame, board.width, frame, board.depth * 1.6, 0, mid + s * (board.height + frame) / 2, 0);
+    const px = s * (board.width + post.width) / 2, foot = groundAt(g, x + Math.cos(yaw) * px, z - Math.sin(yaw) * px) - sign.position.y - 0.2;
+    box(roles.post, post.width, post.height - foot, post.width, px, (post.height + foot) / 2, 0);
+  }
+  const c = document.createElement("canvas"); c.width = 1024; c.height = Math.round(1024 * board.height / board.width);
+  const t = c.getContext("2d"); t.fillStyle = "#1E2430"; t.font = "700 76px system-ui, sans-serif"; t.fillText("Release flow", 56, 116);
+  t.font = "400 56px system-ui, sans-serif"; ["Split the deploy job in two.", "Try it for a week, then look", "at the timings together."].forEach((l, i) => t.fillText(l, 56, 220 + i * 76));
+  const map = new THREE.CanvasTexture(c); map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 8;
+  const text = new THREE.MeshBasicMaterial({ map, transparent: true, toneMapped: false }); text.userData.outlineParameters = { visible: false };
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(board.width, board.height), text); face.position.set(0, mid, board.depth / 2 + 0.01); sign.add(face);
+  return sign;
+}
+// Ridge: braziers by the towers, pebble piles, the parking cave cut into a rock, the topic sign.
 {
   const g = stationGroup("ridge");
   [[-3, -2], [0.5, -3.5], [4, -2]].forEach(([x, z], i) => {
@@ -505,10 +541,38 @@ function cardBlock(parent, x, y, z, accent, ry = 0, s = 0.62) {
   const hill = new THREE.Mesh(G.dodec, M.rock); hill.scale.set(3.6, 2.8, 3.2); hill.position.set(0, 1.0, -1.2); hill.castShadow = hill.receiveShadow = true; cave.add(hill);
   const mouthShape = new THREE.Shape(); mouthShape.moveTo(-1, 0); mouthShape.lineTo(1, 0); mouthShape.lineTo(1, 1.0); mouthShape.absarc(0, 1.0, 1, 0, Math.PI, false); mouthShape.lineTo(-1, 0);
   const mouth = new THREE.Mesh(new THREE.ExtrudeGeometry(mouthShape, { depth: 0.2, bevelEnabled: false }), M.cave); mouth.position.set(0, 0, 1.85); mouth.scale.set(1.15, 1.1, 1); cave.add(mouth);
+  g.add(buildSign(g));
+}
+// look.json `stations.summit.stones` and `.heldFlag` are these objects: the wrap-up reads (T84), in metres and palette roles.
+const STONES = { r: 5.8, start: -5.5, step: 14, radius: 0.5, height: 0.5, lip: 0.08, digit: 0.72, roles: { stone: "path", chosen: "flag" } };
+const HELD_FLAG = { pole: { below: 0.22, above: 0.68, radius: 0.025 }, cloth: { width: 0.5, height: 0.34, depth: 0.03 }, digit: 0.3, roles: { pole: "wood", cloth: "flag" } };
+function digit(n, size) {
+  const c = document.createElement("canvas"); c.width = c.height = 128;
+  const t = c.getContext("2d"); t.fillStyle = "#1E2430"; t.font = "700 112px system-ui, sans-serif"; t.textAlign = "center"; t.textBaseline = "middle"; t.fillText(n, 64, 70);
+  const map = new THREE.CanvasTexture(c); map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 8;
+  const text = new THREE.MeshBasicMaterial({ map, transparent: true, toneMapped: false }); text.userData.outlineParameters = { visible: false };
+  return new THREE.Mesh(new THREE.PlaneGeometry(size, size), text);
+}
+function buildStones(g, order, chosen) {
+  const { r, start, step, radius, height, lip, digit: size, roles } = STONES;
+  order.forEach((n, i) => {
+    const a = (start + i * step) * Math.PI / 180, x = Math.cos(a) * r, z = Math.sin(a) * r;
+    const top = Math.max(groundAt(g, x, z), groundAt(g, x * (1 - radius / r), z * (1 - radius / r))) + lip;
+    const stone = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, height, 18), M[n === chosen ? roles.chosen : roles.stone]); stone.position.set(x, top - height / 2, z); stone.castShadow = stone.receiveShadow = true; g.add(stone);
+    const face = digit(n, size); face.rotation.set(-Math.PI / 2, 0, 0); const turn = new THREE.Group(); turn.add(face); turn.position.set(x, top + 0.01, z); turn.rotation.y = Math.atan2(-Math.cos(a), -Math.sin(a)); g.add(turn);
+  });
+}
+function buildHeldFlag(n) {
+  const { pole, cloth, digit: size, roles } = HELD_FLAG, f = new THREE.Group(), tall = pole.below + pole.above;
+  const stick = new THREE.Mesh(new THREE.CylinderGeometry(pole.radius, pole.radius, tall, 6), M[roles.pole]); stick.position.y = (pole.above - pole.below) / 2; f.add(stick);
+  const sheet = new THREE.Mesh(new THREE.BoxGeometry(cloth.width, cloth.height, cloth.depth), M[roles.cloth]); sheet.position.set(cloth.width / 2, pole.above - cloth.height / 2, 0); f.add(sheet);
+  if (n) { const face = digit(n, size); face.position.set(cloth.width / 2, pole.above - cloth.height / 2, cloth.depth / 2 + 0.005); f.add(face) }
+  return f;
 }
 // Summit: stone cairn, a flag per action, the facilitator's compass on a plinth.
+let summitStudy = null;
 {
-  const g = stationGroup("summit");
+  const g = summitStudy = stationGroup("summit");
   const cairn = []; [[0, 0.3, 0.9], [0.1, 0.85, 0.7], [-0.05, 1.3, 0.5], [0.05, 1.65, 0.32]].forEach(([x, y, s], i) => cairn.push(part(G.dodec, { x, y, z: 0, ry: i, sx: s, sy: s * 0.6, sz: s })));
   g.add(merged(cairn, M.rock));
   for (let i = 0; i < 5; i++) {
@@ -524,6 +588,7 @@ function cardBlock(parent, x, y, z, accent, ry = 0, s = 0.62) {
   const dial = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.6, 0.08, 20), M.card); dial.position.set(-2.4, plinth.position.y + 0.5, 2); g.add(dial);
   const needle = new THREE.Mesh(G.cone, M.improve); needle.scale.set(0.09, 0.9, 0.04); needle.rotation.z = Math.PI / 2; needle.position.set(-2.4, dial.position.y + 0.08, 2); g.add(needle);
   anims.push((t) => { needle.rotation.y = t * 0.7 });
+  buildStones(g, [3, 1, 5, 2, 4], 4);
 }
 
 /* ================= house-head characters (geometry from art/house-head/lab.html, preset table from spec.json) ================= */
@@ -602,8 +667,179 @@ STOP_ORDER.forEach((id, si) => {
   spots.forEach(([dx, dz], k) => {
     const c = buildCharacter((si * 2 + k) % 16); const x = s.x + dx, z = s.z + dz; c.position.set(x, heightAt(x, z), z);
     c.rotation.y = Math.atan2(s.x - x, s.z - z) + (k ? 0.5 : -0.4); scene.add(c); people.push(c);
+    // Held out in front at 1.1 m, as a carried thing is; the camera's own player sees their number.
+    if (id === "summit") { const f = buildHeldFlag(k ? 0 : 4); f.position.set(0, 1.1, 0.7); f.rotation.y = Math.PI; c.add(f) }
   });
 });
+
+/* ================= throwables: the ball, the paper plane and the crate of planes (T70) ================= */
+// look.json `throwables` is this object. Metres and palette roles; the plane's nose points along +z.
+const THROWABLES = {
+  ball: { diameter: 0.8, panels: ["candyPink", "card", "candyYellow", "card", "candyTeal", "card"], caps: "card", capAngle: 0.3 },
+  plane: { length: 0.75, span: 0.68, dihedral: 0.09, keel: 0.17, thickness: 0.036, stripe: 0.1, body: "card", accent: "candyOrange" },
+  pile: { planes: 16, r: 3.3, angle: 1.185, height: 0.42, gap: 0.15, wood: "wood" },
+};
+// The candy roles live in look.json (T46); this page's directions predate them, so they start from these.
+const CANDY = { candyPurple: "#A57BE8", candyPink: "#FF7EB9", candyYellow: "#FFD84A", candyTeal: "#2FCFC1", candyOrange: "#FF9846" };
+const toyMats = {};
+const toyMat = (role) => (toyMats[role] ||= M[role] || mat(role, { color: CANDY[role] }));
+function painted(byRole, faceted) { const g = new THREE.Group(); for (const [role, parts] of Object.entries(byRole)) g.add(merged(parts, toyMat(role), faceted)); return g }
+function buildBall() {
+  const { diameter, panels, caps, capAngle } = THROWABLES.ball, r = diameter / 2, wide = (Math.PI * 2) / panels.length, by = {};
+  panels.forEach((role, i) => (by[role] ||= []).push(part(new THREE.SphereGeometry(r, 4, 20, i * wide, wide))));
+  for (const rx of [0, Math.PI]) (by[caps] ||= []).push(part(new THREE.SphereGeometry(r * 1.025, 20, 3, 0, Math.PI * 2, 0, capAngle), { rx }));
+  return painted(by, false);
+}
+// A folded sheet: one triangle with a little thickness, closed so the ink hull works on it.
+function sheet(a, b, c, t) {
+  const [A, B, C] = [a, b, c].map((v) => new THREE.Vector3(...v)), n = B.clone().sub(A).cross(C.clone().sub(A)).setLength(t / 2);
+  const up = [A, B, C].map((v) => v.clone().add(n)), dn = [A, B, C].map((v) => v.clone().sub(n)), tri = [up[0], up[1], up[2], dn[0], dn[2], dn[1]];
+  for (let i = 0; i < 3; i++) { const j = (i + 1) % 3; tri.push(dn[i], dn[j], up[j], dn[i], up[j], up[i]) }
+  const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(tri.flatMap((v) => v.toArray()), 3)); g.computeVertexNormals(); return g;
+}
+function buildPlane() {
+  const { length, span, dihedral, keel, thickness: t, stripe, body, accent } = THROWABLES.plane, l = length / 2, w = span / 2;
+  const wings = [], fold = [sheet([0, 0, l], [0, 0, -l], [0, -keel, -l], t)];
+  for (const s of [-1, 1]) {
+    wings.push(sheet([0, 0, l], [s * w, dihedral, -l], [s * 0.012, 0, -l], t));
+    fold.push(sheet([0, t, l * 0.94], [s * stripe, t + 0.02, -l * 1.02], [0, t, -l * 1.02], t));
+  }
+  return painted({ [body]: wings, [accent]: fold }, true);
+}
+// Two rows of planes standing nose up in an open crate, centred on the crate's floor.
+function buildCrate() {
+  const { planes, height, gap, wood } = THROWABLES.pile, { length, span, keel } = THROWABLES.plane, rows = planes / 2, g = new THREE.Group(), walls = [];
+  const w = span * 2 + 0.24, d = gap * (rows - 1) + keel + 0.24;
+  for (const y of [0.1, 0.3]) for (const s of [-1, 1]) walls.push(part(G.box, { y, z: (s * d) / 2, sx: w + 0.06, sy: 0.16, sz: 0.05 }), part(G.box, { y, x: (s * w) / 2, sx: 0.05, sy: 0.16, sz: d }));
+  walls.push(part(G.box, { y: 0.04, sx: w, sy: 0.05, sz: d }));
+  for (const x of [-1, 1]) for (const z of [-1, 1]) walls.push(part(G.box, { x: (x * w) / 2, y: height / 2, z: (z * d) / 2, sx: 0.1, sy: height, sz: 0.1 }));
+  g.add(merged(walls, toyMat(wood)));
+  for (let i = 0; i < planes; i++) { const p = buildPlane(); p.position.set((i % 2 ? 1 : -1) * (span / 2 + 0.04), 0.08 + length / 2, (Math.floor(i / 2) - (rows - 1) / 2) * gap + 0.05); p.rotation.x = -Math.PI / 2; g.add(p) }
+  return g;
+}
+// Shown in the Throwables view alone, so the station studies keep their own props.
+const toyScene = new THREE.Group(); toyScene.visible = false; scene.add(toyScene);
+{
+  const s = STOPS.fire, { r, angle } = THROWABLES.pile; toyScene.position.set(s.x, heightAt(s.x, s.z), s.z);
+  const put = (o, x, z, up = 0) => { o.position.set(x, groundAt(toyScene, x, z) + up, z); toyScene.add(o); return o };
+  put(buildCrate(), Math.cos(angle) * r, Math.sin(angle) * r);
+  put(buildBall(), 3.2, 4.6, THROWABLES.ball.diameter / 2).rotation.set(0.5, 0.4, 0.35);
+  const c = put(buildCharacter(12), -0.6, 5.2); c.rotation.y = 1.1;
+  const flying = put(buildPlane(), 0.9, 5.4, 1.7); flying.rotation.set(-0.1, 1.2, 0.35, "YXZ");
+}
+
+/* ================= an experiment's flag and an insight's lantern (T90) ================= */
+// look.json `stations.summit.experimentCloth` and `lantern` are these objects. Game size, in metres, from the summit's centre, on the
+// game's own placements (src/world/stations/layout.ts flags and lanterns, fixtures.tsx Summit): poles 2.6 m, an action's cloth 1.1 by 0.7.
+const EXPERIMENT_CLOTH = { height: 2.35, depth: 0.06, outline: [[0, -0.35], [1.2, -0.35], [0.85, 0], [1.2, 0.35], [0, 0.35]], stripe: { x: 0.3, width: 0.16, height: 0.71, depth: 0.08 }, roles: { cloth: "candyTeal", stripe: "card" } };
+const LANTERN = {
+  sides: 6, stone: [[0.26, 0.34, 0.2, 0.06], [0.12, 0.16, 0.34, 0.32], [0.3, 0.22, 0.1, 0.52], [0.06, 0.42, 0.24, 0.98], [0.05, 0.08, 0.1, 1.13]], light: [[0.2, 0.2, 0.32, 0.72]],
+  bars: { r: 0.21, y: 0.72, width: 0.045, height: 0.33 }, foot: 0.34, layout: { r: 7, start: 20, step: 9, perSide: 6, row: 1.1 }, roles: { stone: "rock", light: "flame", bars: "trunk" },
+};
+const FURLED = { scale: [0.2, 1, 3] }; // look.json `stations.summit.furled`: a draft's cloth, rolled at the pole (T93)
+const FLAGS = { r: 3, perRing: 8, row: 1.6 };
+const outcomes = { flags: 5, drafts: 0, insights: 3 };
+const outcomeScene = new THREE.Group(); outcomeScene.visible = false; scene.add(outcomeScene);
+const slab = (w, h, x, y, d = 0.06) => part(G.box, { x, y, sx: w, sy: h, sz: d });
+const tube = (top, bottom, h, y, sides = 6) => part(new THREE.CylinderGeometry(top, bottom, h, sides).toNonIndexed(), { y });
+function experimentCloth() {
+  const { height: y, depth, outline, stripe, roles } = EXPERIMENT_CLOTH, g = new THREE.ExtrudeGeometry(new THREE.Shape(outline.map(([u, v]) => new THREE.Vector2(u, v))), { depth, bevelEnabled: false }); g.translate(0, 0, -depth / 2);
+  return { [roles.cloth]: [part(g, { y })], [roles.stripe]: [slab(stripe.width, stripe.height, stripe.x, y, stripe.depth)] };
+}
+function buildFlag(experiment, draft) { const g = new THREE.Group(), cloth = painted(experiment ? experimentCloth() : { flag: [slab(1.1, 0.7, 0.55, 2.35)] }, true); if (draft) cloth.scale.set(...FURLED.scale); g.add(cloth, merged([tube(0.06, 0.08, 2.6, 1.3)], M.wood)); return g }
+function buildLantern() {
+  const { sides, stone, light, bars, roles } = LANTERN, turn = (i) => (i / sides) * Math.PI * 2;
+  return painted({
+    [roles.stone]: stone.map((t) => tube(...t, sides)), [roles.light]: light.map((t) => tube(...t, sides)),
+    [roles.bars]: Array.from({ length: sides }, (_, i) => part(G.box, { x: Math.sin(turn(i)) * bars.r, z: Math.cos(turn(i)) * bars.r, y: bars.y, sx: bars.width, sy: bars.height, sz: bars.width, ry: turn(i) })),
+  }, true);
+}
+function buildOutcomes() {
+  outcomeScene.clear();
+  const s = STOPS.summit, g = outcomeScene; g.position.set(s.x, heightAt(s.x, s.z), s.z);
+  const put = (o, x, z, yaw = 0, y = groundAt(g, x, z)) => { o.position.set(x, y, z); o.rotation.y = yaw; g.add(o) };
+  for (let i = 0; i < outcomes.flags; i++) {
+    const ring = Math.floor(i / FLAGS.perRing), a = ((i % FLAGS.perRing + ring / 2) * Math.PI * 2) / FLAGS.perRing, r = FLAGS.r + ring * FLAGS.row;
+    put(buildFlag(i % 2 === 1, i >= outcomes.flags - outcomes.drafts), Math.cos(a) * r, Math.sin(a) * r, -a);
+  }
+  const { r, start, step, perSide, row } = LANTERN.layout, walk = Math.atan2(STOPS.ridge.z - s.z, STOPS.ridge.x - s.x);
+  for (let i = 0; i < outcomes.insights; i++) {
+    const pair = Math.floor(i / 2), away = ((start + (pair % perSide) * step) * Math.PI) / 180, a = walk + (i % 2 ? -away : away), out = r + Math.floor(pair / perSide) * row, foot = out + LANTERN.foot;
+    const x = Math.cos(a) * out, z = Math.sin(a) * out; put(buildLantern(), x, z, 0, Math.min(groundAt(g, x, z), groundAt(g, Math.cos(a) * foot, Math.sin(a) * foot)));
+  }
+  put(merged([[0, 0, 0, 1.7], [0.12, 0.6, 0.7, 1.3], [-0.06, 1.1, 1.5, 0.95], [0.05, 1.5, 2.3, 0.6]].map(([x, y, ry, k]) => part(G.dodec, { x, y: y + 0.3, ry, sx: k * 0.55, sy: k * 0.35, sz: k * 0.55 })), M.rock), 3.6, -4.8);
+  put(painted({ rock: [tube(0.8, 0.95, 1.2, 0.6, 8)], card: [tube(0.7, 0.7, 0.1, 1.25, 20)], improve: [slab(1.1, 0.05, 0, 1.33, 0.12)] }, true), -4.8, -3.6);
+  buildStones(g, [3, 1, 5, 2, 4], 4);
+  put(buildCharacter(3), 0.3, 0.4, Math.PI * 0.8); put(buildCharacter(8), -1.7, -1.9, 0.9);
+}
+function syncOutcomes() { buildOutcomes(); for (const [k, v] of Object.entries(outcomes)) { $("outcome-" + k).value = v; $("outcome-" + k + "-out").textContent = v } }
+function buildOutcomeControls() {
+  for (const [key, label] of [["flags", "Flags, every second one an experiment"], ["drafts", "Of those, still drafts"], ["insights", "Insights"]]) {
+    const w = document.createElement("div"); w.className = "ctl"; w.innerHTML = `<label for="outcome-${key}">${label}</label><output id="outcome-${key}-out"></output><input type="range" id="outcome-${key}" min="0" max="24" step="1">`;
+    w.querySelector("input").addEventListener("input", (e) => { outcomes[key] = Number(e.target.value); syncOutcomes(); if (viewId !== "outcomes") setView("outcomes", true) }); $("outcomePick").append(w);
+  }
+}
+
+/* ================= monoliths for three, four and five columns (T82) ================= */
+// look.json `columns` and `stations.meadow.monoliths` are these objects. Game size, in metres, in the meadow's
+// own frame (src/world/stations/layout.ts): x across, z toward the approaching player.
+const COLUMNS = {
+  green: { role: "wentWell", board: "#1A7A42", shade: "#125C31" }, coral: { role: "improve", board: "#C93F27", shade: "#96301E" }, blue: { role: "question", board: "#2459B8", shade: "#1A4289" },
+  sun: { role: "columnSun", board: "#6B4700", shade: "#4F3400" }, plum: { role: "columnPlum", board: "#4B2A8C", shade: "#371E68" },
+};
+const MONOLITHS = {
+  yaw: -0.87, fan: 0.25, width: 3.6, depth: 2, sink: 0.4,
+  // Per column count: cards per row in front, then [x, z, stone height]. Five need rows of three, or neighbouring columns' cards run into one line.
+  layouts: {
+    3: { row: 4, spots: [[-10.5, -4.5, 8], [0, -7.5, 9], [10.5, -4.5, 7.5]] },
+    4: { row: 4, spots: [[-12, -4.5, 8], [-4, -6.5, 9], [4, -6.5, 8.5], [12, -4.5, 7.5]] },
+    5: { row: 3, spots: [[-13.4, -4.2, 8], [-6.7, -5.4, 8.5], [0, -6, 9], [6.7, -5.4, 8], [13.4, -4.2, 7.5]] },
+  },
+  plaque: { width: 3, height: 1.05, depth: 0.16, below: 2, role: "card" },
+};
+const MEADOW_FORMATS = {
+  3: { name: "Went well, to improve, questions", columns: [["Went well", "green"], ["To improve", "coral"], ["Questions", "blue"]] },
+  4: { name: "Sailboat", columns: [["Wind", "green"], ["Anchor", "coral"], ["Rocks", "sun"], ["Island", "blue"]] },
+  5: { name: "Starfish", columns: [["Keep", "green"], ["More of", "blue"], ["Less of", "sun"], ["Stop", "coral"], ["Start", "plum"]] },
+};
+const meadow = { count: 3 };
+let meadowGroup = null;
+function labelPlane(text, w, h, ink) {
+  const c = document.createElement("canvas"); c.width = 512; c.height = Math.round(512 * h / w);
+  const t = c.getContext("2d"); let px = c.height * 0.62; t.font = `800 ${px}px system-ui, sans-serif`;
+  px = Math.min(px, px * 460 / t.measureText(text).width); t.font = `800 ${px}px system-ui, sans-serif`; t.fillStyle = ink; t.textAlign = "center"; t.textBaseline = "middle"; t.fillText(text, 256, c.height * 0.53);
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
+  const m = new THREE.MeshBasicMaterial({ map: tex, transparent: true }); m.userData.outlineParameters = { visible: false };
+  return new THREE.Mesh(new THREE.PlaneGeometry(w, h), m);
+}
+function buildMeadow() {
+  if (meadowGroup) scene.remove(meadowGroup);
+  const s = STOPS.meadow, g = meadowGroup = new THREE.Group(), { yaw, fan, width, depth, sink, plaque } = MONOLITHS, cos = Math.cos(yaw), sin = Math.sin(yaw); scene.add(g);
+  const at = (lx, lz) => [s.x + lx * cos + lz * sin, s.z - lx * sin + lz * cos];
+  const { row, spots } = MONOLITHS.layouts[meadow.count];
+  MEADOW_FORMATS[meadow.count].columns.forEach(([text, key], i) => {
+    const [lx, lz, h] = spots[i], [x, z] = at(lx, lz), paint = M[COLUMNS[key].role];
+    const stone = new THREE.Group(); stone.position.set(x, heightAt(x, z), z); stone.rotation.y = yaw - (lx / 10.5) * fan; g.add(stone);
+    const m = new THREE.Mesh(roundedBox(width, h, depth, 0.7), paint); m.position.y = h / 2 - sink; m.castShadow = m.receiveShadow = true; stone.add(m);
+    const plinth = new THREE.Mesh(G.dodec, M.rock); plinth.scale.set(2.7, 0.7, 1.9); plinth.castShadow = true; stone.add(plinth);
+    const p = new THREE.Mesh(G.box, M[plaque.role]); p.scale.set(plaque.width, plaque.height, plaque.depth); p.position.set(0, h - plaque.below, depth / 2 + plaque.depth / 4); p.castShadow = true; stone.add(p);
+    const l = labelPlane(text, plaque.width - 0.2, plaque.height - 0.1, "#1E2430"); l.position.set(0, h - plaque.below, depth / 2 + plaque.depth * 0.75 + 0.02); stone.add(l);
+    // Nine cards a column, so the strips in front show whether two columns run together.
+    for (let k = 0; k < 9; k++) { const [cx, cz] = at(lx + ((k % row) - (row - 1) / 2) * 1.6, lz + 3.4 + Math.floor(k / row) * 1.6); cardBlock(g, cx, heightAt(cx, cz), cz, paint, yaw, 1.15) }
+  });
+}
+function syncMeadow() {
+  buildMeadow(); $("meadow-count").value = String(meadow.count);
+  const f = MEADOW_FORMATS[meadow.count], board = $("meadowBoard"); board.innerHTML = "";
+  for (const [text, key] of f.columns) { const b = document.createElement("span"); b.textContent = text; b.style.cssText = `background:${COLUMNS[key].board};box-shadow:inset 0 -3px 0 ${COLUMNS[key].shade};color:#fff;font-weight:600;font-size:12.5px;text-align:center;padding:8px 2px;border-radius:6px`; board.append(b) }
+  $("meadowNote").textContent = `${f.name}, at game size with nine cards a column. The strip above is the flat board's header colours.`;
+}
+function buildMeadowControls() {
+  const w = document.createElement("label"); w.style.cssText = "display:grid;font-size:12.5px;flex:1"; w.textContent = "Columns";
+  const sel = document.createElement("select"); sel.id = "meadow-count"; for (const n of [3, 4, 5]) sel.add(new Option(`${n} columns`, n));
+  sel.addEventListener("change", () => { meadow.count = Number(sel.value); syncMeadow(); setView("meadow", true) });
+  w.append(sel); $("meadowPick").append(w);
+}
 
 /* ================= apply a look ================= */
 const tmpA = new THREE.Color(), tmpB = new THREE.Color();
@@ -612,7 +848,7 @@ function skyAt(sky, minute) {
   const t = minute / 60; const [a, b, k] = t < 0.5 ? [sky.dawn, sky.day, t * 2] : [sky.day, sky.golden, (t - 0.5) * 2];
   const top = lerpHex(a.top, b.top, k, new THREE.Color()), horizon = lerpHex(a.horizon, b.horizon, k, new THREE.Color()), sunCol = lerpHex(a.sun, b.sun, k, new THREE.Color());
   // Sun rises behind the beach (east, +x/+z side), arcs over and sets behind the summit side.
-  const elev = THREE.MathUtils.degToRad(7 + 53 * Math.sin(Math.PI * t) - 4 * t), az = THREE.MathUtils.degToRad(140 - 200 * t);
+  const elev = THREE.MathUtils.degToRad(7 + 53 * Math.sin(Math.PI * t) - 4 * t + 21 * Math.max(0, 2 * t - 1) ** 2), az = THREE.MathUtils.degToRad(140 - 200 * t);
   const dir = new THREE.Vector3(Math.cos(elev) * Math.cos(az), Math.sin(elev), Math.cos(elev) * Math.sin(az));
   return { top, horizon, sunCol, dir, light: 0.75 + 0.25 * Math.sin(Math.PI * t) };
 }
@@ -637,7 +873,7 @@ function applyLook(L) {
 }
 
 /* ================= views and cameras ================= */
-const VIEWS = [["island", "Island"], ["trail", "Trail"], ...STOP_ORDER.map((id) => [id, STATION[id].name])];
+const VIEWS = [["island", "Island"], ["trail", "Trail"], ...STOP_ORDER.map((id) => [id, STATION[id].name]), ["throwables", "Throwables"], ["outcomes", "Outcomes"]];
 let viewId = "island", baseFov = 42;
 // Narrow compare slices keep the same horizontal view as a full-width frame instead of cropping the station.
 function fitFov(aspect) { const ref = 1.6; return aspect >= ref ? baseFov : THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(baseFov) / 2) * ref / aspect)) }
@@ -656,20 +892,28 @@ function studyCamera(id) {
 function cameraFor(id) {
   if (id === "island") return { pos: [-120, 95, 135], target: [-2, 6, -4], fov: 42 };
   if (id === "trail") { const a = STOPS.signs, y = heightAt(a.x - 6, a.z + 6); return { pos: [a.x - 7, y + 4.2, a.z + 7], target: [STOPS.stack.x, heightAt(STOPS.stack.x, STOPS.stack.z) + 6, STOPS.stack.z], fov: 55 } }
+  if (id === "throwables") { const a = STOPS.fire, y = heightAt(a.x, a.z); return { pos: [a.x + 4.2, y + 2.9, a.z + 11], target: [a.x + 1.2, y + 0.8, a.z + 3], fov: 34 } }
+  // From above the trail's last stones, looking up the walk between the lanterns.
+  if (id === "outcomes") { const a = STOPS.summit, b = STOPS.ridge, l = Math.hypot(b.x - a.x, b.z - a.z), y = heightAt(a.x, a.z); return { pos: [a.x + (b.x - a.x) / l * 14, y + 6.5, a.z + (b.z - a.z) / l * 14], target: [a.x, y + 0.6, a.z], fov: 52 } }
+  // The monoliths stand at game size, so they are seen from the trail, where a player walks up.
+  if (id === "meadow") { const a = STOPS.meadow, c = Math.cos(MONOLITHS.yaw), n = Math.sin(MONOLITHS.yaw), y = heightAt(a.x, a.z); return { pos: [a.x + 23 * n + 3 * c, y + 8, a.z + 23 * c - 3 * n], target: [a.x - 3 * n, y + 2.6, a.z - 3 * c], fov: 46 } }
   return { ...studyCamera(id), fov: 40 };
 }
 function setView(id, keepMinute = false) {
   viewId = id; const c = cameraFor(id);
   camera.position.set(...c.pos); controls.target.set(...c.target); baseFov = c.fov; controls.update();
-  const focus = id === "island" || id === "trail" ? null : STOPS[id];
+  const toys = id === "throwables", kinds = id === "outcomes"; toyScene.visible = toys; outcomeScene.visible = kinds; summitStudy.visible = !kinds; for (const p of people) p.visible = !toys && !kinds;
+  const focus = id === "island" || id === "trail" ? null : STOPS[toys ? "fire" : kinds ? "summit" : id];
   if (focus) { const y = heightAt(focus.x, focus.z); sun.target.position.set(focus.x, y, focus.z); Object.assign(sun.shadow.camera, { left: -26, right: 26, top: 26, bottom: -26, near: 1, far: 400 }) }
   else { sun.target.position.set(id === "trail" ? -10 : 0, 5, id === "trail" ? 10 : 0); Object.assign(sun.shadow.camera, { left: -130, right: 130, top: 130, bottom: -130, near: 1, far: 500 }) }
   sun.shadow.camera.updateProjectionMatrix();
-  if (focus && !keepMinute) setMinute((STATION[id].from + STATION[id].to) / 2);
+  if (focus && !keepMinute) setMinute(toys ? 15 : kinds ? 55 : (STATION[id].from + STATION[id].to) / 2);
   document.querySelectorAll("#views button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.view === id)));
   const st = STATION[id];
   $("studyNote").innerHTML = st ? `<b>${st.name}</b> · ${st.phase}, minutes ${st.from} to ${st.to}. ${st.note}` : id === "trail"
     ? "<b>From the trail</b> · the signposts looking uphill past the meadow and the stacking ground to the summit. T19's acceptance test: every station reads from here."
+    : kinds ? "<b>Outcomes</b> · a flag per action, a notched teal flag per experiment, a stone lantern per insight (T90) and a rolled cloth per draft (T93), on the game's placements. Set how many under Outcomes on the summit."
+    : toys ? "<b>Throwables</b> · the beach ball, the paper plane and the crate of planes by the campfire (T70), at game size."
     : "<b>Whole island</b> · pick a station above to study it at its own time of day. Drag to orbit, scroll to zoom.";
 }
 function setMinute(m) {
@@ -816,9 +1060,9 @@ function frame() {
 }
 
 /* ================= boot ================= */
-buildControls(); syncControls(); resize(); setView("island"); setMinute(15); frame();
+buildControls(); buildMeadowControls(); syncMeadow(); buildOutcomeControls(); syncOutcomes(); syncControls(); resize(); setView("island"); setMinute(15); frame();
 // Hooks for the hand-off renders: Claude drives these headlessly to shoot art/island/stations/*.png from the chosen look.
-window.__lab = { setView, setMinute, setLook: (L) => { look = structuredClone(L); syncControls() }, getLook: () => cleanLook(look.name), stations: STOP_ORDER };
+window.__lab = { setView, setMinute, setLook: (L) => { look = structuredClone(L); syncControls() }, getLook: () => cleanLook(look.name), stations: STOP_ORDER, setColumns: (count) => { meadow.count = count; syncMeadow() }, setOutcomes: (pick) => { Object.assign(outcomes, pick); syncOutcomes() } };
 (async () => {
   try { db = await window.claude?.use?.("db") } catch { db = null }
   if (!db) { lsLoad(); renderVariants(); $("store").textContent = "Looks are kept in this browser only."; return }

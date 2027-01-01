@@ -7,11 +7,12 @@
 // other's lock, which the browser grants the moment that tab goes, goodbye or not. A heartbeat
 // timer would not do: a tab hidden for five minutes runs its timers once a minute.
 
-import type { RoomId } from '../net/protocol';
+import { withLaterFields, type RoomId } from '../net/protocol';
 import type { RoomError } from '../net/retroRoom';
 import type { ToyState } from '../net/toys';
 import type { PlayerView } from '../retro/project';
 import type { CardId, PlayerEvent } from '../retro/types';
+import { type Extras, parseExtras, sameExtras } from '../toys/extras';
 
 /** Scoped to the room: a BroadcastChannel reaches every tab of the origin, other rooms included. */
 export const channelName = (room: RoomId) => `retro-island-console:${room}`;
@@ -31,13 +32,13 @@ export function consoleWindowName(room: RoomId): string {
 export type ConsoleRequest =
   | { readonly type: 'event'; readonly event: PlayerEvent }
   | { readonly type: 'gather' }
-  | { readonly type: 'grabbing'; readonly on: boolean }
+  | { readonly type: 'extras'; readonly extras: Partial<Extras> }
   /** Edit setup: the setup screen lives in the island tab. */
   | { readonly type: 'setup' };
 
 type Island =
-  /** The facilitator's own view, exactly as the room projected it (D5), and the grabbing flag. */
-  | { readonly kind: 'view'; readonly view: PlayerView; readonly grabbing: boolean | null }
+  /** The facilitator's own view, exactly as the room projected it (D5), and the room's extras. */
+  | { readonly kind: 'view'; readonly view: PlayerView; readonly extras: Extras | null }
   | { readonly kind: 'result'; readonly id: string; readonly error: RoomError | null }
   /** The island stopped hosting: it closed, or this player is no longer the facilitator. */
   | { readonly kind: 'bye' };
@@ -98,7 +99,7 @@ export function webLocks(): Locks | null {
 /** What the island lends the relay: its view and its own Room. */
 export interface IslandSide {
   view(): PlayerView;
-  grabbing(): boolean | null;
+  extras(): Extras | null;
   perform(request: ConsoleRequest): Promise<RoomError | null>;
 }
 
@@ -123,7 +124,7 @@ export function hostConsole(room: RoomId, side: IslandSide, locks: Locks, onOpen
     if (was !== (next !== null)) onOpen(next !== null);
   };
   const post = (m: Island) => channel.postMessage({ ...m, from: 'island', room } satisfies IslandMessage);
-  const publish = () => post({ kind: 'view', view: side.view(), grabbing: side.grabbing() });
+  const publish = () => post({ kind: 'view', view: side.view(), extras: side.extras() });
 
   void locks.hold(lockName(room, 'island'), stop.signal).then(() => {
     if (stop.signal.aborted) return;
@@ -185,8 +186,7 @@ export type RelayStatus = 'blocked' | 'waiting' | 'live';
  */
 export class RelayRoom {
   private current: PlayerView | null = null;
-  private grabbingOn: boolean | null = null;
-  private toyState: ToyState = { on: null, carried: [], riders: new Map() };
+  private toyState: ToyState = { extras: null, carried: [], riders: new Map(), reactions: null };
   private alive = false;
   private holding = false;
   private queued = false;
@@ -254,8 +254,13 @@ export class RelayRoom {
     return this.request({ type: 'gather' });
   }
 
-  setGrabbing(on: boolean): Promise<RoomError | null> {
-    return this.request({ type: 'grabbing', on });
+  setExtras(patch: Partial<Extras>): Promise<RoomError | null> {
+    return this.request({ type: 'extras', extras: patch });
+  }
+
+  /** The console shows no reactions, so it never sends one. */
+  react(): Promise<RoomError | null> {
+    return Promise.resolve({ code: 'offline' });
   }
 
   openSetup(): Promise<RoomError | null> {
@@ -294,10 +299,12 @@ export class RelayRoom {
             if (this.generation === mine) this.gone();
           });
         }
-        this.current = m.view;
-        if (m.grabbing !== this.grabbingOn) {
-          this.grabbingOn = m.grabbing;
-          this.toyState = { ...this.toyState, on: m.grabbing };
+        // An island tab still on a build from before T85 or T84, on a room server from before it, leaves their fields out.
+        this.current = withLaterFields(m.view);
+        // An island tab still on a build from before T67 sends no extras: read as unsupported, not as a crash.
+        const extras = parseExtras(m.extras);
+        if (!sameExtras(extras, this.toyState.extras)) {
+          this.toyState = { ...this.toyState, extras };
           for (const l of this.toyListeners) l();
         }
         this.notify();

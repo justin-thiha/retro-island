@@ -20,8 +20,8 @@ export function beats(prev: PlayerView | null, next: PlayerView): readonly Beat[
 ```
 
 - `prev` is null on the first view after a join or reconnect, and `beats(null, view)` is empty. A late joiner or a refresh never replays a beat.
-- Each world effect is one draw from T94's pool, under 2 seconds, then its instances return to the pool.
-- The tally cover is a new prop at the vote station, built to T87's spec and reference render. It stands while voting is open. On `votes` its pre-fractured chunks freeze for 60 to 100 ms, launch under gravity and shrink to nothing (no fade, so outlines stay clean), and then the stacks drop in as T13 already does. The camera never moves. With `celebrations` off, or in Low, or under reduced motion, the cover simply disappears.
+- Each world effect is one draw from T94's pool, under 3 seconds, then its instances return to the pool.
+- The tally cover is a new prop at the vote station, built to T87's spec and reference render. It stands while voting is open. On `votes` its pre-fractured chunks freeze for 60 to 100 ms, launch under gravity and shrink to nothing (no fade, so outlines stay clean), and then the pebbles fall one at a time on every tower at once, by `fx.json`'s `tallyCover.pebbles`. This replaces T13's single drop in `Towers.tsx`, which moves the whole mesh. They fall by the same times in Low and with `celebrations` off, and are simply there under reduced motion. The camera never moves. With `celebrations` off, or in Low, or under reduced motion, the cover simply disappears.
 - Gates: the `celebrations` extra, and T94's helper for the tier (Medium halves particles, Low runs none) and reduced motion.
 - Colours are palette roles from `art/island/look.json`. Any new role goes there first, through `art/island/lab.html`.
 
@@ -32,7 +32,7 @@ Out of scope. Sound (T96 adds stings on these beats). Any beat not listed. Board
 Verify.
 
 - `npm test`, `npm run typecheck`. Unit tests for `beats`: each beat fires once, a reconnect fires none, a second batch fires a second reveal.
-- A verify feature, `celebrations`, with its doc: drive reveal, mood close, voting close and finish; assert each effect starts and ends within 2 seconds, that the tally cover is gone after voting closes, that no particles mount under `?quality=low`, under emulated reduced motion, or with `celebrations` off, and that a page reloaded after the finish shows no fireworks.
+- A verify feature, `celebrations`, with its doc: drive reveal, mood close, voting close and finish; assert each effect starts and ends within 3 seconds, that the pebbles on one tower land one after another, that the tally cover is gone after voting closes, that no particles mount under `?quality=low`, under emulated reduced motion, or with `celebrations` off, and that a page reloaded after the finish shows no fireworks.
 - Draw calls: with 11 bots from `scripts/perf/`, read `__renderInfo()` during each effect. Hold each effect to at most two extra draw calls over the same frame without it, and record the before and after numbers.
 
       node .claude/skills/verify/scripts/verify.mjs celebrations

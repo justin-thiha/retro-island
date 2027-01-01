@@ -1,15 +1,16 @@
 import { type CSSProperties, type ReactNode } from 'react';
 import { MOOD_INFO } from '../board/moods';
-import { COLUMN_INFO } from '../board/phases';
-import { COLUMN_LABEL, votesText, type Notes, type NotesAction, type NotesCard, type NotesPrevious } from '../retro/notes';
-import { COLUMNS, MOODS } from '../retro/types';
-import { COLUMN_ROLE, LOOK, PALETTE, type PaletteRole } from '../world/look/palette';
-import { Cloud, EmptyCairn, Flag, Island, Monolith, MoodCairn, NumberStone, Pebbles, Plinth, Ridgeline, role, StationStone, type Station } from './art';
+import { retrosText } from '../retro/carry';
+import { answersText, noActionsText, votesText, type Notes, type NotesAction, type NotesCard, type NotesInsight, type NotesOpenItem, type NotesPrevious } from '../retro/notes';
+import { MOODS } from '../retro/types';
+import { COLUMN_LOOK, LOOK, PALETTE, type PaletteRole } from '../world/look/palette';
+import { Cloud, EmptyCairn, ExperimentFlag, Flag, Island, Lantern, Monolith, MoodCairn, NumberStone, Pebbles, Plinth, Ridgeline, role, StationStone, type Station } from './art';
 import { trailTile } from './stones';
 
 const PREVIOUS_LABEL: Readonly<Record<NotesPrevious['status'], string>> = {
   open: 'Not reviewed',
   done: 'Done',
+  dropped: 'Dropped',
   carried: 'Still relevant',
   rescoped: 'Re-scoped',
 };
@@ -68,9 +69,9 @@ function Tower({ name, votes, cards, seed }: { name: string; votes: number | nul
       )}
       <ul className="rr-cards">
         {cards.map((c, i) => (
-          <li key={i} className="rr-card" style={{ '--rr-band': role(COLUMN_ROLE[c.column]), '--rr-label': COLUMN_INFO[c.column].shade } as CSSProperties}>
+          <li key={i} className="rr-card" style={{ '--rr-band': role(COLUMN_LOOK[c.column.colour].role), '--rr-label': COLUMN_LOOK[c.column.colour].shade } as CSSProperties}>
             <span className="rr-card-text">{c.text}</span>
-            <span className="rr-card-column">{COLUMN_LABEL[c.column]}</span>
+            <span className="rr-card-column">{c.column.label}</span>
           </li>
         ))}
       </ul>
@@ -84,12 +85,12 @@ function Themes({ notes }: { notes: Notes }) {
   if (cards.length === 0 && notes.themes.length === 0) return <Empty>No cards were revealed.</Empty>;
   return (
     <>
-      <ul className="rr-monoliths">
-        {COLUMNS.map((column, i) => (
-          <li key={column}>
-            <Monolith column={column} seed={i + 1} />
-            <span className="rr-monolith-count">{cards.filter((c) => c.column === column).length}</span>
-            <span className="rr-monolith-label">{COLUMN_LABEL[column]}</span>
+      <ul className="rr-monoliths" style={{ '--rr-columns': notes.columns.length } as CSSProperties}>
+        {notes.columns.map((column, i) => (
+          <li key={column.id}>
+            <Monolith paint={COLUMN_LOOK[column.colour].role} seed={i + 1} />
+            <span className="rr-monolith-count">{cards.filter((c) => c.column.id === column.id).length}</span>
+            <span className="rr-monolith-label">{column.label}</span>
           </li>
         ))}
       </ul>
@@ -103,21 +104,21 @@ function Themes({ notes }: { notes: Notes }) {
   );
 }
 
-function Actions({ actions }: { actions: readonly NotesAction[] }) {
-  if (actions.length === 0) return <Empty>No actions agreed.</Empty>;
+function Todos({ list, flag }: { list: readonly NotesAction[]; flag: ReactNode }) {
   return (
     <ul className="rr-actions">
-      {actions.map((a, i) => (
+      {list.map((a, i) => (
         <li key={i} className="rr-block rr-action">
-          <Flag />
+          {flag}
           <div>
-            <h3 className="rr-subtitle">{a.outcome || 'Untitled action'}</h3>
+            <h3 className="rr-subtitle">{a.outcome || 'Untitled'}</h3>
             <dl className="rr-facts">
               {(
                 [
-                  ['Owner', a.owner ?? 'No owner'],
-                  ['Due', a.due ?? 'No date'],
+                  ['Owner', a.owner ?? '-'],
+                  ['Due', a.due ?? '-'],
                   ['Status', ACTION_LABEL[a.status]],
+                  ...(a.confidence === null ? [] : [['How sure we are', answersText(a.confidence)] as const]),
                 ] as const
               ).map(([term, value]) => (
                 <div key={term}>
@@ -141,12 +142,66 @@ function Actions({ actions }: { actions: readonly NotesAction[] }) {
   );
 }
 
+/** What the team waits on someone else for, longest first. */
+function Waiting({ items }: { items: readonly NotesOpenItem[] }) {
+  return (
+    <ul className="rr-actions" data-report-waiting>
+      {items.map((item, i) => (
+        <li key={i} className="rr-block rr-action">
+          {item.kind === 'experiment' ? <ExperimentFlag /> : <Flag />}
+          <div>
+            <h3 className="rr-subtitle">{item.outcome}</h3>
+            <dl className="rr-facts">
+              {[
+                ['Owner', item.owner ?? '-'],
+                ['Due', item.due ?? '-'],
+                ['Waited', item.waited === 0 ? 'New this retro' : retrosText(item.waited)],
+              ].map(([term, value]) => (
+                <div key={term}>
+                  <dt>{term}</dt>
+                  <dd>{value}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Insights({ insights }: { insights: readonly NotesInsight[] }) {
+  return (
+    <ul className="rr-actions">
+      {insights.map((n, i) => (
+        <li key={i} className="rr-block rr-action">
+          <Lantern />
+          <div>
+            <h3 className="rr-subtitle">{n.outcome || 'Untitled'}</h3>
+            {n.link !== null && (
+              <dl className="rr-facts">
+                <div className="rr-fact-link">
+                  <dt>Link</dt>
+                  <dd>
+                    <LinkText text={n.link} />
+                  </dd>
+                </div>
+              </dl>
+            )}
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /**
  * The finished retro as a walk up the island: each stop of the trail holds what was said there,
  * on the ground it was said on. The board shows it and the facilitator's file is the same markup.
  */
 export function Report({ notes }: { notes: Notes }) {
   const { mood } = notes;
+  const waiting = notes.open.filter((i) => i.outside);
   return (
     <article className="rr" style={THEME} data-report>
       <header className="rr-head">
@@ -177,6 +232,19 @@ export function Report({ notes }: { notes: Notes }) {
                 </li>
               ))}
             </ul>
+          </>
+        )}
+        {notes.health !== null && (
+          <>
+            <Title>Health</Title>
+            <dl className="rr-facts">
+              {notes.health.map(({ text, total }) => (
+                <div key={text}>
+                  <dt>{text}</dt>
+                  <dd>{answersText(total)}</dd>
+                </div>
+              ))}
+            </dl>
           </>
         )}
       </Stop>
@@ -217,10 +285,13 @@ export function Report({ notes }: { notes: Notes }) {
           <Empty>No topics discussed.</Empty>
         ) : (
           <ol className="rr-discussed">
-            {notes.discussed.map((name, i) => (
+            {notes.discussed.map((t, i) => (
               <li key={i}>
                 <NumberStone n={i + 1} />
-                {name}
+                <span>
+                  {t.name}
+                  {t.note !== null && <span className="rr-detail">{t.note}</span>}
+                </span>
               </li>
             ))}
           </ol>
@@ -228,8 +299,32 @@ export function Report({ notes }: { notes: Notes }) {
       </Stop>
 
       <Stop station="summit" ground="snow" seed={5}>
+        {notes.experiments.length > 0 && (
+          <>
+            <Title>Experiments</Title>
+            <Todos list={notes.experiments} flag={<ExperimentFlag />} />
+          </>
+        )}
         <Title>Actions</Title>
-        <Actions actions={notes.actions} />
+        {notes.actions.length === 0 ? <Empty>{noActionsText(notes)}</Empty> : <Todos list={notes.actions} flag={<Flag />} />}
+        {waiting.length > 0 && (
+          <>
+            <Title>Waiting on others</Title>
+            <Waiting items={waiting} />
+          </>
+        )}
+        {notes.insights.length > 0 && (
+          <>
+            <Title>Insights</Title>
+            <Insights insights={notes.insights} />
+          </>
+        )}
+        {notes.rating !== null && (
+          <>
+            <Title>Worth the time</Title>
+            <p className="rr-next">{answersText(notes.rating)}</p>
+          </>
+        )}
       </Stop>
 
       <Stop station="compass" ground="snow" seed={6}>

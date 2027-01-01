@@ -2,41 +2,50 @@
 // that accept it, and the state change. reduce.ts runs the shared gates and then
 // the row. UI gating (opensIn, can) reads the same table.
 
-import { agenda, mayStart, tallies } from './agenda';
+import { emptyCounts, formatOf, type Format } from './formats';
+import { parseStatements } from './health';
+import { DATE, dueFromText, ownerFromText, ownerIn } from './ownerDue';
 import { rulesLocked, validMinutes, validRules } from './plan';
 import {
   OPEN_PHASES,
   PHASES,
-  SUGGESTED_OWNER,
   type Action,
+  type ActionDue,
+  type ActionPatch,
   type ActionOwner,
   type ActionId,
+  type Actor,
   type CardId,
   type CardRef,
-  type Column,
   type Ctx,
   type DraftCard,
   type DraftId,
   type EventOf,
   type EventType,
-  type FinishBlocker,
   type HexColour,
   type Initials,
+  type Insight,
+  type OpenPhase,
   type Pebbles,
   type PendingSnapshot,
   type Phase,
+  type PlantedTodo,
   type PlayerActor,
   type PlayerEventType,
   type PlayerId,
+  type PreviousAction,
   type PrevId,
   type PrevStatus,
+  type Progress,
   type Rejection,
   type Result,
   type RetroState,
   type RoomActor,
   type RoomEventType,
+  type StatementId,
   type ThemeId,
   type Timer,
+  type Todo,
   type VoteRules,
 } from './types';
 
@@ -54,7 +63,44 @@ export const LIMITS = {
   pendingStepMs: 30_000,
   previous: 12,
   previousLine: 160,
+  /** With these three, a full room's view fits the 1 MiB frame whatever anyone types (caps.test.ts). Cards are per writer, face down and revealed together. */
+  cardsEach: 30,
+  themes: 40,
+  actions: 40,
+  /** The highest age an item carries: its line holds three digits. */
+  waited: 999,
 } as const;
+
+/** What one event may not grow past its limit. `size` counts it as the actor sees it. */
+interface Cap {
+  readonly max: number;
+  readonly code: 'too-many-cards' | 'too-many-themes' | 'too-many-actions' | 'too-many-previous';
+  readonly size: (s: RetroState, actor: Actor) => number;
+}
+
+/**
+ * Cards are counted for their writer, never for the room: a room total would refuse someone because of
+ * cards others have not revealed, and so tell them how many there are (D5). A reveal turns a writer's
+ * drafts into as many revealed cards, so it can never be refused here.
+ */
+const CAPS: readonly Cap[] = [
+  { max: LIMITS.cardsEach, code: 'too-many-cards', size: (s, actor) => (actor.kind === 'player' ? cardsBy(s, actor.id) : 0) },
+  { max: LIMITS.themes, code: 'too-many-themes', size: (s) => s.themes.length },
+  { max: LIMITS.actions, code: 'too-many-actions', size: (s) => s.actions.length },
+  { max: LIMITS.previous, code: 'too-many-previous', size: (s) => s.previous.length },
+];
+
+const cardsBy = (s: RetroState, id: PlayerId): number =>
+  s.drafts.filter((d) => d.author === id).length + Object.values(s.authorship).filter((a) => a === id).length;
+
+/**
+ * Why `after` holds too much, or null. Only growth is refused, so a room saved over a cap still
+ * loads, still takes every other event, and can always be cut back.
+ */
+export function overfull(before: RetroState, after: RetroState, actor: Actor): Rejection | null {
+  const cap = CAPS.find((c) => c.size(after, actor) > c.max && c.size(after, actor) > c.size(before, actor));
+  return cap === undefined ? null : { code: cap.code };
+}
 
 /**
  * NFC, trimmed, uppercased; then 2 or 3 code points, each a letter or digit.
@@ -83,24 +129,24 @@ export function parseHexColour(raw: string): HexColour | null {
   return /^#[0-9a-f]{6}$/i.test(raw) ? (raw.toUpperCase() as HexColour) : null;
 }
 
-function snapshotPending(drafts: readonly DraftCard[], now: number): PendingSnapshot {
-  const byAuthor: Record<PlayerId, Record<Column, number>> = {};
+export function snapshotPending(format: Format, drafts: readonly DraftCard[], now: number): PendingSnapshot {
+  const byAuthor: Record<PlayerId, ReturnType<typeof emptyCounts>> = {};
   for (const d of drafts) {
-    const row = (byAuthor[d.author] ??= { well: 0, improve: 0, ask: 0 });
-    row[d.column] += 1;
+    const row = (byAuthor[d.author] ??= emptyCounts(format));
+    row[d.column] = (row[d.column] ?? 0) + 1;
   }
   return { at: now, byAuthor };
 }
 
 /** Card writes stay open through clustering (D10). */
-const CARD_WRITE: readonly Phase[] = ['gather', 'cluster'];
+export const CARD_WRITE: readonly Phase[] = ['gather', 'cluster'];
 
 export type Who<K extends EventType> = K extends RoomEventType ? 'room' : 'anyone' | 'facilitator';
 export type ActorFor<K extends EventType> = K extends RoomEventType ? RoomActor : PlayerActor;
 
 export interface Rule<K extends EventType> {
   readonly who: Who<K>;
-  /** Every row names its phases, so read-only `done` is a property of the table: only OPEN rows exclude it. */
+  /** Every row names its phases, so what `done` still takes is a property of the table: phase/back, room/close and the room's own events. */
   readonly phases: readonly Phase[];
   readonly run: (
     s: RetroState,
@@ -127,7 +173,8 @@ function clean(text: string, min: 0 | 1, max: number): string | null {
   return n >= min && n <= max ? t : null;
 }
 
-export const DATE = /^\d{4}-\d{2}-\d{2}$/;
+/** The first `max` code points, so a cut never splits a character's surrogate pair. */
+const clip = (text: string, max: number): string => [...text].slice(0, max).join('');
 
 const newId = {
   draft: (ctx: Ctx) => ctx.ids() as DraftId,
@@ -135,6 +182,7 @@ const newId = {
   theme: (ctx: Ctx) => ctx.ids() as ThemeId,
   prev: (ctx: Ctx) => ctx.ids() as PrevId,
   action: (ctx: Ctx) => ctx.ids() as ActionId,
+  statement: (ctx: Ctx) => ctx.ids() as StatementId,
 };
 
 function isMember(s: RetroState, id: PlayerId): boolean {
@@ -144,21 +192,79 @@ function isPresent(s: RetroState, id: PlayerId): boolean {
   return s.players.some((p) => p.id === id && p.status === 'present');
 }
 
-/** A planted flag's owner must be in the room, unless it is the suggested owner carried from last retro. */
-function ownerHere(s: RetroState, owner: ActionOwner): boolean {
-  return owner === SUGGESTED_OWNER || isPresent(s, owner);
+/**
+ * The owner to store. A player must be in the room only when they are not already the
+ * owner, so a flag whose owner left still takes other edits.
+ */
+function checkOwner(s: RetroState, owner: ActionOwner, current: ActionOwner | null): Result<ActionOwner, Rejection> {
+  if (owner.kind === 'outside') {
+    const name = clean(owner.name, 1, LIMITS.longText);
+    return name === null ? no({ code: 'invalid-text' }) : { ok: true, value: ownerFromText(name) };
+  }
+  if (owner.kind === 'player' && !(current?.kind === 'player' && current.id === owner.id)) {
+    if (!isMember(s, owner.id)) return no({ code: 'no-such-player' });
+    if (!isPresent(s, owner.id)) return no({ code: 'owner-not-present' });
+  }
+  return { ok: true, value: owner };
+}
+function checkDue(due: ActionDue): Result<ActionDue, Rejection> {
+  return due.kind === 'date' && !DATE.test(due.date) ? no({ code: 'invalid-date' }) : { ok: true, value: due };
+}
+
+/** What a previous action is when nothing says otherwise: a plain pasted line, an older page or an older saved room. */
+export const NEW_ITEM = { kind: 'action', waited: 0 } as const satisfies Pick<PreviousAction, 'kind' | 'waited'>;
+
+export const hasOutcome = (a: Action) => a.outcome.trim() !== '';
+/** An action or an experiment: something with an owner, a due and a flag. */
+export const isTodo = (a: Action): a is Todo => a.kind !== 'insight';
+export const isPlantedTodo = (a: Action): a is PlantedTodo => isTodo(a) && a.stage === 'planted';
+const plant = (a: Action, progress: Progress = 'not started'): Action =>
+  isTodo(a) ? { ...a, stage: 'planted', progress } : { ...a, stage: 'planted' };
+
+/** The outcome as an insight, without whatever an insight cannot have. */
+export const asInsight = ({ id, stage, outcome, link, from }: Pick<Action, 'id' | 'stage' | 'outcome' | 'link' | 'from'>): Insight => ({
+  id,
+  kind: 'insight',
+  stage,
+  outcome,
+  link,
+  from,
+  owner: { kind: 'none' },
+  due: { kind: 'none' },
+  dueHint: '',
+});
+
+/** The outcome as something to do. An insight starts again from the defaults. */
+function asTodo(a: Action): Todo {
+  if (isTodo(a)) return a;
+  const { id, stage, outcome, link, from } = a;
+  const todo = { id, kind: 'action', outcome, link, from, owner: { kind: 'team' }, due: { kind: 'next-retro' }, dueHint: '' } as const;
+  return stage === 'planted' ? { ...todo, stage, progress: 'not started' } : { ...todo, stage };
+}
+
+/** Sets something an insight cannot have. Blank values are what an insight already holds, and a page from before T90 sends them. */
+const setsTodoField = ({ owner, due, progress }: Pick<ActionPatch, 'owner' | 'due' | 'progress'>): boolean =>
+  (owner !== undefined && owner.kind !== 'none') || (due !== undefined && due.kind !== 'none') || progress === 'in progress';
+
+const dropVotes = (s: RetroState, id: ActionId): RetroState['confidence'] => ({ ...s.confidence, votes: without(s.confidence.votes, id) });
+
+/** What Finish does with the drafts still on the board: plants those with text, drops the empty ones. */
+export function leftoverDrafts(actions: readonly Action[]): { readonly planted: number; readonly dropped: number } {
+  const drafts = actions.filter((a) => a.stage === 'draft');
+  const planted = drafts.filter(hasOutcome).length;
+  return { planted, dropped: drafts.length - planted };
 }
 
 const OPEN: readonly Phase[] = OPEN_PHASES;
 
 /** The next trail phase. Never `done`, which only retro/finish enters. */
-export function nextPhase(p: Phase): Phase | null {
+export function nextPhase(p: Phase): OpenPhase | null {
   const i = OPEN.indexOf(p);
-  return i < 0 ? null : (OPEN[i + 1] ?? null);
+  return i < 0 ? null : (OPEN_PHASES[i + 1] ?? null);
 }
-export function prevPhase(p: Phase): Phase | null {
-  const i = OPEN.indexOf(p);
-  return i < 0 ? null : (OPEN[i - 1] ?? null);
+/** The phase before. From `done` that is `actions`: a reopen. */
+export function prevPhase(p: Phase): OpenPhase | null {
+  return OPEN_PHASES[PHASES.indexOf(p) - 1] ?? null;
 }
 
 /** A phase's timer before it starts: its agenda minutes from the plan. `done` has no timer to run. */
@@ -175,12 +281,48 @@ const RULES_OPEN: readonly Phase[] = ['context', 'review', 'gather', 'cluster'];
 export const rulesOpen = (s: RetroState): boolean => RULES_OPEN.includes(s.phase) && !rulesLocked(s);
 
 /**
- * A topic belongs to the vote phase: leaving the phase (either way, or by finishing)
- * ends it as topic/end would, so it counts as discussed and its clock stops.
+ * Never the gather: a refusal there would tell the facilitator live that somebody has started
+ * writing (D5, as in cards/reveal). Nobody can write before it, so stepping back shows only that a card exists.
  */
-function endTopic(s: RetroState): RetroState {
-  return s.topic === null ? s : { ...s, topic: null, discussed: [...new Set([...s.discussed, s.topic.theme])] };
+const FORMAT_OPEN: readonly Phase[] = ['context', 'review'];
+
+/**
+ * What setup shows for format/set. Read from the stepped snapshot, never from `drafts`, so it moves
+ * for nobody when a card is written. It can read open while a draft waits for the next refresh; the rule still refuses.
+ */
+export const formatOpen = (s: RetroState): boolean =>
+  FORMAT_OPEN.includes(s.phase) && s.revealed.length === 0 && Object.keys(s.pendingSnapshot.byAuthor).length === 0;
+
+const startTimer = (t: Timer, now: number): Timer =>
+  t.kind === 'running' ? t : { kind: 'running', durationMs: t.durationMs, endsAt: now + (t.kind === 'paused' ? t.remainingMs : t.durationMs) };
+
+/**
+ * Moves to `phase`, putting this phase's timer by and taking that one's up where it was left: time
+ * spent in another phase does not count against it. A topic's clock does run on while the retro is
+ * out of the vote; its raised hands go down. `done` has no timer, so it is never put by.
+ */
+function enter(s: RetroState, phase: Phase, now: number): RetroState {
+  const held: Partial<Record<Phase, Parked>> = s.timers;
+  const { [phase]: parked, ...others } = held;
+  const timers = s.phase === 'done' ? others : { ...others, [s.phase]: { timer: s.timer, leftAt: now } };
+  return { ...s, phase, timer: parked ? resumed(parked, now) : idleFor(s, phase), timers, hands: [] };
 }
+
+type Parked = NonNullable<RetroState['timers'][OpenPhase]>;
+const resumed = ({ timer, leftAt }: Parked, now: number): Timer =>
+  timer.kind === 'running' ? { ...timer, endsAt: timer.endsAt + now - leftAt } : timer;
+
+/** The running topic joins the discussed list and its raised hands go down. */
+function endTopic(s: RetroState): RetroState {
+  return s.topic === null ? s : { ...s, topic: null, hands: [], discussed: [...new Set([...s.discussed, s.topic.theme])] };
+}
+
+/** A check that is off has nothing to close, and can still be switched on after a step back. */
+const closeHealth = (s: RetroState): RetroState => (s.health.statements.length === 0 ? s : { ...s, health: { ...s.health, closed: true } });
+
+/** Leaving or removal lowers the hand. */
+const dropHand = (hands: readonly PlayerId[], player: PlayerId): readonly PlayerId[] =>
+  hands.includes(player) ? hands.filter((p) => p !== player) : hands;
 
 /** Fisher-Yates using the injected RNG. Returns a new array. */
 export function shuffle<T>(items: readonly T[], random: () => number): T[] {
@@ -215,29 +357,9 @@ function onOwnCard(
   return i < 0 || s.authorship[ref.id] !== me ? no({ code: 'no-such-card' }) : ok(onRevealed(i, ref.id));
 }
 
-function without<V>(record: Readonly<Record<CardId, V>>, key: CardId): Record<CardId, V> {
+function without<K extends string, V>(record: Readonly<Record<K, V>>, key: K): Record<K, V> {
   const { [key]: _gone, ...rest } = record;
-  return rest;
-}
-
-/** Fields an action still lacks before it can be planted. The board reads it too. */
-export function missingForPlant(a: {
-  outcome: string;
-  owner: ActionOwner | null;
-  due: string | null;
-}): ('outcome' | 'owner' | 'due')[] {
-  const missing: ('outcome' | 'owner' | 'due')[] = [];
-  if (a.outcome.trim() === '') missing.push('outcome');
-  if (a.owner === null) missing.push('owner');
-  if (a.due === null) missing.push('due');
-  return missing;
-}
-
-/** What still keeps the retro from finishing: every draft action. The rule and the dock both read it. */
-export function finishBlockers(s: { readonly actions: readonly Action[] }): FinishBlocker[] {
-  return s.actions
-    .filter((a) => a.stage === 'draft')
-    .map((a) => ({ action: a.id, missing: missingForPlant(a) }));
+  return rest as Record<K, V>;
 }
 
 /** Why one more pebble on `theme` breaks the rules, or null when it fits. */
@@ -251,9 +373,16 @@ function fitPebbles(list: readonly ThemeId[], rules: VoteRules): Pebbles {
   return list.reduce<Pebbles>((kept, t) => (overCap(kept, t, rules) === null ? [...kept, t] : kept), []);
 }
 
+/** The notes once `id` is dropped: its note joins `into`'s, cut at the limit, or goes with it. */
+function moveNote(notes: RetroState['topicNotes'], id: ThemeId, into: ThemeId | null): RetroState['topicNotes'] {
+  const rest = without(notes, id);
+  if (into === null || notes[id] === undefined) return rest;
+  return { ...rest, [into]: clip([notes[into] ?? '', notes[id]].join('\n').trim(), LIMITS.longText).trim() };
+}
+
 /**
  * Removes a theme and moves everything that names it to `into`: its cards,
- * pebbles, discussed entry and topic. With `into` null they are dropped (and its
+ * pebbles, discussed entry, note and topic. With `into` null they are dropped (and its
  * cards, if any, go loose).
  */
 function dropTheme(s: RetroState, id: ThemeId, into: ThemeId | null): RetroState {
@@ -269,6 +398,7 @@ function dropTheme(s: RetroState, id: ThemeId, into: ThemeId | null): RetroState
     revealed: s.revealed.map((c) => (c.theme === id ? { ...c, theme: into } : c)),
     votes,
     discussed: [...new Set(s.discussed.flatMap(swap))],
+    topicNotes: moveNote(s.topicNotes, id, into),
     topic,
   };
 }
@@ -292,6 +422,7 @@ export const RULES: Rules = {
     run: (s, e, by, ctx) => {
       const text = clean(e.text, 1, LIMITS.cardText);
       if (text === null) return no({ code: 'invalid-text' });
+      if (!s.format.columns.some((c) => c.id === e.column)) return no({ code: 'no-such-column' });
       const draft = { id: newId.draft(ctx), author: by.id, column: e.column, text };
       return ok({ ...s, drafts: [...s.drafts, draft] });
     },
@@ -363,7 +494,7 @@ export const RULES: Rules = {
         ],
         authorship,
         batches: batch,
-        pendingSnapshot: snapshotPending([], ctx.now),
+        pendingSnapshot: snapshotPending(s.format, [], ctx.now),
       });
     },
   },
@@ -439,6 +570,32 @@ export const RULES: Rules = {
     phases: ['context'],
     run: (s) => ok({ ...s, moodsClosed: true }),
   },
+  'health/set': {
+    who: 'facilitator',
+    phases: ['context'],
+    run: (s, e, _by, ctx) => {
+      // The view's answered count already shows whether anyone has scored, so this refusal says nothing new.
+      if (s.health.closed || Object.keys(s.health.scores).length > 0) return no({ code: 'health-locked' });
+      const texts = parseStatements(e.statements);
+      if (texts === null) return no({ code: 'invalid-statements' });
+      return ok({ ...s, health: { ...s.health, statements: texts.map((text) => ({ id: newId.statement(ctx), text })) } });
+    },
+  },
+  'health/score': {
+    who: 'anyone',
+    phases: ['context'],
+    run: (s, e, by) => {
+      const { statements, scores, closed } = s.health;
+      if (closed) return no({ code: 'answers-closed' });
+      if (!statements.some((x) => x.id === e.statement)) return no({ code: 'no-such-statement' });
+      return ok({ ...s, health: { ...s.health, scores: { ...scores, [e.statement]: { ...scores[e.statement], [by.id]: e.score } } } });
+    },
+  },
+  'health/close': {
+    who: 'facilitator',
+    phases: ['context'],
+    run: (s) => ok(closeHealth(s)),
+  },
   'room/purpose': {
     who: 'facilitator',
     phases: OPEN,
@@ -466,8 +623,9 @@ export const RULES: Rules = {
     run: (s, e) => {
       if (!validMinutes(e.minutes)) return no({ code: 'invalid-duration' });
       const minutes = Object.fromEntries(OPEN_PHASES.map((p) => [p, e.minutes[p]])) as RetroState['plan']['minutes'];
-      const next = { ...s, plan: { minutes } };
       // A timer nobody has started follows the plan; a running or paused one is the facilitator's.
+      const timers = Object.fromEntries(Object.entries(s.timers).filter(([, t]) => t.timer.kind !== 'idle'));
+      const next = { ...s, plan: { minutes }, timers };
       return ok(s.timer.kind === 'idle' ? { ...next, timer: idleFor(next, s.phase) } : next);
     },
   },
@@ -481,6 +639,15 @@ export const RULES: Rules = {
       return ok({ ...s, rules: { pebbles, maxOnOneTheme, topics, topicMinutes } });
     },
   },
+  'format/set': {
+    who: 'facilitator',
+    phases: FORMAT_OPEN,
+    run: (s, e) => {
+      // Counts of drafts deleted since the last refresh lock it too: taking it would show they are gone early (D5).
+      if (!formatOpen(s) || s.drafts.length > 0) return no({ code: 'format-locked' });
+      return ok({ ...s, format: formatOf(e.format) });
+    },
+  },
 
   'phase/advance': {
     who: 'facilitator',
@@ -489,32 +656,32 @@ export const RULES: Rules = {
       const next = nextPhase(s.phase);
       if (next === null) return no({ code: 'no-next-phase' });
       const leavingContext = s.phase === 'context';
+      const entered = enter(s, next, ctx.now);
       return ok({
-        ...endTopic(s),
-        phase: next,
-        timer: idleFor(s, next),
+        ...entered,
+        timer: entered.timer.kind === 'idle' ? startTimer(entered.timer, ctx.now) : entered.timer,
         moodsClosed: s.moodsClosed || leavingContext,
+        health: leavingContext ? closeHealth(s).health : s.health,
         startedAt: s.startedAt ?? (leavingContext ? ctx.now : null),
       });
     },
   },
   'phase/back': {
     who: 'facilitator',
-    phases: OPEN,
-    run: (s) => {
+    phases: PHASES,
+    run: (s, _e, _by, ctx) => {
       const prev = prevPhase(s.phase);
-      return prev === null
-        ? no({ code: 'no-previous-phase' })
-        : ok({ ...endTopic(s), phase: prev, timer: idleFor(s, prev) });
+      return prev === null ? no({ code: 'no-previous-phase' }) : ok(enter(s, prev, ctx.now));
     },
   },
   'timer/set': {
     who: 'facilitator',
     phases: OPEN,
-    run: (s, e) =>
-      Number.isInteger(e.durationMs) && e.durationMs > 0
-        ? ok({ ...s, timer: { kind: 'idle', durationMs: e.durationMs } })
-        : no({ code: 'invalid-duration' }),
+    run: (s, e, _by, ctx) => {
+      if (!Number.isInteger(e.durationMs) || e.durationMs <= 0) return no({ code: 'invalid-duration' });
+      const set: Timer = { kind: 'idle', durationMs: e.durationMs };
+      return ok({ ...s, timer: s.timer.kind === 'running' ? startTimer(set, ctx.now) : set });
+    },
   },
   'timer/pause': {
     who: 'facilitator',
@@ -522,7 +689,7 @@ export const RULES: Rules = {
     run: (s, _e, _by, ctx) => {
       const t = s.timer;
       if (t.kind !== 'running') return no({ code: 'timer-state' });
-      const remainingMs = Math.max(0, t.endsAt - ctx.now);
+      const remainingMs = t.endsAt - ctx.now;
       return ok({ ...s, timer: { kind: 'paused', durationMs: t.durationMs, remainingMs } });
     },
   },
@@ -530,13 +697,8 @@ export const RULES: Rules = {
     who: 'facilitator',
     phases: OPEN,
     run: (s, _e, _by, ctx) => {
-      const t = s.timer;
-      if (t.kind === 'running') return no({ code: 'timer-state' });
-      const left = t.kind === 'paused' ? t.remainingMs : t.durationMs;
-      return ok({
-        ...s,
-        timer: { kind: 'running', durationMs: t.durationMs, endsAt: ctx.now + left },
-      });
+      if (s.timer.kind === 'running') return no({ code: 'timer-state' });
+      return ok({ ...s, timer: startTimer(s.timer, ctx.now) });
     },
   },
   'timer/extend': {
@@ -560,7 +722,6 @@ export const RULES: Rules = {
     who: 'facilitator',
     phases: ['context', 'review'],
     run: (s, e, _by, ctx) => {
-      if (e.items.length > LIMITS.previous) return no({ code: 'too-many-previous' });
       const items = [];
       for (const item of e.items) {
         const text = clean(item.text, 1, LIMITS.longText);
@@ -569,7 +730,9 @@ export const RULES: Rules = {
         if (text === null || ownerHint === null || due === null) {
           return no({ code: 'invalid-text' });
         }
-        items.push({ id: newId.prev(ctx), text, ownerHint, due, status: { kind: 'open' as const } });
+        const { kind, waited } = { ...NEW_ITEM, ...item };
+        if (!Number.isSafeInteger(waited) || waited < 0 || waited > LIMITS.waited) return no({ code: 'invalid-text' });
+        items.push({ id: newId.prev(ctx), text, ownerHint, due, kind, waited, status: { kind: 'open' as const } });
       }
       // Drafts carried from the replaced list would point at ids that no longer exist.
       const actions = s.actions.filter((a) => a.stage === 'planted' || a.from === null);
@@ -583,9 +746,9 @@ export const RULES: Rules = {
       const prev = s.previous.find((p) => p.id === e.id);
       if (prev === undefined) return no({ code: 'no-such-previous' });
       let status: PrevStatus = e.status;
-      // What a carried or rescoped mark hands to its draft action. The owner stays
-      // null until someone at the summit picks a player in the room or the hint itself.
-      let draft: { outcome: string; ownerHint: string; due: string | null; dueHint: string } | null = null;
+      const players = s.players.filter((p) => p.status !== 'removed');
+      // What a carried or rescoped mark hands to its draft action.
+      let draft: Pick<Todo, 'outcome' | 'owner' | 'due' | 'dueHint'> | null = null;
       if (e.status.kind === 'rescoped') {
         const outcome = clean(e.status.outcome, 1, LIMITS.longText);
         const ownerHint = clean(e.status.ownerHint, 0, LIMITS.longText);
@@ -593,11 +756,9 @@ export const RULES: Rules = {
         const due = e.status.due;
         if (due !== null && !DATE.test(due)) return no({ code: 'invalid-date' });
         status = { kind: 'rescoped', outcome, ownerHint, due };
-        draft = { outcome, ownerHint, due, dueHint: '' };
+        draft = { outcome, owner: ownerIn(players, ownerHint), ...dueFromText(due ?? '') };
       } else if (e.status.kind === 'carried') {
-        // A due that is not a date ("next sprint") cannot plant, so it rides along as text.
-        const dated = DATE.test(prev.due);
-        draft = { outcome: prev.text, ownerHint: prev.ownerHint, due: dated ? prev.due : null, dueHint: dated ? '' : prev.due };
+        draft = { outcome: prev.text, owner: ownerIn(players, prev.ownerHint), ...dueFromText(prev.due) };
       }
       const previous = s.previous.map((p) => (p.id === e.id ? { ...p, status } : p));
       const i = s.actions.findIndex((a) => a.from === e.id);
@@ -606,9 +767,9 @@ export const RULES: Rules = {
       if (draft !== null) {
         actions =
           existing === undefined
-            ? [...s.actions, { id: newId.action(ctx), stage: 'draft', owner: null, link: '', from: e.id, ...draft }]
+            ? [...s.actions, { id: newId.action(ctx), kind: prev.kind, stage: 'draft', link: '', from: e.id, ...draft }]
             : existing.stage === 'draft'
-              ? replaceAt(s.actions, i, { ...existing, ...draft })
+              ? replaceAt(s.actions, i, { ...(isTodo(existing) ? existing : { ...asTodo(existing), kind: prev.kind }), ...draft })
               : s.actions;
       } else if (existing?.stage === 'draft') {
         actions = s.actions.filter((_, j) => j !== i);
@@ -651,13 +812,9 @@ export const RULES: Rules = {
     run: (s, e, _by, ctx) => {
       if (!s.votingClosed) return no({ code: 'voting-open' });
       if (!s.themes.some((t) => t.id === e.theme)) return no({ code: 'no-such-theme' });
-      const started = s.topic === null ? s.discussed : [...s.discussed, s.topic.theme];
-      if (!mayStart(agenda(s.themes, tallies(s.themes, s.votes), s.rules.topics), e.theme, started)) {
-        return no({ code: 'not-on-agenda' });
-      }
+      // Starting a topic over a running one ends that one first, as topic/end would.
       return ok({
-        ...s,
-        discussed: [...new Set(started)],
+        ...endTopic(s),
         topic: {
           theme: e.theme,
           endsAt: ctx.now + s.rules.topicMinutes * 60_000,
@@ -681,25 +838,61 @@ export const RULES: Rules = {
     phases: ['vote'],
     run: (s) => (s.topic === null ? no({ code: 'no-topic' }) : ok(endTopic(s))),
   },
+  'topic/note': {
+    who: 'facilitator',
+    phases: ['vote'],
+    run: (s, e) => {
+      if (s.topic?.theme !== e.theme && !s.discussed.includes(e.theme)) return no({ code: 'no-topic' });
+      const text = clean(e.text, 0, LIMITS.longText);
+      if (text === null) return no({ code: 'invalid-text' });
+      return ok({ ...s, topicNotes: text === '' ? without(s.topicNotes, e.theme) : { ...s.topicNotes, [e.theme]: text } });
+    },
+  },
+  'hand/raise': {
+    who: 'anyone',
+    phases: ['vote'],
+    run: (s, _e, by) => {
+      if (s.topic === null) return no({ code: 'no-topic' });
+      return s.hands.includes(by.id) ? ok(s) : ok({ ...s, hands: [...s.hands, by.id] });
+    },
+  },
+  'hand/lower': {
+    who: 'anyone',
+    phases: ['vote'],
+    run: (s, e, by) => {
+      if (e.player !== by.id && s.facilitator !== by.id) return no({ code: 'not-facilitator' });
+      const hands = dropHand(s.hands, e.player);
+      return hands === s.hands ? ok(s) : ok({ ...s, hands });
+    },
+  },
 
   'action/draft': {
     who: 'anyone',
     phases: ['actions'],
     run: (s, e, _by, ctx) => {
-      const outcome = clean(e.outcome, 0, LIMITS.longText);
+      const outcome = clean(e.outcome, e.plant ? 1 : 0, LIMITS.longText);
       if (outcome === null) return no({ code: 'invalid-text' });
-      const draft: Action = {
+      const add = (draft: Action) => ok({ ...s, actions: [...s.actions, e.plant ? plant(draft) : draft] });
+      const kind = e.kind ?? 'action';
+      if (kind === 'insight') {
+        if (setsTodoField(e)) return no({ code: 'no-such-action' });
+        return add(asInsight({ id: newId.action(ctx), stage: 'draft', outcome, link: '', from: null }));
+      }
+      const owner = checkOwner(s, e.owner ?? { kind: 'team' }, null);
+      if (!owner.ok) return owner;
+      const due = checkDue(e.due ?? { kind: 'next-retro' });
+      if (!due.ok) return due;
+      return add({
         id: newId.action(ctx),
+        kind,
         stage: 'draft',
         outcome,
-        owner: null,
-        due: null,
+        owner: owner.value,
+        due: due.value,
         link: '',
         from: null,
-        ownerHint: '',
         dueHint: '',
-      };
-      return ok({ ...s, actions: [...s.actions, draft] });
+      });
     },
   },
   'action/edit': {
@@ -710,27 +903,23 @@ export const RULES: Rules = {
       const a = s.actions[i];
       if (a === undefined) return no({ code: 'no-such-action' });
       const p = e.patch;
-      const outcome = p.outcome === undefined ? a.outcome : clean(p.outcome, 0, LIMITS.longText);
+      const kind = p.kind ?? a.kind;
+      if (kind === 'insight' && setsTodoField(p)) return no({ code: 'no-such-action' });
+      const outcome = p.outcome === undefined ? a.outcome : clean(p.outcome, a.stage === 'planted' ? 1 : 0, LIMITS.longText);
       const link = p.link === undefined ? a.link : clean(p.link, 0, LIMITS.longText);
       if (outcome === null || link === null) return no({ code: 'invalid-text' });
-      const owner = p.owner === undefined ? a.owner : p.owner;
-      if (owner === SUGGESTED_OWNER ? a.ownerHint === '' : owner !== null && !isMember(s, owner)) {
-        return no({ code: 'no-such-player' });
+      if (kind === 'insight') {
+        return ok({ ...s, actions: replaceAt(s.actions, i, asInsight({ ...a, outcome, link })), confidence: dropVotes(s, a.id) });
       }
-      const due = p.due === undefined ? a.due : p.due;
-      if (due !== null && !DATE.test(due)) return no({ code: 'invalid-date' });
-      if (a.stage === 'draft') {
-        return ok({ ...s, actions: replaceAt(s.actions, i, { ...a, outcome, link, owner, due }) });
-      }
-      const missing = missingForPlant({ outcome, owner, due });
-      if (owner === null || due === null || missing.length > 0) {
-        return no({ code: 'not-plantable', missing });
-      }
-      if (!ownerHere(s, owner)) return no({ code: 'owner-not-present' });
-      const progress = p.progress ?? a.progress;
+      const todo = asTodo(a);
+      const owner = checkOwner(s, p.owner ?? todo.owner, todo.owner);
+      if (!owner.ok) return owner;
+      const due = checkDue(p.due ?? todo.due);
+      if (!due.ok) return due;
+      const edited: Todo = { ...todo, kind, outcome, link, owner: owner.value, due: due.value };
       return ok({
         ...s,
-        actions: replaceAt(s.actions, i, { ...a, outcome, link, owner, due, progress }),
+        actions: replaceAt(s.actions, i, edited.stage === 'planted' ? { ...edited, progress: p.progress ?? edited.progress } : edited),
       });
     },
   },
@@ -741,25 +930,10 @@ export const RULES: Rules = {
       const i = s.actions.findIndex((a) => a.id === e.id);
       const a = s.actions[i];
       if (a === undefined) return no({ code: 'no-such-action' });
+      if (!isTodo(a) && setsTodoField(e)) return no({ code: 'no-such-action' });
       if (a.stage === 'planted') return ok(s);
-      const missing = missingForPlant(a);
-      if (a.owner === null || a.due === null || missing.length > 0) {
-        return no({ code: 'not-plantable', missing });
-      }
-      if (!ownerHere(s, a.owner)) return no({ code: 'owner-not-present' });
-      const planted: Action = {
-        id: a.id,
-        stage: 'planted',
-        outcome: a.outcome,
-        owner: a.owner,
-        due: a.due,
-        link: a.link,
-        from: a.from,
-        ownerHint: a.ownerHint,
-        dueHint: a.dueHint,
-        progress: e.progress ?? 'not started',
-      };
-      return ok({ ...s, actions: replaceAt(s.actions, i, planted) });
+      if (!hasOutcome(a)) return no({ code: 'invalid-text' });
+      return ok({ ...s, actions: replaceAt(s.actions, i, plant(a, e.progress)) });
     },
   },
   'action/remove': {
@@ -767,8 +941,45 @@ export const RULES: Rules = {
     phases: ['actions'],
     run: (s, e) =>
       s.actions.some((a) => a.id === e.id)
-        ? ok({ ...s, actions: s.actions.filter((a) => a.id !== e.id) })
+        ? ok({
+            ...s,
+            actions: s.actions.filter((a) => a.id !== e.id),
+            confidence: dropVotes(s, e.id),
+          })
         : no({ code: 'no-such-action' }),
+  },
+  'confidence/vote': {
+    who: 'anyone',
+    phases: ['actions'],
+    run: (s, e, by) => {
+      const { votes, closed } = s.confidence;
+      if (closed) return no({ code: 'answers-closed' });
+      if (!s.actions.some((a) => a.id === e.action && isPlantedTodo(a))) return no({ code: 'no-such-action' });
+      return ok({ ...s, confidence: { closed, votes: { ...votes, [e.action]: { ...votes[e.action], [by.id]: e.score } } } });
+    },
+  },
+  'confidence/close': {
+    who: 'facilitator',
+    phases: ['actions'],
+    run: (s) => ok({ ...s, confidence: { ...s.confidence, closed: true } }),
+  },
+  'rating/give': {
+    who: 'anyone',
+    phases: ['actions'],
+    run: (s, e, by) => {
+      const { votes, closed } = s.rating;
+      return closed ? no({ code: 'answers-closed' }) : ok({ ...s, rating: { closed, votes: { ...votes, [by.id]: e.score } } });
+    },
+  },
+  'rating/close': {
+    who: 'facilitator',
+    phases: ['actions'],
+    run: (s) => ok({ ...s, rating: { ...s.rating, closed: true } }),
+  },
+  'nudge/dismiss': {
+    who: 'facilitator',
+    phases: ['actions'],
+    run: (s) => ok({ ...s, nudgeDismissed: true }),
   },
 
   'crystal/place': {
@@ -812,9 +1023,16 @@ export const RULES: Rules = {
     run: (s, e, _by, ctx) => {
       const header = clean(e.header, 0, LIMITS.longText);
       if (header === null) return no({ code: 'invalid-text' });
-      const blockers = finishBlockers(s);
-      if (blockers.length > 0) return no({ code: 'not-finishable', blockers });
-      return ok({ ...endTopic(s), phase: 'done', timer: idleFor(s, 'done'), finish: { at: ctx.now, header } });
+      const actions = s.actions.flatMap((a) => (a.stage === 'planted' ? [a] : hasOutcome(a) ? [plant(a)] : []));
+      return ok({
+        ...enter(endTopic(s), 'done', ctx.now),
+        actions,
+        // The notes carry the totals. A reopen leaves both reads closed: one late or changed answer
+        // could be read by subtracting the totals everyone already saw (D5).
+        confidence: { ...s.confidence, closed: true },
+        rating: { ...s.rating, closed: true },
+        finish: { at: ctx.now, header },
+      });
     },
   },
   'facilitator/handover': {
@@ -832,12 +1050,13 @@ export const RULES: Rules = {
     run: (s, e, by) => {
       if (e.player === by.id) return no({ code: 'self-target' });
       if (!isMember(s, e.player)) return no({ code: 'no-such-player' });
-      // Their cards, moods and votes stay: deleting them would change a public
+      // Their cards, moods, votes, health scores and wrap-up answers stay: deleting them would change a public
       // count, histogram or tally and so name the removed player.
       return ok({
         ...s,
         players: s.players.map((p) => (p.id === e.player ? { ...p, status: 'removed' } : p)),
         nextFacilitator: s.nextFacilitator === e.player ? null : s.nextFacilitator,
+        hands: dropHand(s.hands, e.player),
       });
     },
   },
@@ -883,8 +1102,13 @@ export const RULES: Rules = {
     run: (s, _e, _by, ctx) => {
       const at = s.pendingSnapshot.at;
       if (at !== null && ctx.now - at < LIMITS.pendingStepMs) return ok(s);
-      return ok({ ...s, pendingSnapshot: snapshotPending(s.drafts, ctx.now) });
+      return ok({ ...s, pendingSnapshot: snapshotPending(s.format, s.drafts, ctx.now) });
     },
+  },
+  'hands/clear': {
+    who: 'room',
+    phases: PHASES,
+    run: (s) => (s.hands.length === 0 ? ok(s) : ok({ ...s, hands: [] })),
   },
   'player/presence': {
     who: 'room',
@@ -897,6 +1121,7 @@ export const RULES: Rules = {
       return ok({
         ...s,
         players: s.players.map((p) => (p.id === e.player ? { ...p, status } : p)),
+        hands: e.present ? s.hands : dropHand(s.hands, e.player),
       });
     },
   },

@@ -1,5 +1,6 @@
 // Dev only: `?study=<view>` holds the camera on one of the look-dev lab's framings
 // (art/island/lab.html), so a screenshot of the game lines up with its reference render.
+// `?study=x,y,z,tx,ty,tz` looks from one point at another.
 // `?study=<stop>-approach` looks at a station from the trail on the way to it.
 
 import { useFrame } from '@react-three/fiber';
@@ -21,7 +22,7 @@ const STUDY: Readonly<Record<StopId, { dist: number; side: number; h: number }>>
   signs: { dist: 11, side: -0.5, h: 4 },
   meadow: { dist: 19, side: 0.3, h: 6 },
   stack: { dist: 14, side: -0.4, h: 5 },
-  ridge: { dist: 16, side: 0.45, h: 5 },
+  ridge: { dist: 20, side: 0.45, h: 5 },
   summit: { dist: 13, side: -0.3, h: 4 },
 };
 
@@ -61,10 +62,20 @@ function approachFraming(id: StopId, ground: Ground): Framing {
 function framing(view: string, ground: Ground): Framing | null {
   const approach = view.endsWith('-approach') ? view.slice(0, -'-approach'.length) : null;
   if (approach !== null && isStopId(approach)) return approachFraming(approach, ground);
+  const spots = view.split(',').map(Number);
+  if (spots.length === 6 && spots.every(Number.isFinite)) {
+    const [x, y, z, tx, ty, tz] = spots as [number, number, number, number, number, number];
+    return { pos: [x, y, z], target: [tx, ty, tz], fov: 32 };
+  }
   if (view === 'trail') {
     const a = STOPS.signs;
     const st = STOPS.stack;
     return { pos: [a.x - 7, ground.heightAt(a.x - 6, a.z + 6) + 4.2, a.z + 7], target: [st.x, ground.heightAt(st.x, st.z) + 6, st.z], fov: 55 };
+  }
+  // From the sea side of the campfire, clear of its beacon, down the beach to the water.
+  if (view === 'beach') {
+    const s = STOPS.fire;
+    return { pos: [s.x - 5, ground.heightAt(s.x, s.z) + 2.2, s.z + 5], target: [s.x - 16, 0, s.z + 16], fov: 55 };
   }
   if (view === 'island') return { pos: [-120, 95, 135], target: [-2, 6, -4], fov: 42 };
   // From the summit out over the open sea to the nearest horizon island.
@@ -79,6 +90,12 @@ function framing(view: string, ground: Ground): Framing | null {
     const d = Math.hypot(s.x - WHIRLPOOL.x, s.z - WHIRLPOOL.z);
     const [px, pz] = [WHIRLPOOL.x + ((s.x - WHIRLPOOL.x) / d) * 16, WHIRLPOOL.z + ((s.z - WHIRLPOOL.z) / d) * 16];
     return { pos: [px, Math.max(ground.heightAt(px, pz), 0) + 9, pz], target: [WHIRLPOOL.x, -0.5, WHIRLPOOL.z], fov: 50 };
+  }
+  // The lab's view of the ball, the planes and their crate by the campfire (art/island/throwables.png).
+  if (view === 'throwables') {
+    const s = STOPS.fire;
+    const y = ground.heightAt(s.x, s.z);
+    return { pos: [s.x + 4.2, y + 2.9, s.z + 11], target: [s.x + 1.2, y + 0.8, s.z + 3], fov: 34 };
   }
   return isStopId(view) ? stationFraming(view, ground) : null;
 }

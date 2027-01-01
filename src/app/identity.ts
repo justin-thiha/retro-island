@@ -9,6 +9,7 @@ import { initialsFromName, parseInitials } from '../retro/rules';
 
 const identityKey = (roomId: RoomId) => `retro-island:player:${roomId}`;
 const facKey = (roomId: RoomId) => `retro-island:fac:${roomId}`;
+const createdKey = (roomId: RoomId) => `retro-island:created:${roomId}`;
 
 function read(storage: () => Storage, key: string): string | null {
   try {
@@ -54,5 +55,12 @@ export function loadFacToken(roomId: RoomId): FacToken | null {
   return token !== null && isFacToken(token) ? token : null;
 }
 
+/** This tab created the room, so its holder is not someone coming back through the link. */
+export const markCreated = (roomId: RoomId) => write(session, createdKey(roomId), '1');
+export const isCreator = (roomId: RoomId) => read(session, createdKey(roomId)) !== null;
+
 export const saveFacToken = (roomId: RoomId, token: FacToken) => write(session, facKey(roomId), token);
-export const forgetFacToken = (roomId: RoomId) => write(session, facKey(roomId), null);
+export const forgetFacToken = (roomId: RoomId) => {
+  write(session, facKey(roomId), null);
+  write(session, createdKey(roomId), null);
+};

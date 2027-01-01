@@ -30,7 +30,7 @@ export type StructOut<S> = Flat<
 >;
 
 type Fields = Record<string, unknown>;
-const isFields = (v: unknown): v is Fields => typeof v === 'object' && v !== null && !Array.isArray(v);
+export const isFields = (v: unknown): v is Fields => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 export const string: Codec<string> = { decode: (v) => (typeof v === 'string' ? v : FAIL) };
 

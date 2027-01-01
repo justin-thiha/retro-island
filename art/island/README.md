@@ -12,7 +12,9 @@ The chosen look is **Big Walk bold**: saturated chunky colour, two hard toon ste
 - `island.png`: the whole island from above.
 - `trail.png`: the trail view, looking uphill from the signposts past the monoliths and the stacking ground to the summit. T19's acceptance check is that every station reads from here.
 - `sky-00.png`, `sky-30.png`, `sky-60.png`: the trail view at dawn, day and golden hour.
-- `stations/<id>.png`: one study per station, at the middle of its phase window: `fire`, `signs`, `meadow`, `stack`, `ridge`, `summit`.
+- `throwables.png`: the beach ball, a paper plane in flight and the crate of planes beside the campfire (`look.throwables`, T70).
+- `stations/summit-outcomes.png` and `stations/summit-full.png`: a flag per action, a notched teal flag per experiment and a stone lantern per insight (`stations.summit.experimentCloth` and `lantern`, T90), first a usual handful, then 16 flags and 24 insights. The lanterns stand on the rim either side of the walk up, so the stepping stones, the flags and the rating stones stay clear. `stations/summit-drafts.png` has three planted flags, three drafts with their cloth rolled at the pole (`stations.summit.furled`, T93) and two lanterns. `node art/island/render.mjs outcomes` renders only these three.
+- `stations/<id>.png`: one study per station, at the middle of its phase window: `fire`, `signs`, `meadow`, `stack`, `ridge`, `summit`. `meadow.png` shows three columns; `meadow-4.png` and `meadow-5.png` show the four and five column arcs (`look.columns` and `stations.meadow.monoliths`, T82).
 
 ## What T19 must match
 

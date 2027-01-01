@@ -1,9 +1,23 @@
 import { useState } from 'react';
-import { formatNotes, type NotesView } from '../retro/notes';
+import { formatNotes, notesDate } from '../retro/notes';
+import type { PlayerView } from '../retro/project';
 import { BAR_COPY } from './copy';
 
-/** What the facilitator's Markdown download writes. If D1's written line narrows, narrow it here, for example to formatExport, and drop Download report. */
-export const notesFile = (view: NotesView, header: string, date: string): string => formatNotes(view, header, date);
+/** The Finish header: as typed, or null while nothing has been, which keeps the last finish's. */
+export const finishHeader = (view: PlayerView, typed: string | null): string => typed ?? view.finish?.header ?? '';
+
+/** What the facilitator's Markdown download writes now: the finished notes in `done`, a draft before it. If D1's written line narrows, narrow it here, for example to the action table, and drop Download report and the Miro copies. */
+export function notesFile(view: PlayerView, typed: string | null, now: number): { readonly text: string; readonly name: string } {
+  if (view.phase === 'done' && view.finish !== null) {
+    const date = notesDate(view.finish.at);
+    return { text: formatNotes(view, view.finish.header, date), name: `retro-notes-${date}.md` };
+  }
+  const date = notesDate(now);
+  return { text: formatNotes(view, finishHeader(view, typed), date, true), name: `retro-notes-draft-${date}.md` };
+}
+
+/** What the notes say, whatever the day and whether or not they are finished: Close room compares it with the last download. */
+export const notesContent = (view: PlayerView, typed: string | null): string => formatNotes(view, finishHeader(view, typed), '', true);
 
 export function download(text: string, name: string, type: 'text/markdown' | 'text/html'): void {
   const url = URL.createObjectURL(new Blob([text], { type }));

@@ -18,6 +18,8 @@ function room() {
   let now = 1000;
   WHO.forEach((w, i) => core.receive(conn(w), joinFrame(w, w.toUpperCase(), i), now));
   core.receive(conn('ana'), encode({ type: 'claim', id: eid(), facToken: FAC }), now);
+  // Throw players defaults off (D18); every test here starts with it on.
+  core.receive(conn('ana'), encode({ type: 'extras', id: eid(), extras: { throwPlayers: true } }), now);
   const raw = (w: Who, msg: ClientMessage) => core.receive(conn(w), encode(msg), now);
   const at = (w: Who, x: number, z: number, y = heightAt(x, z)) => {
     now += 100;
@@ -117,14 +119,30 @@ describe('grabbing a player', () => {
     expect(framesIn(again.out)).toHaveLength(0);
   });
 
-  test('the grabbing kill flag covers players: off drops every stack and refuses grabs', () => {
+  test('throw players off sets every rider down, then refuses grabs and climbs, while card grabbing stays on', () => {
     const r = room();
+    acked(r.grab('ben', 'cyd'), 'ben');
     acked(r.grab('ana', 'ben'), 'ana');
-    acked(r.raw('ana', { type: 'grabbing', id: eid(), on: false }), 'ana');
-    const frame = framesIn(r.core.tick(r.now + 100))[0]!;
+    const off = r.raw('ana', { type: 'extras', id: eid(), extras: { throwPlayers: false } });
+    acked(off, 'ana');
+    expect(off.persist.kind).toBe('save');
+    // The frame that unmounts goes first, then one set-down launch per rider, then the ack.
+    const kinds = off.out.map((d) => d.msg.type);
+    expect(kinds).toEqual(['toys', 'launch', 'launch', 'ack']);
+    const frame = framesIn(off.out)[0]!;
     expect(frame.riders).toBeUndefined();
+    expect(frame.extras).toMatchObject({ throwPlayers: false, grab: true });
+    expect(launchesIn(off).map((d) => (d.msg as { player: string }).player).sort()).toEqual([idOf('ben'), idOf('cyd')].sort());
     refused(r.grab('ana', 'ben'), 'ana', 'toys-off');
     refused(r.climb('cyd', 'ana'), 'cyd', 'toys-off');
+  });
+
+  test('a fresh room has throw players off', () => {
+    const core = openRoom();
+    core.receive('c-ana', joinFrame('ana', 'ANA', 0), 1);
+    core.receive('c-ben', joinFrame('ben', 'BEN', 1), 1);
+    const step = core.receive('c-ben', encode({ type: 'grabPlayer', id: eid(), target: idOf('ana') }), 2);
+    expect(step.out.map((d) => d.msg).find((m) => m.type === 'reject')).toMatchObject({ reason: { code: 'toys-off' } });
   });
 });
 

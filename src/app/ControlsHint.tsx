@@ -1,8 +1,6 @@
-import { useEffect, useState, type CSSProperties } from 'react';
+import { useEffect, type CSSProperties } from 'react';
 import { useClientStore } from './clientStore';
-import { CARRY_CONTROLS, CONTROLS, controlFor, countsAsUse, loadUsed, saveUsed, type Control } from './controls';
-
-const store = () => window.localStorage;
+import { CARRY_CONTROLS, CONTROLS, controlFor, countsAsUse, HELD_CONTROLS } from './controls';
 
 const box: CSSProperties = {
   position: 'fixed',
@@ -31,28 +29,26 @@ const kbd: CSSProperties = {
 };
 
 export function ControlsHint() {
-  const [used, setUsed] = useState(() => loadUsed(store));
+  const used = useClientStore((s) => s.usedControls);
 
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
       const control = controlFor(e.code);
-      if (!control || !countsAsUse(control, useClientStore.getState().input)) return;
-      setUsed((prev) => {
-        if (prev.has(control)) return prev;
-        const next = new Set<Control>(prev).add(control);
-        saveUsed(store, next);
-        return next;
-      });
+      const { input, markUsed } = useClientStore.getState();
+      if (control && countsAsUse(control, input)) markUsed(control);
     };
     window.addEventListener('keydown', down);
     return () => window.removeEventListener('keydown', down);
   }, []);
 
   const carry = useClientStore((s) => s.carry);
+  const held = useClientStore((s) => (s.grabHint?.at === 'held' ? (s.grabHint.crystal ? 'crystal' : 'anywhere') : null));
   // Setup covers the island, so its walking hints would sit half under the panel.
   const setupOpen = useClientStore((s) => s.setupOpen);
-  const pending = [...(carry ? CARRY_CONTROLS[carry] : []), ...CONTROLS.filter((c) => !used.has(c.id))];
-  if (setupOpen || pending.length === 0) return null;
+  // Its lines are keys. By touch the controls are on the screen and the help names them.
+  const touch = useClientStore((s) => s.touch);
+  const pending = [...(carry ? CARRY_CONTROLS[carry] : []), ...(held ? HELD_CONTROLS[held] : []), ...CONTROLS.filter((c) => !used.has(c.id))];
+  if (setupOpen || touch || pending.length === 0) return null;
   return (
     <ul style={box} aria-label="Controls">
       {pending.map((c) => (

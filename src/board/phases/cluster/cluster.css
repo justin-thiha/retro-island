@@ -1,169 +1,723 @@
+/* The cluster phase's lagoon (art/cluster/lab.html), on top of scene/scene.css. */
+
 .cluster {
-  container-type: inline-size;
-  display: grid;
-  gap: 12px;
-}
-
-.cluster-note {
-  margin: 0;
-  color: var(--muted);
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.cluster-groups {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
-  align-items: start;
-}
-
-@container (min-width: 520px) {
-  .cluster-groups {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@container (min-width: 820px) {
-  .cluster-groups {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-
-.cluster-loose,
-.cluster-theme {
-  display: grid;
-  /* A Move to menu sizes to its longest option; without these the cards spill past their box. */
-  grid-template-columns: minmax(0, 1fr);
-  min-width: 0;
-  gap: 10px;
-  min-height: 96px;
-  padding: 8px;
-  border: 3px solid var(--ink);
-  border-radius: 14px;
-  background: #fff;
-}
-
-.cluster-loose {
-  border-style: dashed;
-  background: var(--paper);
-}
-
-.cluster-loose h3 {
-  margin: 0;
-  font-family: var(--display);
-  font-weight: 600;
-  font-size: 16px;
-}
-
-.cluster-loose.over,
-.cluster-theme.over {
-  background: #fff4c7;
-  box-shadow: 0 0 0 3px var(--sun);
-}
-
-.cluster-empty {
-  margin: 0;
-  color: var(--muted);
-  font-size: 13px;
-}
-
-.cluster-theme-head {
+  --lit: color-mix(in srgb, var(--sun) 25%, var(--paper));
+  --spring: cubic-bezier(0.3, 1.35, 0.5, 1);
+  position: relative;
+  flex: 1 0 auto;
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-
-.cluster-name {
-  flex: 1 1 140px;
+  flex-direction: column;
   min-width: 0;
-  min-height: 36px;
-  box-sizing: border-box;
-  padding: 0 8px;
-  border: 2px solid var(--ink);
-  border-radius: 9px;
-  background: #fff;
-  color: var(--ink);
-  font: 600 16px/1 var(--display);
+  /* Settle keeps the player's place itself. */
+  overflow-anchor: none;
 }
 
-.cluster-count {
-  color: var(--muted);
-  font-size: 13px;
-  font-weight: 600;
-  white-space: nowrap;
+.board .cluster:focus-visible {
+  outline: none;
+  box-shadow: none;
 }
 
-.cluster-select {
-  max-width: 100%;
-  min-height: 32px;
-  padding: 0 6px;
-  border: 2px solid var(--ink);
-  border-radius: 9px;
-  background: #fff;
-  color: var(--ink);
-  font: 600 13px var(--body);
-}
-
-.cluster-cards {
-  display: grid;
-  gap: 8px;
+.cluster p {
   margin: 0;
-  padding: 0;
+}
+
+.cluster ul {
+  margin: 0;
   list-style: none;
 }
 
-.cluster-card {
+.cluster .ink {
+  stroke: var(--ink);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+
+/* The lagoon. */
+
+.cluster-lagoon {
+  position: relative;
+  isolation: isolate;
+  flex: 1 0 auto;
+  padding-top: 40px;
+  overflow: hidden;
+  background: var(--pal-sea);
+}
+
+.cluster-horizon,
+.cluster-shallows {
+  position: absolute;
+  left: 0;
+  width: 100%;
+}
+
+.cluster-horizon {
+  top: 0;
+  height: min(100%, 620px);
+}
+
+.cluster-shallows {
+  bottom: 0;
+  height: min(20%, 120px);
+}
+
+.cluster-wave {
+  fill: none;
+  stroke-width: 3px;
+  stroke-linecap: round;
+  opacity: 0.75;
+  animation: cluster-wave 4s ease-in-out infinite alternate;
+}
+
+@keyframes cluster-wave {
+  to {
+    transform: translateX(14px);
+  }
+}
+
+.cluster-islets {
+  position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  /* Not auto: a full lagoon would squeeze each row to the islet's min-height. */
+  grid-auto-rows: max-content;
+  gap: 2px 12px;
+  padding: 6px 10px 14px;
+}
+
+.cluster-islet {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+  min-height: 108px;
+  box-sizing: border-box;
+  padding: 0 4px 4px;
+  border-radius: 18px;
+}
+
+.cluster-islet > svg {
+  flex: none;
+  display: block;
+  width: 100%;
+  height: 70px;
+  overflow: visible;
+}
+
+.cluster-land {
+  transform-origin: 110px 66px;
+  transition: transform 0.5s var(--spring) 0.25s;
+}
+
+.cluster .cluster-trunk {
+  stroke-width: 9px;
+}
+
+.cluster .cluster-plus {
+  stroke-width: 5px;
+  stroke-linecap: round;
+}
+
+.cluster-drop {
+  animation: cluster-drop 0.4s var(--spring) 0.3s both;
+}
+
+@keyframes cluster-drop {
+  from {
+    transform: translateY(-34px);
+    opacity: 0;
+  }
+}
+
+.cluster-hit {
+  position: absolute;
+  inset: 0;
+  padding: 0;
+  border: 3px solid transparent;
+  border-radius: 18px;
+  background: none;
+}
+
+@media (hover: hover) {
+  .cluster-hit:hover {
+    border-color: var(--pal-snow);
+  }
+}
+
+.holding .cluster-hit:not([aria-disabled='true']) {
+  border: 3px dashed var(--ink);
+  background: color-mix(in srgb, var(--pal-snow) 20%, transparent);
+}
+
+.holding .cluster-islet.over .cluster-hit {
+  border: 3px solid var(--ink);
+  background: color-mix(in srgb, var(--lit) 80%, transparent);
+}
+
+@media (hover: hover) {
+  .holding .cluster-islet .cluster-hit:hover {
+    border: 3px solid var(--ink);
+    background: color-mix(in srgb, var(--lit) 80%, transparent);
+  }
+}
+
+/* Clicks on the sign's edges and count go to the islet under it. */
+.cluster-sign {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
   gap: 6px;
-  padding: 8px 10px;
-  border: 2px solid var(--ink);
-  border-left: 8px solid var(--col);
-  border-radius: 10px;
-  background: #fff;
-  cursor: grab;
+  box-sizing: border-box;
+  width: 200px;
+  max-width: 100%;
+  margin-top: -12px;
+  padding: 3px 8px 3px 4px;
+  border: 3px solid var(--ink);
+  border-radius: 11px;
+  background: var(--paper);
+  pointer-events: none;
 }
 
-.cluster-card.over {
-  box-shadow: 0 0 0 3px var(--sun);
+.cluster-new .cluster-sign {
+  justify-content: center;
+  width: auto;
+  padding: 4px 12px;
+  border-style: dashed;
+  font: 600 15px/22px var(--display);
 }
 
-.cluster-column {
-  justify-self: start;
-  padding: 1px 8px;
-  border-radius: 999px;
-  background: var(--col);
-  color: #fff;
-  font-size: 11px;
-  font-weight: 700;
+.cluster-name {
+  flex: 1;
+  display: grid;
+  min-width: 0;
 }
 
-.cluster-text {
+.cluster-name::after {
+  content: attr(data-value) ' ';
+  visibility: hidden;
+}
+
+.cluster-name::after,
+.cluster-name textarea {
+  grid-area: 1 / 1;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 24px;
   margin: 0;
-  font-size: 14px;
-  font-weight: 600;
+  padding: 1px 4px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--ink);
+  font: 600 15px/22px var(--display);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
-.cluster-actions {
+.cluster-name textarea {
+  resize: none;
+  overflow: hidden;
+  pointer-events: auto;
+}
+
+.holding .cluster-name textarea {
+  pointer-events: none;
+}
+
+@media (hover: hover) {
+  .cluster-name textarea:hover {
+    background: var(--pal-path);
+  }
+}
+
+.cluster-count {
+  flex: none;
+  font-weight: 600;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.cluster-key,
+.cluster-flag {
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  box-sizing: border-box;
+  color: var(--ink);
+  pointer-events: none;
+}
+
+.cluster-key {
+  min-width: 28px;
+  height: 28px;
+  border: 3px solid var(--ink);
+  border-radius: 9px;
+  background: var(--sun);
+  font: 600 15px/22px var(--display);
+  text-align: center;
+}
+
+.cluster-flag {
+  padding: 1px 8px;
+  border: 2px solid var(--ink);
+  border-radius: 8px;
+  background: var(--pal-grassLow);
+  font: 600 13px/1.35 var(--display);
+}
+
+/* The strip. It sticks, so Put down stays in reach while the board scrolls. */
+
+.cluster-strip {
+  position: sticky;
+  top: 0;
+  bottom: 0;
+  z-index: 2;
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  align-items: center;
+  gap: 6px 10px;
+  box-sizing: border-box;
+  min-height: 66px;
+  padding: 8px 14px;
+  border-block: 4px solid var(--ink);
+  background: var(--paper);
 }
 
-.cluster-actions .cluster-select {
-  flex: 1 1 120px;
+.cluster-strip p {
+  flex: 1 1 220px;
+}
+
+.cluster-strip b {
+  font: 600 17px/1.2 var(--display);
+}
+
+.cluster .cluster-strip .btn,
+.cluster .cluster-back {
+  font: 600 15px var(--display);
+}
+
+.cluster-strip .btn {
+  min-height: 40px;
+}
+
+/* The beach and the open theme. */
+
+.cluster-panes {
+  flex: none;
+  display: grid;
+  grid-template: 410px / repeat(2, minmax(0, 1fr));
+}
+
+.cluster-pane {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
+  min-height: 0;
+  background: var(--pal-sand);
 }
 
-.cluster .btn.small {
-  min-height: 32px;
-  padding: 0 10px;
-  border-width: 2px;
+.cluster-open {
+  border-left: 4px solid var(--ink);
+  background: var(--pal-grassLow);
+}
+
+.cluster-pane > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  box-sizing: border-box;
+  min-height: 56px;
+  padding: 8px 12px 6px;
+}
+
+.cluster-pane h3 {
+  flex: 1 1 130px;
+  min-width: 0;
+  font: 600 17px/1.2 var(--display);
+  overflow-wrap: anywhere;
+}
+
+.cluster-pane h3 span {
+  display: block;
+  font: 600 14px/1.35 var(--body);
+}
+
+.cluster-pane select {
+  max-width: 140px;
+  min-height: 36px;
+  padding: 0 6px;
+  border: 3px solid var(--ink);
+  border-radius: 10px;
+  background: var(--pal-snow);
+  color: var(--ink);
+  font: 600 15px var(--display);
+}
+
+.cluster-back {
+  display: none;
+}
+
+.cluster-cards {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  padding: 6px 10px 14px;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+  scrollbar-color: var(--ink) transparent;
+  scrollbar-width: thin;
+}
+
+.cluster-pane.over .cluster-cards {
+  box-shadow: inset 0 0 0 4px var(--sun);
+}
+
+.cluster-empty {
+  margin: 8px 0;
+  padding: 14px;
+  border: 3px dashed var(--ink);
+  border-radius: 12px;
+  font-weight: 600;
+}
+
+/* A card. */
+
+.cluster-card {
+  position: relative;
+  margin-bottom: 9px;
+  padding: 7px 10px 9px;
+  border: 3px solid var(--ink);
+  border-left: 10px solid var(--col);
+  border-radius: 12px;
+  background: var(--pal-card);
+  box-shadow: 0 3px 0 var(--ink);
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: transform 0.4s cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+
+.cluster-card.held {
+  background: var(--lit);
+  box-shadow: 0 0 0 3px var(--sun), 0 7px 0 var(--ink);
+  transform: translateX(5px);
+}
+
+.cluster-card.over {
+  box-shadow: 0 0 0 4px var(--sun), 0 4px 0 4px var(--ink);
+}
+
+.cluster-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-height: 30px;
+  margin-bottom: 5px;
+}
+
+.cluster-column {
+  margin-right: auto;
+  padding: 1px 8px;
+  border-radius: 99px;
+  background: var(--col);
+  color: var(--pal-snow);
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.cluster-meta .author-plate {
+  font-size: 13px;
+}
+
+.cluster .cluster-meta .btn,
+.cluster .cluster-meta .crystal-on {
+  position: relative;
+  z-index: 1;
+  box-sizing: border-box;
+  min-height: 30px;
+  padding: 0 6px;
+  border: 2px solid var(--ink);
   border-radius: 9px;
   color: var(--ink);
-  font-size: 13px;
+  font: 600 13px var(--display);
+}
+
+@media (hover: hover) {
+  .cluster .cluster-meta .btn:hover {
+    background: var(--pal-path);
+  }
+}
+
+.cluster .cluster-meta .cluster-pair {
+  background: var(--sun);
+}
+
+.cluster .cluster-meta .crystal-on {
+  display: inline-flex;
+  align-items: center;
+  background: var(--pal-candyLilac);
+}
+
+.cluster .cluster-text {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: 600 16px/1.32 var(--body);
+  text-align: left;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.cluster .cluster-pick {
+  cursor: grab;
+}
+
+.cluster-pick::after {
+  content: '';
+  position: absolute;
+  inset: -3px -3px -3px -10px;
+  border-radius: 12px;
+}
+
+.cluster .cluster-pick:focus-visible {
+  outline: 0;
+  box-shadow: none;
+}
+
+.cluster-pick:focus-visible::after {
+  outline: 3px solid var(--ask);
+  outline-offset: 1px;
+}
+
+.cluster .cluster-ghost {
+  position: absolute;
+  z-index: 3;
+  box-sizing: border-box;
+  margin: 0;
+  pointer-events: none;
+  transition: transform 0.52s cubic-bezier(0.35, 0.1, 0.25, 1.08);
+}
+
+.cluster .cluster-ghost.shrinks {
+  transform: scale(0.16);
+}
+
+.cluster .cluster-ghost.dragged {
+  left: 0;
+  top: 0;
+  transition: none;
+}
+
+@container scene (min-width: 1040px) {
+  /* A fixed stage: the lagoon and both lists scroll inside it, however many cards there are. */
+  .cluster {
+    flex: 1 0 560px;
+    contain: size;
+    display: grid;
+    grid-template: minmax(0, 1fr) auto / minmax(0, 1fr) 364px 364px;
+  }
+
+  .cluster-lagoon {
+    grid-area: 1 / 1;
+    display: grid;
+    grid-template-rows: minmax(0, 1fr);
+    min-height: 0;
+    padding-top: 58px;
+  }
+
+  .cluster-islets {
+    /* Spaced as three rows are in the lab, and the same for any number, so a new row moves no islet. */
+    align-content: start;
+    row-gap: 30px;
+    padding-top: 36px;
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+    scrollbar-color: var(--ink) transparent;
+    scrollbar-width: thin;
+  }
+
+  .cluster-islet > svg {
+    height: 92px;
+  }
+
+  .cluster-strip {
+    grid-area: 2 / 1;
+    position: relative;
+    border-bottom: 0;
+  }
+
+  .cluster-panes {
+    display: contents;
+  }
+
+  .cluster-pane {
+    border-left: 4px solid var(--ink);
+  }
+
+  .cluster-beach {
+    grid-area: 1 / 2 / 3 / 3;
+  }
+
+  .cluster-open {
+    grid-area: 1 / 3 / 3 / 4;
+  }
+}
+
+@container scene (max-width: 1039.98px) {
+  /* Clear of the strip, which sticks to either edge. */
+  .cluster-pane,
+  .cluster-hit,
+  .cluster-name textarea,
+  .cluster-pick {
+    scroll-margin-block: 80px;
+  }
+}
+
+@container scene (max-width: 600px) {
+  .cluster-islets {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .cluster-islet {
+    min-height: 98px;
+  }
+
+  .cluster-islet > svg {
+    height: 62px;
+  }
+
+  .cluster-sign {
+    gap: 2px;
+    padding-right: 5px;
+  }
+
+  .cluster-new {
+    grid-column: 1 / -1;
+    min-height: 56px;
+  }
+
+  .cluster-new > svg {
+    display: none;
+  }
+
+  .cluster-new .cluster-sign {
+    margin-top: 8px;
+  }
+
+  .cluster-strip p {
+    flex-basis: 100%;
+    font-size: 14px;
+  }
+
+  .cluster-pane,
+  .cluster-hit,
+  .cluster-name textarea,
+  .cluster-pick {
+    scroll-margin-block: 150px;
+  }
+
+  .cluster-panes {
+    grid-template: 440px / minmax(0, 1fr);
+  }
+
+  .cluster-open {
+    border-left: 0;
+  }
+
+  .cluster:not(.reading) .cluster-open,
+  .reading .cluster-beach {
+    display: none;
+  }
+
+  .cluster-back {
+    display: block;
+    flex-basis: 100%;
+  }
+
+  .cluster .cluster-meta .btn,
+  .cluster .cluster-meta .crystal-on {
+    min-height: 36px;
+  }
+
+  .cluster-meta {
+    min-height: 36px;
+  }
+}
+
+/* What the keys 1 to 9 and N do, for a finger: one row under the held card's line, scrolled sideways. */
+.cluster-targets {
+  display: flex;
+  gap: 8px;
+  order: 1;
+  flex: 1 0 100%;
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+
+.cluster-targets .btn {
+  flex: none;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: var(--sun);
+}
+
+@media (pointer: coarse) {
+  .cluster-strip .btn,
+  .cluster-pane select,
+  .cluster .cluster-text.cluster-pick,
+  .cluster .cluster-meta .btn,
+  .cluster .cluster-meta .crystal-on {
+    min-height: 44px;
+  }
+
+  .cluster-key {
+    display: none;
+  }
+
+  /* The name lies on the island, and a tap that places a card is not one that renames. */
+  .holding .cluster-name textarea {
+    pointer-events: none;
+  }
+
+  .cluster-strip p {
+    flex-basis: 150px;
+  }
+
+  .cluster-pane select,
+  .cluster-name::after,
+  .cluster-name textarea {
+    font-size: 16px;
+  }
+
+  .cluster-name::after,
+  .cluster-name textarea {
+    min-height: 44px;
+    padding-block: 10px;
+  }
+}
+
+@media (pointer: coarse) and (max-height: 480px) {
+  .cluster-strip {
+    min-height: 0;
+    padding-block: 4px;
+  }
+
+  .cluster-panes {
+    grid-template-rows: min(410px, 100dvh - 70px);
+  }
 }

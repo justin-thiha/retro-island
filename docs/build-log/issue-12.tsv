@@ -1,0 +1,17 @@
+ts	phase	decision	why	evidence	result
+2026-12-27T10:40:00Z	issue-12	start	no caps in the reducer; no blockers. Start time approximate	src/retro/rules.ts at 90556aa	started
+2026-12-27T12:37:35Z	issue-12	30 cards per writer, 40 themes, 40 actions; the 12 previous move into the same gate	above the volumes tickets.md names (60 cards, 20 themes, 24 flags) and the largest that keep the worst view under the frame limit with room to spare	src/retro/caps.test.ts: 947739 bytes of 1048576	chosen
+2026-12-27T12:37:35Z	issue-12	cards are counted per writer, never for the room	a room total would refuse someone because of cards others have not revealed (D5); a reveal is then never refused	src/retro/caps.test.ts	chosen
+2026-12-27T12:37:35Z	issue-12	one gate after the rule, on growth only	a room saved over a cap loads, takes every other event and can be cut back	src/retro/reduce.ts; src/retro/caps.test.ts	chosen
+2026-12-27T12:37:35Z	issue-12	built by the lead, no delegate	about 50 lines in one place; the two reviewers give the separation	-	skipped delegate
+2026-12-27T12:37:35Z	issue-12	adversarial review on Claude: interrogate (Opus and Sonnet)	Opus: two refusals could mislead (remove is not open in review; the count is wrong above a cap) and the size test missed the due hints	reviews in session	all three fixed; no D5 leak found
+2026-12-27T12:37:35Z	issue-12	open: a page from before this change gets no answer at a cap	it cannot read the new codes, as with every new code; the site deploys by hand after the Worker	src/net/protocol.ts isReason	closed by the next site deploy
+2026-12-27T12:37:35Z	issue-12	the cluster feature's full room is written by two players	one writer can no longer hold its 60 cards	.claude/skills/verify/scripts/verify.mjs	changed
+2026-12-27T12:37:35Z	issue-12	typecheck, tests and build on origin/main 7428085	merge bar item 2	verify-evidence/issue-12/typecheck.log, test.log (1920 tests), build.log	pass
+2026-12-27T12:37:35Z	issue-12	verify room-caps, cluster, reflections, flags, signposts and finish on --gpu	merge bar item 3; room-caps asserts the D5 frame rules. The last five ran before main brought in issue 100 and T76	verify-evidence/room-caps/2026-12-27T12-37-05-767Z; verify-evidence/issue-12	pass
+2026-12-27T12:37:35Z	issue-12	pause	the push gate has not registered the maintainer's approval	-	paused
+2026-12-27T12:43:48Z	issue-12	start	the maintainer approved the push in chat	-	resumed
+2026-12-27T13:10:58Z	issue-12	T91 merged in; typecheck, 1942 tests, build and all six verify features again	T91 changed src/retro/ first, so this one adapts; the worst view is now 948295 bytes	verify-evidence/issue-12	pass
+2026-12-27T13:19:10Z	issue-12	T99 and T102 merged in; typecheck, 2014 tests, build and seven verify features again, voting included	main moved during the approval	verify-evidence/issue-12	pass
+2026-12-27T13:26:12Z	issue-12	T100 merged in; its reflections full room now has four writers; typecheck, 2033 tests, build and seven verify features again	two players wrote 48 cards each, over the cap of 30	verify-evidence/issue-12	pass
+2026-12-27T13:26:12Z	issue-12	done	merge bar met	issue 12	elapsed 120m, interventions 2

@@ -1,6 +1,6 @@
 import type { PlayerView } from '../retro/project';
 import type { ThemeId } from '../retro/types';
-import type { Aim } from './aim';
+import type { Aim } from './aimTarget';
 
 export function aimedTheme(aim: Aim | null, view: PlayerView): ThemeId | null {
   if (aim?.kind === 'tower') return view.themes.find((t) => t.id === aim.id)?.id ?? null;

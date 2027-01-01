@@ -1,0 +1,367 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cluster and clarify lab</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600&family=Fredoka:wght@500;600&display=swap">
+<style>
+:root{--ink:#1d2433;--paper:#fffdf6;--sun:#f5b800;--ask:#2459b8;--sand:#FFD98A;--grass:#78CC5C;--display:'Fredoka','Trebuchet MS',sans-serif;--body:'Figtree','Segoe UI',system-ui,sans-serif;--spring:cubic-bezier(.3,1.35,.5,1)}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.35 var(--body);color:var(--ink)}
+button,select{font:600 15px var(--display);color:var(--ink);cursor:pointer}
+:is(button,input,select,textarea):focus-visible{outline:3px solid var(--ask);outline-offset:2px}
+h3,p,ul{margin:0;padding:0}
+[hidden]{display:none!important}
+.btn{min-height:44px;padding:0 14px;border:3px solid var(--ink);border-radius:12px;background:#fff}
+.btn.primary{background:var(--sun)}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.lab{display:flex;flex-wrap:wrap;gap:8px;align-items:center;max-width:1400px;margin:0 auto 12px}
+.lab label{display:flex;align-items:center;gap:6px;min-height:44px;padding:0 12px;border-radius:12px;background:var(--paper)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.panel{border:4px solid var(--ink);border-radius:22px;box-shadow:0 7px 0 var(--ink);background:var(--ink);max-width:1400px;margin:0 auto 19px;overflow:hidden}
+.panel>header{color:#fff;padding:12px 18px;font:600 22px var(--display)}
+.stage{display:grid;grid-template:auto auto 410px/1fr 1fr;border-radius:0 0 17px 17px;overflow:hidden;background:#2DB3D3}
+.lagoon{position:relative;grid-column:1/-1;padding:40px 10px 14px;overflow:hidden}
+.lagoon>svg{position:absolute;inset:0;width:100%;height:100%}
+.isles{position:relative;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:2px 12px;list-style:none}
+.isle{position:relative;display:flex;flex-direction:column;align-items:center;min-height:108px;padding:0 4px 4px;border-radius:18px}
+.isle>svg{display:block;width:100%;height:70px;overflow:visible}
+.hit{position:absolute;inset:0;padding:0;border:3px solid transparent;border-radius:18px;background:none}
+.hit:hover{border-color:#fff}
+.sign{position:relative;z-index:1;display:flex;align-items:center;gap:6px;max-width:100%;width:200px;margin-top:-12px;padding:3px 8px 3px 4px;border:3px solid var(--ink);border-radius:11px;background:var(--paper)}
+.sign textarea{flex:1;min-width:0;height:24px;padding:1px 4px;border:0;border-radius:6px;background:none;color:var(--ink);font:600 15px/22px var(--display);resize:none;overflow:hidden;overflow-wrap:anywhere}
+.sign textarea:hover{background:#ffe9b8}
+.n{flex:none;font-weight:600;font-size:13px;white-space:nowrap}
+.flagged{position:absolute;left:4px;top:4px;padding:1px 8px;border:2px solid var(--ink);border-radius:8px;background:var(--grass);font:600 13px var(--display);pointer-events:none}
+.key{position:absolute;left:4px;top:4px;display:none;min-width:28px;height:28px;border:3px solid var(--ink);border-radius:9px;background:var(--sun);font:600 15px/22px var(--display);text-align:center;pointer-events:none}
+.holding .key{display:block}.holding .flagged{display:none}
+.holding .hit{border:3px dashed var(--ink);background:#fff3}
+.holding .hit:hover,.over>.hit{background:#fff4c7cc!important;border:3px solid var(--ink)!important}
+.holding .sign{pointer-events:none}
+.bar .sign{justify-content:center;width:auto;padding:4px 12px;border-style:dashed;font:600 15px var(--display);pointer-events:none}
+.land{transition:transform .5s var(--spring) .25s;transform-origin:110px 66px}
+.new{animation:drop .4s var(--spring) .3s both}
+.old .land{transition:none}
+@keyframes drop{from{transform:translateY(-34px);opacity:0}}
+.wave{animation:wave 4s ease-in-out infinite alternate}
+@keyframes wave{to{transform:translateX(14px)}}
+.strip{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;min-height:66px;padding:8px 14px;background:var(--paper);border-block:4px solid var(--ink)}
+.strip p{flex:1 1 220px}
+.strip b{font:600 17px/1.2 var(--display)}
+.strip .btn{min-height:40px}
+.strip svg{flex:none;width:52px;height:38px}
+.strip.mail{background:#ffe9b8}
+.pane{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--sand)}
+#isle{background:var(--grass);border-left:4px solid var(--ink)}
+.pane>header{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;min-height:56px;padding:8px 12px 6px}
+.pane h3{flex:1 1 130px;min-width:0;font:600 17px/1.2 var(--display);overflow-wrap:anywhere}
+.pane h3 span{display:block;font:600 14px var(--body)}
+.pane select{max-width:140px;min-height:36px;padding:0 6px;border:3px solid var(--ink);border-radius:10px;background:#fff}
+.back{display:none}
+.cards{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:6px 10px 14px;list-style:none;scrollbar-color:var(--ink) transparent;scrollbar-width:thin}
+.card{position:relative;margin-bottom:9px;padding:7px 10px 9px;border:3px solid var(--ink);border-left:10px solid var(--c);border-radius:12px;background:#FFFDF5;box-shadow:0 3px 0 var(--ink);cursor:grab}
+.pick{display:block;width:100%;padding:0;border:0;background:none;text-align:left;font:600 16px/1.32 var(--body);white-space:pre-wrap;overflow-wrap:anywhere;cursor:grab;user-select:none;-webkit-user-select:none}
+.pick::after{content:'';position:absolute;inset:-3px -3px -3px -10px;border-radius:12px}
+.pick:focus-visible{outline:0}.pick:focus-visible::after{outline:3px solid var(--ask);outline-offset:1px}
+.meta{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin-bottom:5px}
+.col{margin-right:auto;padding:1px 8px;border-radius:99px;background:var(--c);color:#fff;font-weight:600;font-size:13px}
+.meta button,.on{position:relative;z-index:1;min-height:30px;padding:0 6px;border:2px solid var(--ink);border-radius:9px;background:#fff;font:600 13px var(--display)}
+.meta button:hover{background:#ffe9b8}
+.on{display:inline-flex;align-items:center;background:#C9A6F5}
+.pair{display:none;background:var(--sun)!important}
+.plate{padding:1px 7px;border:2px solid #0003;border-radius:6px;font-size:13px;font-weight:600;color:#1E1B18}
+.card.held{background:#fff4c7;transform:translateX(5px);box-shadow:0 0 0 3px var(--sun),0 7px 0 var(--ink)}
+.card.over{box-shadow:0 0 0 4px var(--sun),0 4px 0 4px var(--ink)}
+.holding #loose .card:not(.held) .pair{display:block}
+.holding #loose .card:not(.held) :is(.ask,.proj,.on){display:none}
+.pane.over .cards{box-shadow:inset 0 0 0 4px var(--sun)}
+.empty{margin:8px 0;padding:14px;border:3px dashed var(--ink);border-radius:12px;font-weight:600}
+.ghost{position:fixed;z-index:9;margin:0;pointer-events:none;list-style:none}
+.still *,.still .ghost{animation:none!important;transition:none!important}
+@media(min-width:1040px){
+ .stage{grid-template:1fr auto/minmax(0,1fr) 364px 364px;height:690px}
+ .lagoon{grid-area:1/1}.strip{grid-area:2/1;border-bottom:0}
+ #loose{grid-area:1/2/3/3}#isle{grid-area:1/3/3/4}.pane{border-left:4px solid var(--ink)}
+ .lagoon{padding-top:64px;display:grid}.isles{align-content:space-evenly}.isle>svg{height:92px}.land{transition-delay:.25s}
+}
+@media(max-width:600px){
+ .stage{grid-template:auto auto 440px/1fr}
+ .isles{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+ .isle{min-height:98px}.isle>svg{height:62px}
+ .n{font-size:13px}.sign{gap:2px;padding-right:5px}
+ .bar{grid-column:1/-1;min-height:56px}.bar>svg{display:none}.bar .sign{margin-top:8px}
+ #isle{border-left:0}.back{display:block;flex-basis:100%}
+ .stage:not(.reading) #isle,.stage.reading #loose{display:none}
+ .meta button,.on{min-height:36px}
+}
+</style>
+</head>
+<body>
+<div class="panel">
+  <header>Cluster and clarify</header>
+  <div class="stage" id="stage">
+    <section class="lagoon" aria-label="Themes">
+      <svg viewBox="0 0 700 420" preserveAspectRatio="xMidYMin slice" aria-hidden="true">
+        <path d="M0 0H700V60H0Z" fill="#BDE9FA"/><path d="M0 0H700V18H0Z" fill="#8fd6f6"/>
+        <path d="M205 34L262 24 318 6 350 1 384 7 440 23 497 34Z" fill="#66C04F" stroke="#1d2433" stroke-width="2.5"/><path d="M318 6L350 1 384 7 366 12 350 8 336 13Z" fill="#fff"/><path d="M196 34L262 30H440L506 34Z" fill="#FFD98A"/>
+        <path d="M0 33H700V420H0Z" fill="#2DB3D3"/><path d="M0 365Q170 335 350 362T700 350V420H0Z" fill="#6EDCCF"/>
+        <g class="wave" fill="none" stroke="#BDE9FA" stroke-width="3" stroke-linecap="round" opacity=".75"><path d="M30 60q10-7 20 0t20 0M610 52q10-7 20 0t20 0M222 148q10-7 20 0t20 0M452 160q10-7 20 0t20 0M20 268q10-7 20 0t20 0M236 290q10-7 20 0t20 0M470 272q10-7 20 0t20 0M640 390q10-7 20 0t20 0"/></g>
+      </svg>
+      <ul class="isles" id="isles"></ul>
+    </section>
+    <div class="strip" id="strip"></div>
+    <section class="pane" id="loose" aria-label="Cards not in a theme"><header><h3>On the beach <span id="looseCount"></span></h3></header><ul class="cards" id="looseCards"></ul></section>
+    <section class="pane" id="isle" aria-label="Cards in the open theme"><header><button class="btn back" id="back">Show the beach</button><h3 id="openName"></h3><select id="merge" aria-label="Merge this theme into another"></select></header><ul class="cards" id="openCards"></ul></section>
+  </div>
+  <p class="sr" id="live" role="status"></p>
+</div>
+<div class="lab" role="group" aria-label="Lab controls">
+  <button class="btn primary" id="mate">Teammate moves a card</button>
+  <button class="btn" id="mateNew">Teammate starts a theme</button>
+  <button class="btn" id="ping">Someone asks about your card</button>
+  <button class="btn" id="authors">Reveal authors</button>
+  <button class="btn" id="rest">Sort the rest</button>
+  <button class="btn" id="bare">Nothing sorted yet</button>
+  <button class="btn" id="reset">Reset</button>
+  <label><input id="still" type="checkbox"> Reduced motion</label>
+</div>
+<script>
+const $=id=>document.getElementById(id),INK='#1d2433',ln=`stroke="${INK}" stroke-width="3" stroke-linejoin="round"`;
+const COL={well:['Went well','#1A7A42','#4CC37A'],improve:['To improve','#C93F27','#FF7A5C'],ask:['Question','#2459B8','#4AA8F0']};
+const CREW=[['AK','#F9E08B','yellow'],['BR','#A8D8F0','sky'],['CM','#F7B2C4','pink'],['DV','#B9E3A4','green'],['EL','#D3BDF2','lilac'],['FS','#FFC59A','peach']];
+const NAMES=['Release day','Finding the docs','Too many meetings','Pairing','Flaky tests','Unclear priorities','Helping each other','Changes that arrive late in the stretch'];
+const CARDS=[
+['well','The checklist made release day calm.',0],['well','Rolling back took two minutes, not an hour.',0],['improve','We still wait for one person to press the button.',0],['ask','Could we release on any day of the week?',0],['improve','Release notes are written in a rush at the end, so half of the changes never make it in and people ask about them later.',0],
+['improve','Setup steps live in three places.',1],['improve','I could not find which page was current.',1],['ask','Who looks after the docs?',1],
+['improve','Two meetings cover the same topics.',2],['improve','No long block of time to focus before lunch on most days.',2],['well','The short daily catch-up works.',2],['ask','Can some of these be a written update?',2],
+['well','Pairing on the hard parts saved days.',3],['well','Learned a lot from watching someone else debug.',3],['ask','Can we pair across areas more often?',3],
+['improve','Tests fail at random, so we rerun until green.',4],['improve','The slow suite blocks small changes.',4],['ask','Which tests can we delete?',4],
+['improve','Everything was marked urgent.',5],['ask','How do we choose between two top priorities when both of them have someone waiting on the result?',5],['improve','Goals changed halfway and not everyone heard.',5],
+['well','Questions in the group chat got quick answers.',6],['well','People offered help before I asked.',6],
+['improve','Design changes landed after the build had started.',7],['improve','Late requests pushed planned work out.',7],['ask','Is there a point when the scope is fixed?',7],
+['improve','Reviews sat for two days before anyone looked, and by then I had moved on and had to remember what I was doing.',null],['well','The demo went smoothly.',null],['ask','Who decides when a piece of work is finished?',null],['improve','New starters had no clear first task.',null],['well','We cut the backlog in half and nobody has missed the old items so far.',null],['improve','Alerts go off at night for things that can wait.',null],['ask','Should we try a shorter planning session?',null],['well','Small changes were easier to review.',null],['improve','We keep solving the same problem in different ways because nobody writes down what the last person tried.',null],['ask','What happened to last month\'s experiment?',null],['well','The shared test data saved a lot of time.',null],['improve','Handover between shifts misses details.',null],['ask','Do we still need the weekly report?',null],['improve','It is hard to tell who is working on what.',null]];
+const BLOBS=['M12 66L34 50 78 43 140 42 188 50 208 66 184 78 112 83 40 78Z','M14 64L42 48 96 44 152 43 194 54 206 68 168 80 96 82 32 77Z','M10 68L28 53 88 42 134 45 180 47 210 64 190 77 128 83 52 80Z'];
+let S,uid=0,drag=null,quiet=false,created=null;
+const still=()=>$('still').checked;
+const holding=()=>S.held||(drag&&drag.ghost?drag.id:null);
+const cardOf=id=>S.cards.find(c=>c.id===id),themeOf=id=>S.themes.find(t=>t.id===id),inTheme=t=>S.cards.filter(c=>c.theme===t);
+const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function fresh(bare){
+ const themes=bare?[]:NAMES.map(name=>({id:'t'+uid++,name,shape:uid%3}));
+ // Fixed mix standing in for the server's reveal shuffle.
+ const cards=CARDS.map(([col,text,t],i)=>({id:'c'+uid++,col,text,theme:bare||t===null?null:themes[t].id,by:(i*5+(i>>2))%6}));
+ return{cards,themes,held:null,open:themes[4]?.id??null,authors:false,crystal:cards[19].id,nudges:[],asked:new Set(),hint:''};
+}
+/** The same events and rules the reducer has: an emptied theme goes, a one-card theme stays. */
+function apply(e){
+ if(e.type==='theme/create'){S.themes.push({id:e.id,name:e.name,shape:uid%3});S.cards.forEach(c=>{if(e.cards.includes(c.id))c.theme=e.id})}
+ if(e.type==='card/assign')cardOf(e.card).theme=e.theme;
+ if(e.type==='theme/rename')themeOf(e.theme).name=e.name;
+ if(e.type==='theme/merge'){inTheme(e.from).forEach(c=>c.theme=e.into);if(S.open===e.from)S.open=e.into}
+ S.themes=S.themes.filter(t=>inTheme(t.id).length);
+ if(!themeOf(S.open)){S.open=null;$('stage').classList.remove('reading')}
+}
+function defaultName(){let n=S.themes.length+1;while(S.themes.some(t=>t.name===`Theme ${n}`))n++;return`Theme ${n}`}
+/** Mirrors dropEvent in cluster.ts: null when the move would change nothing. */
+function dropEvent(id,target){
+ const c=cardOf(id);if(!c)return null;
+ const assign=theme=>c.theme===theme?null:{type:'card/assign',card:id,theme};
+ const create=cards=>({type:'theme/create',id:'t'+uid++,name:defaultName(),cards});
+ if(target.kind==='loose')return assign(null);
+ if(target.kind==='new')return c.theme&&inTheme(c.theme).length===1?null:create([id]);
+ if(target.kind==='theme')return themeOf(target.id)?assign(target.id):null;
+ const onto=cardOf(target.id);if(!onto||onto===c)return null;
+ return onto.theme?assign(onto.theme):create([onto.id,id]);
+}
+const cardEl=id=>document.querySelector(`.cards [data-card="${id}"]`);
+const isleEl=id=>document.querySelector(`[data-theme="${id}"]`);
+function shownRect(el){
+ if(!el)return null;const r=el.getBoundingClientRect(),b=el.parentElement.getBoundingClientRect();
+ return r.height&&r.bottom>b.top+10&&r.top<b.bottom-10?r:null;
+}
+function spot(card){const t=cardOf(card).theme,el=t?isleEl(t)?.querySelector('svg'):$('loose').offsetHeight?$('looseCards'):$('strip');const r=el.getBoundingClientRect();return new DOMRect(r.left+r.width/2-110,r.top+Math.min(r.height/2,80)-30,220,60)}
+/** Every move flies the same way, whoever made it, and never says who. */
+function move(event,from){
+ const id=event.card??event.cards.at(-1),src=cardEl(id);
+ const start=from||shownRect(src)||spot(id),ghost=src?src.cloneNode(true):makeCard(cardOf(id));
+ const before=new Map([...document.querySelectorAll('.cards .card')].map(el=>[el,el.getBoundingClientRect().top]));
+ apply(event);draw();
+ if(still())return;
+ before.forEach((top,el)=>{if(el.isConnected&&el.dataset.card!==id){const d=top-el.getBoundingClientRect().top;if(d)el.animate([{transform:`translateY(${d}px)`},{transform:'none'}],{duration:400,easing:'cubic-bezier(.2,.9,.3,1)'})}});
+ ghost.classList.remove('held','over');ghost.classList.add('ghost');ghost.removeAttribute('data-card');
+ Object.assign(ghost.style,{left:start.left+'px',top:start.top+'px',width:start.width+'px'});document.body.append(ghost);
+ const home=cardOf(id).theme===null?shownRect(cardEl(id)):null,end=home||spot(id);
+ const dx=home?end.left-start.left:end.left+end.width/2-start.left-start.width/2,dy=home?end.top-start.top:end.top+end.height/2-start.top-start.height/2;
+ ghost.animate([{transform:'none',opacity:1},{transform:`translate(${dx}px,${dy}px) scale(${home?1:.16})`,opacity:1}],{duration:520,easing:'cubic-bezier(.35,.1,.25,1.08)'}).finished.finally(()=>ghost.remove());
+}
+function place(target,from){
+ const id=holding(),event=id&&dropEvent(id,target);S.held=null;
+ if(!event){draw();return}
+ const list=cardEl(id)?.parentElement,at=list?[...list.children].indexOf(cardEl(id)):0;
+ if(event.type==='theme/create')S.open=event.id;
+ const was=event.type==='theme/create';
+ move(event,from);
+ const t=themeOf(cardOf(id).theme);$('live').textContent=t?`Card moved to ${t.name}.`:'Card is back on the beach.';
+ if(was){created=event.id;const n=isleEl(event.id).querySelector('textarea');n.focus({preventScroll:true});n.select()}
+ else focusCard(list?.id==='openCards'?$('openCards'):$('looseCards'),at);
+}
+function focusCard(list,at=0){
+ const el=list.querySelectorAll('.card')[Math.min(at,list.querySelectorAll('.card').length-1)];if(!el||!el.offsetHeight)return;
+ el.querySelector('.pick').focus({preventScroll:true});
+ const r=el.getBoundingClientRect(),b=list.getBoundingClientRect();
+ if(r.top<b.top+6)list.scrollTop-=b.top+6-r.top;else if(r.bottom>b.bottom-10)list.scrollTop+=r.bottom-b.bottom+10;
+}
+function hold(id){S.held=S.held===id?null:id;S.hint='';draw();if(S.held)$('live').textContent='Card picked up. Pick a theme, or press its number.'}
+function openIsle(id){S.open=id;$('stage').classList.add('reading');$('openCards').scrollTop=0;draw()}
+
+function makeCard(c){
+ const el=document.createElement('li'),[label,colour]=COL[c.col];
+ el.className='card';el.dataset.card=c.id;el.style.setProperty('--c',colour);
+ el.innerHTML=`<div class="meta"><span class="col">${label}</span><span class="plate" hidden></span><button class="pair">Pair with this</button><button class="ask"></button><button class="proj">Project</button><span class="on" hidden>On the crystal</span></div><button class="pick" id="p-${c.id}">${esc(c.text)}</button>`;
+ el.querySelectorAll('.meta button').forEach(b=>b.setAttribute('aria-describedby','p-'+c.id));
+ el.querySelector('.pick').onclick=()=>hold(c.id);
+ el.querySelector('.pair').onclick=()=>place({kind:'card',id:c.id});
+ // The asker sees the same answer for every card, so it says nothing about the writer.
+ el.querySelector('.ask').onclick=()=>{S.asked.add(c.id);draw();const s=S;setTimeout(()=>{s.asked.delete(c.id);draw()},3000)};
+ el.querySelector('.proj').onclick=()=>{S.crystal=c.id;draw();$('live').textContent='Card is on the crystal.'};
+ el.onpointerdown=e=>{if(e.pointerType!=='touch'&&e.button===0&&!e.target.closest('.meta button'))drag={id:c.id,x:e.clientX,y:e.clientY,ghost:null}};
+ return el;
+}
+/** Keeps each card's element, so focus, scroll and a half-typed name survive a teammate's move. */
+function sync(list,items,key,make,paint){
+ const have=new Map([...list.children].map(el=>[el.dataset[key],el]));
+ items.forEach((it,i)=>{let el=have.get(it.id);have.delete(it.id);if(!el)el=make(it);if(list.children[i]!==el&&!(have.size&&skipGone(list,i,el,have,key)))list.insertBefore(el,list.children[i]||null);paint(el,it,i)});
+ have.forEach(el=>el.remove());
+}
+function skipGone(list,i,el,have,key){
+ // Drop elements that have left before touching the ones that stay.
+ const ids=new Set(list.want);while(list.children[i]&&list.children[i]!==el&&!ids.has(list.children[i].dataset[key])){have.delete(list.children[i].dataset[key]);list.children[i].remove()}
+ return list.children[i]===el;
+}
+function paintCard(el,c){
+ const held=S.held===c.id,pl=el.querySelector('.plate'),ask=el.querySelector('.ask'),on=S.crystal===c.id;
+ el.classList.toggle('held',held||drag?.ghost&&drag.id===c.id||false);el.querySelector('.pick').setAttribute('aria-pressed',held);
+ pl.hidden=!S.authors;
+ if(S.authors){const[i,colour,name]=CREW[c.by];pl.textContent=i;pl.style.background=colour;pl.setAttribute('role','img');pl.setAttribute('aria-label',`Written by ${i}, ${name}`)}else{pl.textContent='';pl.removeAttribute('aria-label');pl.removeAttribute('style')}
+ ask.textContent=S.asked.has(c.id)?'Asked':'Ask to clarify';
+ el.querySelector('.proj').hidden=on;el.querySelector('.on').hidden=!on;
+}
+function makeIsle(t){
+ const el=document.createElement('li');el.className='isle';el.dataset.theme=t.id;el.dataset.drop='theme';
+ el.innerHTML=`<svg viewBox="0 0 220 88" aria-hidden="true"><g class="land" style="transform:scale(.5)"><path d="${BLOBS[t.shape]}" fill="#6EDCCF" transform="translate(-13 -4) scale(1.12)"/><path d="${BLOBS[t.shape]}" fill="#FFD98A" ${ln}/><path d="M48 64L84 50 148 50 178 63 130 73 80 73Z" fill="#78CC5C"/><g class="tree"><path d="M176 62V40" stroke="${INK}" stroke-width="9"/><path d="M176 61V40" stroke="#8A5638" stroke-width="4"/><path d="M158 38L162 22 176 14 191 22 195 37 178 45Z" fill="${['#FF7EB9','#2FCFC1','#FF9846'][t.shape]}" ${ln}/></g></g><g class="blocks"></g></svg><button class="hit"></button><span class="key" aria-hidden="true"></span><span class="flagged" aria-hidden="true">Open</span><div class="sign"><textarea rows="1" maxlength="40" aria-label="Theme name" spellcheck="false"></textarea><span class="n"></span></div>`;
+ el.querySelector('.hit').onclick=()=>holding()?place({kind:'theme',id:t.id}):openIsle(t.id);
+ const n=el.querySelector('textarea');let revert=false;
+ n.oninput=()=>{n.value=n.value.replace(/\n/g,' ');fit(n)};
+ n.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();const mine=created===t.id;n.blur();if(mine)focusCard($('looseCards'))}else if(e.key==='Escape'){revert=true;n.blur()}};
+ n.onblur=()=>{const v=n.value.trim();created=null;if(!revert&&v&&themeOf(t.id)&&v!==themeOf(t.id).name)apply({type:'theme/rename',theme:t.id,name:v});revert=false;if(el.isConnected)draw()};
+ return el;
+}
+function fit(n){n.style.height='0';n.style.height=Math.max(24,n.scrollHeight)+'px'}
+function paintIsle(el,t,i){
+ const cards=inTheme(t.id),k=cards.length,n=el.querySelector('textarea'),g=el.querySelector('.blocks');
+ const words=`${k} ${k===1?'card':'cards'}`;
+ el.querySelector('.hit').setAttribute('aria-label',holding()?`Put the card in ${t.name}`:`Read ${t.name}, ${words}`);
+ el.querySelector('.hit').setAttribute('aria-pressed',S.open===t.id);
+ el.querySelector('.flagged').hidden=S.open!==t.id;el.querySelector('.key').textContent=i<9?i+1:'';el.querySelector('.key').hidden=i>8;
+ el.querySelector('.n').textContent=words;
+ if(document.activeElement!==n&&n.value!==t.name){n.value=t.name}fit(n);
+ // Size stops at five cards: past that only the count goes up, so no theme towers over the rest.
+ el.querySelector('.land').style.transform=`scale(${.5+Math.min(k,5)*.1})`;
+ el.querySelector('.tree').setAttribute('opacity',k>1?1:0);
+ const show=cards.slice(0,12),had=g.children.length;
+ while(g.children.length>show.length)g.lastChild.remove();
+ show.forEach((c,j)=>{const row=Math.floor(j/4),inRow=Math.min(4,show.length-row*4),x=110+(j%4-(inRow-1)/2)*25-12,y=49-row*16+(j%2)*1.5;
+  let b=g.children[j];if(!b){b=document.createElementNS('http://www.w3.org/2000/svg','g');if(!$('isles').classList.contains('old'))b.setAttribute('class','new');g.append(b)}
+  const art=`<rect x="${x}" y="${y}" width="24" height="16" rx="3" fill="#FFFDF5" stroke="${INK}" stroke-width="2.5"/><path d="M${x+2} ${y+10.5}h20" stroke="${COL[c.col][2]}" stroke-width="4"/>`;
+  if(b.art!==art){b.innerHTML=b.art=art}});
+}
+const BAR={id:'new'};
+function makeBar(){
+ const el=document.createElement('li');el.className='isle bar';el.dataset.theme='new';el.dataset.drop='new';
+ el.innerHTML=`<svg viewBox="0 0 220 88" aria-hidden="true"><path d="M50 62L88 52 142 51 172 62 136 72 84 72Z" fill="#6EDCCF" stroke="${INK}" stroke-width="3" stroke-dasharray="7 6"/><path d="M110 30V50M100 40H120" stroke="${INK}" stroke-width="5" stroke-linecap="round"/></svg><button class="hit" aria-label="New theme"></button><span class="key" aria-hidden="true">N</span><div class="sign" aria-hidden="true">New theme</div>`;
+ el.querySelector('.hit').onclick=()=>{if(holding())place({kind:'new'});else{S.hint='A theme starts with a card. Pick one up first, then pick New theme.';draw()}};
+ return el;
+}
+const BOTTLE=`<svg viewBox="0 0 60 44" aria-hidden="true"><g transform="rotate(-18 30 22)"><path d="M8 14H34L42 18H50V27H42L34 31H8Q4 31 4 27V18Q4 14 8 14Z" fill="#7BE8C8" ${ln}/><path d="M11 18H31V27H11Z" fill="#FFFDF5" stroke="${INK}" stroke-width="2"/><path d="M50 18H56V27H50Z" fill="#B5774A" ${ln}/></g></svg>`;
+function drawStrip(){
+ const h=S.held&&cardOf(S.held),p=$('strip');let key,html;
+ if(h){key='h'+(h.theme!==null);html=`<p><b>Where does this card go?</b><br>Pick a theme, or press its number.</p>${h.theme!==null?'<button class="btn" data-do="loose">Back to beach (B)</button>':''}<button class="btn" data-do="down">Put down (Esc)</button>`}
+ else if(S.nudges.length){const id=S.nudges[0],about=id?`"${esc(cardOf(id).text.replace(/\.$/,''))}"`:'one of your cards';key='m'+id+S.nudges.length;html=`${BOTTLE}<p><b>Only you can see this.</b> Someone asked you to say more about ${about}. Mention it when the group gets to it.</p><button class="btn" data-do="dismiss">Dismiss</button>`}
+ else{key='i'+S.hint;html=`<p>${S.hint||'<b>Pick up a card, then pick a theme.</b> Or drag it there. Drop a card on another to pair them.'}</p>`}
+ if(p.key===key)return;p.key=key;p.innerHTML=html;p.classList.toggle('mail',key[0]==='m');
+ p.setAttribute('aria-live',key[0]==='h'?'off':'polite');
+ p.querySelectorAll('[data-do]').forEach(b=>b.onclick=()=>{if(b.dataset.do==='loose')place({kind:'loose'});else if(b.dataset.do==='down'){const id=S.held;hold(id);cardEl(id)?.querySelector('.pick').focus({preventScroll:true})}else{S.nudges.shift();draw()}});
+}
+function drawList(list,cards,empty){
+ list.querySelector('.empty')?.remove();list.want=cards.map(c=>c.id);sync(list,cards,'card',makeCard,paintCard);
+ if(!cards.length)list.innerHTML=`<li class="empty">${empty}</li>`;
+}
+function draw(){
+ document.body.classList.toggle('still',still());$('stage').classList.toggle('holding',!!holding());
+ const loose=S.cards.filter(c=>c.theme===null),t=themeOf(S.open);
+ const isles=[...S.themes,BAR];$('isles').want=isles.map(x=>x.id);
+ sync($('isles'),isles,'theme',x=>x===BAR?makeBar():makeIsle(x),(el,x,i)=>x!==BAR&&paintIsle(el,x,i));
+ drawList($('looseCards'),loose,'Every card is in a theme. Drop one here to take it out.');
+ $('looseCount').textContent=`${loose.length} ${loose.length===1?'card':'cards'} not in a theme`;
+ drawList($('openCards'),t?inTheme(t.id):[],'Pick a theme in the lagoon to read its cards here.');
+ $('openName').innerHTML=t?`${esc(t.name)} <span>${inTheme(t.id).length} ${inTheme(t.id).length===1?'card':'cards'}</span>`:'No theme open';
+ const others=S.themes.filter(x=>x!==t),m=$('merge');m.hidden=!t||!others.length;
+ const opts='<option value="" disabled selected>Merge into</option>'+others.map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join('');
+ if(m.opts!==opts){m.opts=opts;m.innerHTML=opts}
+ $('mate').disabled=!S.themes.length;$('rest').disabled=!loose.length;$('mateNew').disabled=loose.length<2;
+ $('authors').disabled=S.authors;drawStrip();
+}
+$('merge').onchange=e=>{const into=e.target.value,from=S.open,a=themeOf(from).name;apply({type:'theme/merge',from,into});draw();$('merge').value='';$('live').textContent=`${a} merged into ${themeOf(into).name}.`};
+$('back').onclick=()=>$('stage').classList.remove('reading');
+addEventListener('keydown',e=>{
+ if(!S.held||e.ctrlKey||e.metaKey||e.altKey||e.target.closest('textarea,input,select'))return;
+ const t=/^[1-9]$/.test(e.key)&&S.themes[e.key-1],k=e.key.toLowerCase();
+ if(t)place({kind:'theme',id:t.id});else if(k==='n')place({kind:'new'});else if(k==='b')place({kind:'loose'});else if(k==='escape')hold(S.held);else return;
+ e.preventDefault();
+});
+/* Drag is an extra: the ghost trails the pointer and leans with speed (motion.json spring). */
+function under(x,y){
+ const el=document.elementFromPoint(x,y);if(!el)return null;
+ const c=el.closest('.card');if(c&&c.dataset.card!==drag.id&&(cardOf(c.dataset.card).theme===null||cardOf(c.dataset.card).theme!==cardOf(drag.id).theme))return{el:c,target:{kind:'card',id:c.dataset.card}};
+ const i=el.closest('.isle');if(i)return{el:i,target:i.dataset.drop==='new'?{kind:'new'}:{kind:'theme',id:i.dataset.theme}};
+ if(el.closest('#loose'))return{el:$('loose'),target:{kind:'loose'}};
+ if(el.closest('#isle')&&S.open)return{el:$('isle'),target:{kind:'theme',id:S.open}};
+ return null;
+}
+const unmark=()=>document.querySelectorAll('.over').forEach(el=>el.classList.remove('over'));
+addEventListener('pointermove',e=>{
+ if(!drag)return;const d=drag;d.cx=e.clientX;d.cy=e.clientY;
+ if(!d.ghost){
+  if(Math.hypot(e.clientX-d.x,e.clientY-d.y)<6)return;
+  const src=cardEl(d.id);if(!src){drag=null;return}
+  const r=src.getBoundingClientRect();S.held=null;d.ghost=src.cloneNode(true);d.ghost.classList.remove('held');d.ghost.classList.add('ghost');d.ghost.removeAttribute('data-card');
+  Object.assign(d.ghost.style,{left:r.left+'px',top:r.top+'px',width:r.width+'px'});document.body.append(d.ghost);d.px=d.py=d.lean=0;draw();
+  const tick=()=>{if(drag!==d)return;const k=still()?1:.35,vx=(d.cx-d.x-d.px)*k;d.px+=vx;d.py+=(d.cy-d.y-d.py)*k;d.lean+=((still()?0:Math.max(-14,Math.min(14,vx*1.1)))-d.lean)*.2;d.ghost.style.transform=`translate(${d.px}px,${d.py}px) rotate(${d.lean}deg)`;requestAnimationFrame(tick)};tick();
+ }
+ unmark();under(e.clientX,e.clientY)?.el.classList.add('over');
+});
+function endDrag(e,drop){
+ const d=drag;if(!d)return;if(!d.ghost){drag=null;return}
+ const hit=drop?under(e.clientX,e.clientY):null,r=d.ghost.getBoundingClientRect();
+ unmark();d.ghost.remove();quiet=true;setTimeout(()=>quiet=false);
+ if(hit)place(hit.target,new DOMRect(r.left,r.top,parseFloat(d.ghost.style.width),r.height));
+ drag=null;draw();
+}
+addEventListener('pointerup',e=>endDrag(e,true));addEventListener('pointercancel',e=>endDrag(e,false));
+addEventListener('click',e=>{if(quiet){e.stopPropagation();e.preventDefault()}},true);
+
+const any=a=>a[Math.floor(Math.random()*a.length)];
+$('mate').onclick=()=>{const loose=S.cards.filter(c=>c.theme===null&&c.id!==S.held),c=any(loose.length?loose:S.cards),t=any(S.themes.filter(t=>t.id!==c.theme));if(t)move({type:'card/assign',card:c.id,theme:t.id})};
+$('mateNew').onclick=()=>{const [a,b]=S.cards.filter(c=>c.theme===null&&c.id!==S.held);if(a&&b)move({type:'theme/create',id:'t'+uid++,name:defaultName(),cards:[a.id,b.id]})};
+$('ping').onclick=()=>{const mine=S.authors?S.cards.find(c=>c.by===2).id:null;S.nudges=[...S.nudges.filter(n=>n!==mine),mine];draw()};
+$('authors').onclick=()=>{S.authors=true;draw()};
+$('rest').onclick=()=>{if(!S.themes.length)apply({type:'theme/create',id:'t'+uid++,name:'Theme 1',cards:[S.cards[0].id]});S.held=null;S.cards.filter(c=>c.theme===null).forEach((c,i)=>apply({type:'card/assign',card:c.id,theme:S.themes[i%S.themes.length].id}));draw()};
+function start(bare){S=fresh(bare);$('strip').key=null;$('stage').classList.remove('reading');$('isles').innerHTML='';$('isles').classList.add('old');draw();setTimeout(()=>$('isles').classList.remove('old'),50)}
+$('bare').onclick=()=>start(true);$('reset').onclick=()=>start(false);
+$('still').checked=matchMedia('(prefers-reduced-motion:reduce)').matches;$('still').onchange=draw;
+addEventListener('resize',()=>S&&draw());document.fonts?.ready.then(()=>draw());
+start(false);
+</script>
+</body>
+</html>

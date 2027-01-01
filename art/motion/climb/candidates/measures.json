@@ -1,0 +1,134 @@
+{
+  "scramble": {
+    "climb": {
+      "near": 0.014,
+      "miss": 0,
+      "drag": 0.665,
+      "period": 0.44,
+      "speed": 4
+    },
+    "down": {
+      "near": 0.012,
+      "miss": 0.011,
+      "drag": 0.715,
+      "period": 0.44,
+      "speed": 4
+    },
+    "left": {
+      "near": 0.016,
+      "miss": 0.004,
+      "drag": 0.745,
+      "period": 0.44,
+      "speed": 4
+    },
+    "right": {
+      "near": 0.016,
+      "miss": 0.004,
+      "drag": 0.745,
+      "period": 0.44,
+      "speed": 4
+    },
+    "ladder": {
+      "near": 0.013,
+      "miss": 0,
+      "drag": 0,
+      "period": 0.5,
+      "speed": 2.8
+    },
+    "tired": {
+      "near": 0.031,
+      "miss": 0.03,
+      "drag": 0.561,
+      "period": 0.594,
+      "speed": 2.4
+    }
+  },
+  "haul": {
+    "climb": {
+      "near": 0.027,
+      "miss": 0.035,
+      "drag": 0.089,
+      "period": 0.9,
+      "speed": 3
+    },
+    "down": {
+      "near": 0.023,
+      "miss": 0,
+      "drag": 0.112,
+      "period": 0.9,
+      "speed": 3
+    },
+    "left": {
+      "near": 0.033,
+      "miss": 0.044,
+      "drag": 0.125,
+      "period": 0.9,
+      "speed": 3
+    },
+    "right": {
+      "near": 0.033,
+      "miss": 0.044,
+      "drag": 0.125,
+      "period": 0.9,
+      "speed": 3
+    },
+    "ladder": {
+      "near": 0.028,
+      "miss": 0,
+      "drag": 0,
+      "period": 0.5,
+      "speed": 2.8
+    },
+    "tired": {
+      "near": 0.044,
+      "miss": 0.059,
+      "drag": 0.082,
+      "period": 1.215,
+      "speed": 1.8
+    }
+  },
+  "hop": {
+    "climb": {
+      "near": 0.026,
+      "miss": 0.006,
+      "drag": 0.114,
+      "period": 0.6,
+      "speed": 3.5
+    },
+    "down": {
+      "near": 0.021,
+      "miss": 0.018,
+      "drag": 0.128,
+      "period": 0.6,
+      "speed": 3.5
+    },
+    "left": {
+      "near": 0.051,
+      "miss": 0.061,
+      "drag": 0.137,
+      "period": 0.6,
+      "speed": 3.5
+    },
+    "right": {
+      "near": 0.051,
+      "miss": 0.061,
+      "drag": 0.137,
+      "period": 0.6,
+      "speed": 3.5
+    },
+    "ladder": {
+      "near": 0.026,
+      "miss": 0,
+      "drag": 0,
+      "period": 0.5,
+      "speed": 2.8
+    },
+    "tired": {
+      "near": 0.051,
+      "miss": 0.029,
+      "drag": 0.099,
+      "period": 0.81,
+      "speed": 2.1
+    }
+  }
+}

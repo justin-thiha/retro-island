@@ -1,0 +1,235 @@
+{
+ "version": 1,
+ "name": "Phone",
+ "chosen": "2026-12-28",
+ "source": "art/phone/lab.html is the page these values were tuned in; node art/phone/render.mjs writes this file, the icons and renders/ from it. Where they disagree, this file wins.",
+ "units": "CSS px. offset is [x, y] from the edges of the safe area (env(safe-area-inset-*)) that anchor names. size is a round control's diameter, or a pill's height; a pill hugs its text up to maxWidth. Shares (runAt, deadZone) are of the stick's radius. look.sensitivity multiplies LOOK_RATE in src/world/camera/firstPerson.ts. Colours are paths into art/island/look.json.",
+ "rules": "Controls are ALL_CONTROLS ids, plus joystick, which walks and, from runAt out, runs. when: voting shows a control only while voting is open and a theme is aimed at, toys only while a grabbing extra is on, holding only while something is carried, flag only at an action flag on the summit while the confidence read is open; without when it always shows, except a pill, which shows only when it has something to say. The interact pill replaces StationPrompt and WhirlpoolPrompt: wording gives its text for each of their lines, on up to two lines with an ellipsis, which only a theme's name may reach. If several lines apply, the first of following, vote, notes, flag or stone, station, whirlpool wins. A wording that acts does what E does when tapped; one that only informs is dark like today's prompt, has no hand and ignores taps, so at a flag or a stone the board button opens the board. GrabHint keeps its place without its key, and in landscape gives way while the pill shows. ControlsHint and the Click to explore line do not show on touch: help lists the controls. confidence is a row of count buttons, gap apart, each size square, with the player's own number filled. board stands where the HUD's Board chip is and replaces it. In portrait the timer moves up beside it; in landscape the phase strip shortens its name before the timer or a button moves. throw, confidence, wording and gestures were added after the maintainer's pick, to cover every control.",
+ "icon": {
+  "name": "beach",
+  "plain": "icon-512.png",
+  "maskable": "icon-maskable-512.png",
+  "apple": "apple-touch-icon-180.png",
+  "svg": "icon.svg",
+  "small": {
+   "plain": "icon-192.png",
+   "maskable": "icon-maskable-192.png"
+  },
+  "maskableSvg": "icon-maskable.svg"
+ },
+ "colours": {
+  "theme": "sky.day.horizon",
+  "background": "sky.day.horizon"
+ },
+ "touch": {
+  "portrait": {
+   "joystick": {
+    "anchor": "bottom-left",
+    "size": 128,
+    "offset": [20, 20]
+   },
+   "jump": {
+    "anchor": "bottom-right",
+    "size": 68,
+    "offset": [16, 20]
+   },
+   "take-pebble": {
+    "anchor": "bottom-right",
+    "size": 52,
+    "offset": [98, 20],
+    "when": "voting"
+   },
+   "grab": {
+    "anchor": "bottom-right",
+    "size": 52,
+    "offset": [24, 100],
+    "when": "toys"
+   },
+   "interact": {
+    "anchor": "bottom-right",
+    "size": 52,
+    "offset": [16, 164],
+    "shape": "pill",
+    "maxWidth": 264
+   },
+   "throw": {
+    "anchor": "bottom-right",
+    "size": 52,
+    "offset": [88, 80],
+    "when": "holding"
+   },
+   "confidence": {
+    "anchor": "bottom-right",
+    "size": 44,
+    "offset": [16, 232],
+    "when": "flag",
+    "shape": "row",
+    "count": 5,
+    "gap": 8
+   },
+   "board": {
+    "anchor": "top-left",
+    "size": 48,
+    "offset": [8, 8]
+   },
+   "help": {
+    "anchor": "top-right",
+    "size": 48,
+    "offset": [8, 8]
+   },
+   "view": {
+    "anchor": "top-right",
+    "size": 48,
+    "offset": [64, 8]
+   }
+  },
+  "landscape": {
+   "joystick": {
+    "anchor": "bottom-left",
+    "size": 128,
+    "offset": [20, 20]
+   },
+   "jump": {
+    "anchor": "bottom-right",
+    "size": 68,
+    "offset": [16, 20]
+   },
+   "take-pebble": {
+    "anchor": "bottom-right",
+    "size": 52,
+    "offset": [98, 20],
+    "when": "voting"
+   },
+   "grab": {
+    "anchor": "bottom-right",
+    "size": 52,
+    "offset": [24, 100],
+    "when": "toys"
+   },
+   "interact": {
+    "anchor": "bottom-right",
+    "size": 52,
+    "offset": [16, 164],
+    "shape": "pill",
+    "maxWidth": 264
+   },
+   "throw": {
+    "anchor": "bottom-right",
+    "size": 52,
+    "offset": [88, 80],
+    "when": "holding"
+   },
+   "confidence": {
+    "anchor": "bottom-right",
+    "size": 44,
+    "offset": [98, 24],
+    "when": "flag",
+    "shape": "row",
+    "count": 5,
+    "gap": 8
+   },
+   "board": {
+    "anchor": "top-left",
+    "size": 48,
+    "offset": [8, 8]
+   },
+   "help": {
+    "anchor": "top-right",
+    "size": 48,
+    "offset": [8, 8]
+   },
+   "view": {
+    "anchor": "top-right",
+    "size": 48,
+    "offset": [8, 64]
+   }
+  },
+  "wording": {
+   "station": {
+    "acts": true,
+    "text": "{phase}"
+   },
+   "crystal": {
+    "acts": true,
+    "text": "The crystal"
+   },
+   "notes": {
+    "acts": true,
+    "text": "Read the notes"
+   },
+   "vote": {
+    "acts": true,
+    "text": "Drop a pebble ({left} left) on {theme}"
+   },
+   "voteEmpty": {
+    "acts": false,
+    "text": "All your pebbles are down"
+   },
+   "closed": {
+    "acts": false,
+    "text": "Opens in {phase}"
+   },
+   "following": {
+    "acts": false,
+    "text": "Following the facilitator. Walk to stop."
+   },
+   "stone": {
+    "acts": false,
+    "text": "Stand here to give the retro {score} of 5. Only you see this."
+   },
+   "stoneGiven": {
+    "acts": false,
+    "text": "You gave the retro {score} of 5. Only you see this."
+   },
+   "flag": {
+    "acts": false,
+    "text": "How sure are you of this action?"
+   },
+   "flagGiven": {
+    "acts": false,
+    "text": "You said {score} of 5. Tap to change it."
+   },
+   "whirlpoolShut": {
+    "acts": false,
+    "text": "The whirlpool opens at the summit"
+   },
+   "whirlpoolOpen": {
+    "acts": false,
+    "text": "Swim into the whirlpool to leave the retro"
+   }
+  },
+  "gestures": {
+   "capture": "nothing: touch never takes the mouse",
+   "walk": "the joystick",
+   "run": "push the joystick to its edge",
+   "look": "drag anywhere outside the controls",
+   "escape": "the close button on the board or this help; walking stops following",
+   "zoom": "pinch outside the controls, in third person",
+   "follow": "the Follow button on the board, or tap the facilitator's name tag",
+   "wriggle": "tap jump five times",
+   "place-card": "grab, at the crystal",
+   "rating": "stand on a stone",
+   "add-card": "the button beside the text on the board",
+   "hand": "the Raise hand button on the board",
+   "pick-card": "tap the card on the board",
+   "place-theme": "tap the theme on the board",
+   "place-new": "the new theme button on the board",
+   "place-beach": "the beach button on the board"
+  },
+  "joystick": {
+   "radius": 64,
+   "runAt": 0.9,
+   "deadZone": 0.12
+  },
+  "look": {
+   "area": "outside-controls",
+   "sensitivity": 2.4
+  },
+  "openIsland": {
+   "in": "board header",
+   "place": "end",
+   "replaces": "Back to the island",
+   "minHeight": 44
+  }
+ }
+}

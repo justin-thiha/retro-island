@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import { encode, type EventId } from '../src/net/protocol';
 import type { CardId, DraftId, PlayerEvent, ThemeId } from '../src/retro/types';
-import { COLUMNS } from '../src/retro/types';
+import { FORMATS } from '../src/retro/formats';
 import { type Delivery } from './core';
 import { FAC, joinFrame, openRoom } from './roomkit';
 
@@ -49,7 +49,7 @@ test('explain the number: one view and one accepted event across 12 connections'
   conns.forEach((c, i) => {
     for (let k = 0; k < CARDS_EACH; k++) {
       const text = `${OPENERS[(i + k) % OPENERS.length]} ${ENDINGS[(i * 3 + k) % ENDINGS.length]}`;
-      send(c, { type: 'card/add', column: COLUMNS[(i + k) % 3]!, text });
+      send(c, { type: 'card/add', column: FORMATS.classic.columns[(i + k) % 3]!.id, text });
     }
   });
   send('c0', { type: 'cards/reveal', force: false });

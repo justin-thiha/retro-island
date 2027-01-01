@@ -1,0 +1,250 @@
+{
+  "card": {
+    "idle": {
+      "head": 0.05,
+      "worstAt": 5.236,
+      "mittenToHead": 0.069,
+      "legs": 0.109,
+      "body": -0.017,
+      "ground": 0.188,
+      "mittenToItem": -0.01,
+      "at": [
+        0,
+        0.307,
+        0.266
+      ],
+      "drift": 0.005
+    },
+    "walk": {
+      "head": 0.053,
+      "worstAt": 0.673,
+      "mittenToHead": 0.072,
+      "legs": 0.036,
+      "body": -0.01,
+      "ground": 0.173,
+      "mittenToItem": -0.01,
+      "at": [
+        0,
+        0.35,
+        0.281
+      ],
+      "drift": 0.061
+    },
+    "run": {
+      "head": 0.055,
+      "worstAt": 0.393,
+      "mittenToHead": 0.075,
+      "legs": 0.001,
+      "body": -0.01,
+      "ground": 0.124,
+      "mittenToItem": -0.01,
+      "at": [
+        0,
+        0.336,
+        0.322
+      ],
+      "drift": 0.089
+    },
+    "jump": {
+      "head": 0.015,
+      "worstAt": 0.117,
+      "mittenToHead": 0.06,
+      "legs": 0.1,
+      "body": -0.015,
+      "ground": 0.123,
+      "mittenToItem": 0.02,
+      "at": [
+        0,
+        0.307,
+        0.266
+      ],
+      "drift": 0.834
+    }
+  },
+  "plane": {
+    "idle": {
+      "head": 0.02,
+      "worstAt": 5.236,
+      "mittenToHead": 0.088,
+      "legs": 0.116,
+      "body": 0.03,
+      "ground": 0.224,
+      "mittenToItem": -0.074,
+      "at": [
+        -0.321,
+        0.376,
+        0.24
+      ],
+      "drift": 0.009
+    },
+    "walk": {
+      "head": 0.021,
+      "worstAt": 0.673,
+      "mittenToHead": 0.089,
+      "legs": 0.115,
+      "body": 0.035,
+      "ground": 0.205,
+      "mittenToItem": -0.074,
+      "at": [
+        -0.321,
+        0.42,
+        0.258
+      ],
+      "drift": 0.088
+    },
+    "run": {
+      "head": 0.026,
+      "worstAt": 0.393,
+      "mittenToHead": 0.094,
+      "legs": 0.088,
+      "body": 0.035,
+      "ground": 0.188,
+      "mittenToItem": -0.074,
+      "at": [
+        -0.321,
+        0.409,
+        0.31
+      ],
+      "drift": 0.106
+    },
+    "jump": {
+      "head": 0.013,
+      "worstAt": 0.117,
+      "mittenToHead": 0.076,
+      "legs": 0.116,
+      "body": 0.025,
+      "ground": 0.137,
+      "mittenToItem": -0.071,
+      "at": [
+        -0.321,
+        0.376,
+        0.24
+      ],
+      "drift": 0.847
+    }
+  },
+  "ball": {
+    "idle": {
+      "head": 0.031,
+      "worstAt": 5.236,
+      "mittenToHead": 0.054,
+      "legs": 0.189,
+      "body": 0.063,
+      "ground": 0.111,
+      "mittenToItem": 0.021,
+      "at": [
+        0,
+        0.382,
+        0.474
+      ],
+      "drift": 0.005
+    },
+    "walk": {
+      "head": 0.033,
+      "worstAt": 0.224,
+      "mittenToHead": 0.056,
+      "legs": 0.114,
+      "body": 0.071,
+      "ground": 0.086,
+      "mittenToItem": 0.021,
+      "at": [
+        0,
+        0.414,
+        0.492
+      ],
+      "drift": 0.061
+    },
+    "run": {
+      "head": 0.033,
+      "worstAt": 0.131,
+      "mittenToHead": 0.059,
+      "legs": 0.096,
+      "body": 0.071,
+      "ground": 0.009,
+      "mittenToItem": 0.021,
+      "at": [
+        0,
+        0.368,
+        0.54
+      ],
+      "drift": 0.089
+    },
+    "jump": {
+      "head": 0.024,
+      "worstAt": 0.117,
+      "mittenToHead": 0.048,
+      "legs": 0.181,
+      "body": 0.052,
+      "ground": 0.06,
+      "mittenToItem": 0.077,
+      "at": [
+        0,
+        0.382,
+        0.474
+      ],
+      "drift": 0.828
+    }
+  },
+  "flag": {
+    "idle": {
+      "head": 0.018,
+      "worstAt": 5.236,
+      "mittenToHead": 0.022,
+      "legs": 0.118,
+      "body": 0.09,
+      "ground": 0.128,
+      "mittenToItem": -0.099,
+      "at": [
+        -0.356,
+        0.354,
+        0.053
+      ],
+      "drift": 0.01
+    },
+    "walk": {
+      "head": 0.018,
+      "worstAt": 0.673,
+      "mittenToHead": 0.023,
+      "legs": 0.114,
+      "body": 0.093,
+      "ground": 0.107,
+      "mittenToItem": -0.099,
+      "at": [
+        -0.356,
+        0.407,
+        0.071
+      ],
+      "drift": 0.09
+    },
+    "run": {
+      "head": 0.02,
+      "worstAt": 0.393,
+      "mittenToHead": 0.027,
+      "legs": 0.111,
+      "body": 0.093,
+      "ground": 0.105,
+      "mittenToItem": -0.099,
+      "at": [
+        -0.356,
+        0.424,
+        0.122
+      ],
+      "drift": 0.107
+    },
+    "jump": {
+      "head": 0.012,
+      "worstAt": 0.117,
+      "mittenToHead": 0.029,
+      "legs": 0.111,
+      "body": 0.08,
+      "ground": 0.049,
+      "mittenToItem": -0.099,
+      "at": [
+        -0.356,
+        0.354,
+        0.053
+      ],
+      "drift": 0.844
+    }
+  }
+}

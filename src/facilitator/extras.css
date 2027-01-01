@@ -1,0 +1,69 @@
+/* The extras switches, transcribed from art/facilitator/lab.html (.toggles, .tog, .sw). Each
+   toggle is a button here, so it takes the button's font, colour and alignment; nothing else
+   is restyled. */
+
+.extras-toggles {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.extras-tog {
+  border: 2px solid var(--ink);
+  border-radius: 12px;
+  padding: 8px 10px;
+  background: #fff;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 8px;
+  font: 14px/1.4 var(--body);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.extras-tog small {
+  color: var(--muted);
+  font-size: 12.5px;
+  grid-column: 1;
+}
+
+.extras-sw {
+  grid-row: 1 / 3;
+  grid-column: 2;
+  align-self: center;
+  width: 40px;
+  height: 24px;
+  border-radius: 99px;
+  border: 2px solid var(--ink);
+  background: #e8e2d0;
+  position: relative;
+  box-sizing: border-box;
+}
+
+.extras-sw.on {
+  background: #2f9e5b;
+}
+
+.extras-sw::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  border: 2px solid var(--ink);
+  box-sizing: border-box;
+}
+
+.extras-sw.on::after {
+  left: 18px;
+}
+
+@media (pointer: coarse) {
+  .extras-tog {
+    min-height: 44px;
+  }
+}

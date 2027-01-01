@@ -1,13 +1,17 @@
-import { useLayoutEffect, useMemo, useRef } from 'react';
-import { BoxGeometry, ExtrudeGeometry, Matrix4, Shape, type BufferGeometry, type InstancedMesh } from 'three';
+import { useMemo, useRef } from 'react';
+import { BoxGeometry, ExtrudeGeometry, Shape, type BufferGeometry, type InstancedMesh } from 'three';
 import type { PrevId, PrevStatus } from '../retro/types';
 import { markInteractableInstances } from './aim';
 import { STOPS } from './ground/stops';
 import { place } from './look/KitInstances';
+import { DEPTH } from './look/meshKind';
 import type { PaletteRole } from './look/palette';
 import { paintedParts } from './look/shapes';
 import { toonMaterial } from './look/toon';
-import { signLayout } from './signLayout';
+import { motionKey } from './motion/diff';
+import { poseOf } from './motion/playing';
+import { FLAT, signLayout } from './signLayout';
+import { useInstances, type Placed } from './stations/instances';
 import type { StationProps } from './stations/registry';
 
 const BOARD: Record<PrevStatus['kind'], PaletteRole> = {
@@ -45,26 +49,24 @@ function signGeometry(board: PaletteRole): BufferGeometry {
   return g;
 }
 
-interface Post {
+interface Post extends Placed {
   readonly id: PrevId;
-  readonly matrix: Matrix4;
 }
+
+const marking = ({ id }: Post) => poseOf(motionKey('topple', id)) ?? poseOf(motionKey('carry', id));
 
 /** One draw per board colour. Each instance is an interactable named by its PrevId, for T48's preview. */
 function Posts({ board, at }: { board: PaletteRole; at: readonly Post[] }) {
   const mesh = useRef<InstancedMesh>(null);
-  useLayoutEffect(() => {
-    const m = mesh.current;
-    if (!m) return;
-    at.forEach((post, i) => m.setMatrixAt(i, post.matrix));
-    m.count = at.length;
-    m.instanceMatrix.needsUpdate = true;
-    m.computeBoundingSphere();
-    markInteractableInstances(m, 'signpost', at.map((post) => post.id));
-    // The middle of the post, for the dev hook: the shape's box centre falls just beside the post.
-    m.userData.aimAt = [0, 1.2, 0];
-  }, [at]);
-  return <instancedMesh key={at.length} ref={mesh} args={[signGeometry(board), toonMaterial('white', { vertexColors: true }), at.length]} castShadow receiveShadow />;
+  useInstances(mesh, at, {
+    tag: (m) => {
+      markInteractableInstances(m, 'signpost', at.map((post) => post.id));
+      // The middle of the post, for the dev hook: the shape's box centre falls just beside the post.
+      m.userData.aimAt = [0, 1.2, 0];
+    },
+    pose: marking,
+  });
+  return <instancedMesh key={at.length} ref={mesh} args={[signGeometry(board), toonMaterial('white', { vertexColors: true, kind: 'instanced' }), at.length]} customDepthMaterial={DEPTH.instanced} castShadow receiveShadow />;
 }
 
 /** One signpost per previous action at the signs stop, knocked flat once done. Carried and re-scoped boards take a colour. */
@@ -80,8 +82,8 @@ export function Signposts({ view, ground }: StationProps) {
       const z = cz + spot.z;
       const flat = p.status.kind === 'done';
       const board = BOARD[p.status.kind];
-      const matrix = place(x, ground.heightAt(x, z) + (flat ? 0.12 : 0), z, spot.ry, 1, [flat ? -Math.PI / 2 : 0, 0]);
-      byBoard.set(board, [...(byBoard.get(board) ?? []), { id: p.id, matrix }]);
+      const post = { id: p.id, x, y: ground.heightAt(x, z) + (flat ? FLAT.lift : 0), z, yaw: spot.ry, lean: flat ? FLAT.lean : 0 };
+      byBoard.set(board, [...(byBoard.get(board) ?? []), post]);
     });
     return [...byBoard];
   }, [previous, spots, cx, cz, ground]);

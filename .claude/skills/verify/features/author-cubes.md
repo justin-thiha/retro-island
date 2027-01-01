@@ -9,7 +9,7 @@ Each card cube on the island has its body painted in a player's house-head colou
 - `own-drafts` each player's drafts are drawn in their own colour; other players' face-down blocks are the card paint.
 - `locked-revealed` before reveal-authors, every revealed cube is the card paint in every world, its writer's included: loose, in a tower, at the crystal socket and carried.
 - `after-latch` after reveal-authors, every revealed cube in every world is its author's colour: loose, tower, socket, in flight, carried and lying.
-- `draw-calls` the latch adds no cube mesh: `window.__world().cardMeshes`, every mesh that draws card cubes anywhere in the scene, is the same before and after. The T36 plates it adds make at most 3 draw calls each per frame (scene, shadow and ink passes), counted on the plates themselves by `window.__drawsOf(['card-plates'])` over three frames that must agree.
+- `draw-calls` the latch adds no cube mesh: `window.__world().cardMeshes`, every mesh that draws card cubes anywhere in the scene, is the same before and after. The T36 plates it adds are one mesh for the loose cubes and one for the towers, however many authors there are, and make at most 3 draw calls a mesh per frame (scene, shadow and ink passes), counted on the plates themselves by `window.__drawsOf(['card-plates'])` over three frames that must agree.
 - `no-leaks` no frame before the action holds an `"author":` key or another player's colour on a card; no card object ever holds a player ID.
 
 ## How to get to it (user POV)

@@ -17,6 +17,8 @@ How the finished retro's report looks. It is a walk up the island: each section 
 | Banded card block on a rock | One card, banded in its column's colour |
 | Numbered trail stone | The order topics were discussed |
 | Flag | One action |
+| Notched teal flag | One experiment |
+| Stone lantern | One insight |
 
 Every drawing has its words or number beside it, so colour never carries meaning alone.
 

@@ -7,6 +7,17 @@ The design source of truth for the player character. T18 builds the GLB from it 
 - `spec.json`: the locked base design, the six fields that vary, the 16 presets, materials, shading and every idle timing.
 - `lab.html`: the look-dev page the design was made in. `buildCharacter` is the construction and `animate` is the motion. Open it in a browser to see any preset or act live.
 - `reference/`: renders from the lab. `close.png`, `game.png` and `far.png` show preset 1 at the lab's three cameras. `presets/01.png` to `16.png` show each preset at the close camera. `lineup-game.png` and `lineup-far.png` show all 16 together. `act-<name>.png` shows each idle act at its peak.
+- `holds/`: the holding poses, one sheet per item, with `clearance.json`. `node art/house-head/render-holds.mjs` writes them, and fails if an item or its mitten touches the head or `spec.json` differs from the lab.
+
+## Holding poses
+
+A card and the ball sit in both hands, low in front. A plane is pinched by its keel in the right hand, wings level and nose up. `HOLD` in `lab.html` is the pose, `hold` in `spec.json` mirrors it, and the lab's Holding poses view shows them all. Items shrink in the hand: a card to 0.2 m, a plane to half size, the ball to two thirds.
+
+The arm is rigid and reaches 0.26 m from the shoulder, and the head's underside is just above the shoulder, so a mitten cannot rise past about 0.4 m. Overhead and shoulder-height holds would need a longer arm.
+
+`clearance.json` gives the worst value over one whole loop of each motion, in metres: `head` from item to head, `mittenToHead`, `mittenToItem` (negative where the mitten presses into the item), `legs`, `body` (negative where a card presses into the belly), `ground`, and `drift`, how far the item moves from its first position (a jump's includes the lift). Idle acts pause while something is held, because a tilt would swing the head into it; blinking goes on.
+
+The flag a player holds up at an action in the wrap-up vote (issue #109) stands in the right mitten, out to the side. Its pole passes through the fist and leans out past the eaves, tall enough to fly the cloth above them: 1.2 m over the grip, where first person keeps the 0.68 m of `heldFlag` in `art/island/look.json`. The cloth points out to the right for everyone else and turns about the pole to the holder's own camera, staying on the outer side so that it never crosses the head or a chimney. Only the holder sees the number, which is on both faces. `clearance.json` measures the pole and the cloth at 9 turns, against the chimney of every preset.
 
 ## The design in one paragraph
 
@@ -24,16 +35,18 @@ One GLB serves all 16 presets. A player is the base plus a preset, applied at ru
 
 Every curve comes from `animate()` in `lab.html`. Port its easing helpers (`smooth`, `backOut`, `env`, `keys`) and bake the same formulas to keyframes rather than hand-keying.
 
+Climbing is the exception: `climb()` in `build.py` ports `art/motion/climb/climb.js`, takes its values from `art/motion/motion.json`, and is not baked into the GLB yet (T109).
+
 ## What stays in the app (T31)
 
 The idle scheduler (act weights, gaps and random side), blink timing, the glow boost during a daydream, chimney smoke, and the daydream thought bubbles. The bubbles are plain `Smoke` spheres on the side away from the chimney, so their side depends on the preset; `bubbles` in `lab.html`'s `buildCharacter` gives their positions and `animate` their timing. `spec.json` under `idle` holds the numbers.
 
 ## Building the GLB
 
-    blender -b -P art/house-head/build.py
+    npm run build:character
     blender -b -P art/house-head/build.py -- --preview
 
-Needs Blender 4.4 or later, because the script writes keys through the slotted action API. The first command reads `spec.json`, builds the character from an empty scene, writes `public/models/house-head.glb`, then re-imports it into a fresh scene and asserts the contract: every mesh, material, bone and action name above, each preset's triangle count against `spec.json`, the chimney's offset from the head joint, rolled-up blinds at rest, and every one-shot starting at rest. Any miss exits non-zero. The second command also renders `preview/` from the re-imported GLB, with file names that mirror `reference/`.
+Needs Blender 4.4 or later, because the script writes keys through the slotted action API. The first command runs `build.py`, which reads `spec.json`, builds the character from an empty scene, writes `public/models/house-head.glb`, then re-imports it into a fresh scene and asserts the contract: every mesh, material, bone and action name above, each preset's triangle count against `spec.json`, the chimney's offset from the head joint, rolled-up blinds at rest, and every one-shot starting at rest. Any miss exits non-zero. It then compresses the GLB in place with `gltf-transform meshopt`, which keeps every node, skin, material and action. The second command renders `preview/` from the re-imported GLB, with file names that mirror `reference/`, and leaves the GLB uncompressed, so run the first command again before committing.
 
 Geometry ports three.js r169, the version the lab loads, so every preset's triangle count equals the lab's. Every bone points straight up with no roll, so a bone's axes are the lab's axes and each rest rotation in the GLB is identity.
 

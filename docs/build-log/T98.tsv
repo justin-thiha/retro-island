@@ -1,0 +1,8 @@
+ts	phase	decision	why	evidence	result
+2026-12-20T09:59:20Z	T98	start	no blockers; gate R1 holds (T74, T81, T56 and T55 have done rows on main)	docs/build-log/T74.tsv T81.tsv T56.tsv T55.tsv	started
+2026-12-20T10:50:33Z	T98	one owner builds the scene in its own worktree; pure helpers in campfire.ts, shared frame in src/board/scene	T99 to T103 reuse the frame, sign and tray	src/board/campfire.ts src/board/scene	built
+2026-12-20T10:50:33Z	T98	adversarial review by two independent Claude reviewers	fixed after review: first log always sorted lowest, private close lost its logs after the crystal, slipped press dropped, second finger took over a drag, fast flick lost; the fixes were not reviewed again and the last two have no automated test	src/board/campfire.test.ts; campfire verify feature	no unresolved blocker
+2026-12-20T10:50:33Z	T98	typecheck, test and build on origin/main 86a32ca	merge bar	npm run typecheck; npm test; npm run build	PASS, 1339 tests
+2026-12-20T10:50:33Z	T98	verify campfire and board-shell with --gpu	merge bar	verify-evidence/campfire/2026-12-20T10-48-24-381Z verify-evidence/board-shell/2026-12-20T10-48-48-706Z	PASS
+2026-12-20T10:50:33Z	T98	left alone: island name tags draw over the board, closed toast overlaps disabled mood buttons on short windows	both older than this ticket; T66 owns the name tags	b-closed.png in the campfire evidence	noted
+2026-12-20T10:50:33Z	T98	done	every acceptance box met; Safari and Firefox not tested	docs/build-log/T98.tsv	elapsed 51m, interventions 0

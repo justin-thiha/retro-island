@@ -1,21 +1,19 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import { CanvasTexture, DoubleSide, Object3D, SRGBColorSpace, type InstancedMesh, type Mesh } from 'three';
+import { reducedMotion } from '../app/motion';
 import { printedNotes } from '../retro/notes';
 import type { PlayerView } from '../retro/project';
 import { markInteractable } from './aim';
 import type { Ground } from './ground/ground';
 import { parseNotes } from './notesMarkdown';
 import { ANIMATE_FEED, CLOUD_LIFT, cloudPuffs, fedFraction, placePrintout, SHEET } from './printout';
-import { layoutNotes, PAGE, type Font, type SheetLayout } from './sheetLayout';
+import { cssFont, layoutNotes, PAGE, type SheetLayout } from './sheetLayout';
 
 const PAPER = '#FFFDF6';
 const INK = '#2E3440';
 const SHADE = '#ECE6D3';
 const FOLD = '#D8D2C2';
-const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
-
-const font = (f: Font) => `${f.bold ? 700 : 400} ${f.size}px ${FONT}`;
 
 /** About six megapixels of sheet: uploading more stalls a software renderer for seconds. */
 const PIXELS = 6e6;
@@ -30,7 +28,7 @@ function paint(notes: string, maxTexture: number): { canvas: HTMLCanvasElement; 
   const canvas = document.createElement('canvas');
   const g = canvas.getContext('2d')!;
   const layout = layoutNotes(parseNotes(notes), (text, f) => {
-    g.font = font(f);
+    g.font = cssFont(f);
     return g.measureText(text).width;
   });
   const res = resolution(layout.pages, maxTexture);
@@ -46,7 +44,7 @@ function paint(notes: string, maxTexture: number): { canvas: HTMLCanvasElement; 
     const x = op.page * PAGE.width + op.x;
     if (op.kind === 'text') {
       g.fillStyle = INK;
-      g.font = font(op.font);
+      g.font = cssFont(op.font);
       g.fillText(op.text, x, op.y);
     } else {
       g.fillStyle = op.kind === 'shade' ? SHADE : INK;
@@ -56,21 +54,21 @@ function paint(notes: string, maxTexture: number): { canvas: HTMLCanvasElement; 
   return { canvas, layout };
 }
 
-function reducedMotion(): boolean {
-  return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
-}
-
 /**
  * After finish, a cloud beside the summit feeds out the full notes, formatted, facing the peak.
- * Someone who arrives after the finish sees the sheet already hanging. Aiming at it and pressing
+ * Someone who arrives after the finish sees the sheet already hanging. A reopen takes the sheet
+ * down, and the next finish feeds it out again. Aiming at it and pressing
  * E opens the board's notes.
  */
 export function NotesSheet({ view, ground }: { view: PlayerView; ground: Ground }) {
   const notes = useMemo(() => printedNotes(view), [view]);
-  // Notes present on the first view mean this player joined after the finish: no feed.
-  const live = useRef(notes === null).current;
-  if (notes === null) return null;
-  return <Printout notes={notes} ground={ground} feed={live && ANIMATE_FEED && !reducedMotion()} />;
+  // The feed plays only for a finish seen live: this client has to have seen the retro without its notes.
+  const live = useRef(false);
+  if (notes === null) {
+    live.current = true;
+    return null;
+  }
+  return <Printout notes={notes} ground={ground} feed={live.current && ANIMATE_FEED && !reducedMotion()} />;
 }
 
 const puffDummy = new Object3D();

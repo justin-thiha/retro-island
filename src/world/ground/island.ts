@@ -6,6 +6,7 @@ import look from '../../../art/island/look.json';
 import type { PaletteRole } from '../look/palette';
 import { nearestTrailPoint, type Collider, type Ground, type TrailPoint } from './ground';
 import { CAVE } from '../stations/cave';
+import { SIGN_COLLIDERS } from '../stations/topicSign';
 import { PLINTH_RADIUS } from '../stations/crystal';
 import { CRYSTAL } from '../stations/station';
 import { HORIZON_ISLANDS } from './height';
@@ -196,5 +197,6 @@ export const islandGround: Ground = {
     // The crystal's collar stands proud of the slope on its downhill side; walking into it put the eye inside.
     { x: CRYSTAL.position.x, z: CRYSTAL.position.z, r: PLINTH_RADIUS },
     { x: CAVE.x, z: CAVE.z, r: CAVE.r },
+    ...SIGN_COLLIDERS,
   ],
 };

@@ -89,7 +89,7 @@ canvas:focus {
   right: 0;
   z-index: 10;
   box-sizing: border-box;
-  padding: 12px 16px;
+  padding: calc(12px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) 12px calc(16px + env(safe-area-inset-left));
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -172,9 +172,13 @@ canvas:focus {
   font-variant-numeric: tabular-nums;
 }
 
-.timer .btn {
-  min-height: 36px;
-  font-size: 15px;
+.timer[data-timer-over='true'] {
+  background: #f08a7a;
+}
+
+.timer-note {
+  padding-right: 8px;
+  font-size: 14px;
 }
 
 .goal {
@@ -253,11 +257,13 @@ canvas:focus {
 
 .board {
   position: fixed;
-  inset: 0;
+  inset: var(--keyboard-top, 0px) 0 var(--keyboard-bottom, 0px);
   z-index: 10;
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
+  /* It ends above the facilitator's bar, so the bar never covers a field. */
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) calc(var(--command-bar-h, 0px) + env(safe-area-inset-bottom)) env(safe-area-inset-left);
   background: rgba(29, 36, 51, 0.45);
 }
 
@@ -267,6 +273,7 @@ canvas:focus {
 
 .board .hud {
   position: relative;
+  padding: 12px 16px;
 }
 
 .board-panel {
@@ -305,10 +312,16 @@ canvas:focus {
 }
 
 .board-panel .back,
+.board-panel .follow,
 .board-panel .panel-toggle {
   display: flex;
   align-items: center;
   gap: 8px;
+  color: var(--ink);
+}
+
+.board-panel .open-island {
+  background: var(--sun);
   color: var(--ink);
 }
 
@@ -329,6 +342,11 @@ canvas:focus {
   font-size: 20px;
 }
 
+/* The live region holds only the topic, so pressing Raise hand is not read out as a status change. */
+.topic-status {
+  display: contents;
+}
+
 .topic-label {
   font-weight: 700;
   text-transform: uppercase;
@@ -344,6 +362,20 @@ canvas:focus {
 
 .topic-banner[data-topic-over='true'] {
   background: #f08a7a;
+}
+
+/* What the facilitator wrote down on the topic, its line breaks kept (T85). */
+.topic-note {
+  flex: none;
+  max-height: 30vh;
+  margin: 0;
+  padding: 10px 18px;
+  overflow: auto;
+  border-bottom: 4px solid var(--ink);
+  background: #fff;
+  font-size: 16px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .board-body {
@@ -419,70 +451,282 @@ canvas:focus {
   accent-color: var(--ask);
 }
 
-.context-panel {
-  display: grid;
-  gap: 14px;
-}
-
-.context-block h3 {
-  margin: 0 0 6px;
-  font-family: var(--display);
-  font-weight: 600;
-  font-size: 17px;
-}
-
-.context-block p {
-  margin: 0;
-}
-
-.mood-buttons {
+.board-settings .setting-check {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 8px;
+  align-items: center;
+  justify-content: space-between;
 }
 
-.mood-buttons .btn[aria-pressed='true'] {
+.setting-check input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--ask);
+}
+
+/* The context phase's campfire, on top of scene/scene.css. */
+
+.campfire-signs {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 16px 16px 0;
+}
+
+.campfire-signs .scene-sign {
+  max-width: 34%;
+}
+
+.campfire-signs .campfire-ask {
+  max-width: 58%;
+  background: var(--pal-path);
+}
+
+/* The largest text on the page, the HUD's and the command bar's included. */
+.campfire-ask p {
+  color: var(--ink);
+  font: 600 clamp(25px, 2.4vw, 28px) / 1.2 var(--display);
+  text-wrap: balance;
+}
+
+.campfire-stage {
+  --gap: min(150px, 100cqw / 5.2);
+  --stack-row: min(22px, (100cqh - 90px) / var(--tallest));
+  flex: 1 0 150px;
+  position: relative;
+  container-type: size;
+}
+
+.campfire-art > * {
+  position: absolute;
+  left: 50%;
+  overflow: visible;
+}
+
+.campfire-art svg {
+  stroke-linejoin: round;
+}
+
+.campfire-glow {
+  bottom: -28px;
+  width: 600px;
+  margin-left: -300px;
+  opacity: calc(0.12 + var(--blaze) * 0.6);
+  transition: opacity 0.6s;
+}
+
+.campfire-flame {
+  bottom: 39px;
+  width: 152px;
+  height: min(190px, (100cqh - 45px) / 1.2);
+  margin-left: -76px;
+  transform: scale(0);
+  transform-origin: 50% 100%;
+  transition: transform 0.6s cubic-bezier(0.3, 1.6, 0.5, 1);
+}
+
+.lit .campfire-flame {
+  transform: scale(calc(0.45 + var(--blaze) * 0.75));
+}
+
+.campfire-flame path {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+}
+
+.lit .campfire-flame path {
+  animation: campfire-flicker 0.7s ease-in-out infinite alternate;
+}
+
+.lit .campfire-flame path + path {
+  animation-duration: 0.43s;
+}
+
+@keyframes campfire-flicker {
+  to {
+    transform: scale(0.93, 1.09);
+  }
+}
+
+.campfire-log {
+  bottom: -12px;
+  width: 68px;
+  height: 24px;
+  margin-left: -34px;
+  transform: translate(var(--x), var(--y)) rotate(var(--tilt));
+  transition: transform 0.75s cubic-bezier(0.3, 1.35, 0.5, 1);
+}
+
+.campfire-log svg {
+  display: block;
+  stroke: var(--ink);
+  stroke-width: 4px;
+}
+
+.campfire-bark {
+  fill: var(--pal-wood);
+  transition: fill 0.5s;
+}
+
+.sorted .campfire-log {
+  transform: translate(calc(var(--column) * var(--gap)), calc(-72px - var(--row) * var(--stack-row)));
+  transition-delay: calc(var(--slot) * 60ms);
+}
+
+.sorted .campfire-bark {
+  fill: var(--bark);
+  transition-delay: calc(var(--slot) * 60ms);
+}
+
+.campfire-stones {
+  bottom: -12px;
+  width: 272px;
+  margin-left: -136px;
+  stroke: var(--ink);
+  stroke-width: 4px;
+}
+
+.sorted .campfire-glow,
+.sorted .campfire-stones {
+  opacity: 0;
+}
+
+.campfire-stacks {
+  position: absolute;
+  left: 50%;
+  bottom: 8px;
+  display: flex;
+  width: calc(var(--gap) * 5);
+  margin: 0;
+  padding: 0;
+  transform: translateX(-50%);
+  list-style: none;
+  color: #fff;
+  font: 600 15px/20px var(--display);
+  text-align: center;
+  -webkit-text-stroke: 5px var(--ink);
+  paint-order: stroke fill;
+}
+
+.campfire-stacks li {
+  flex: 1;
+}
+
+.campfire-stacks b {
+  display: block;
+  font-weight: 600;
+  font-size: 19px;
+}
+
+.campfire-count {
+  min-height: 21px;
+  margin: 0 0 8px;
+  text-wrap: balance;
+}
+
+.campfire-count b {
+  font: 600 16px var(--display);
+}
+
+.campfire-moods {
+  display: flex;
+  justify-content: center;
+  gap: clamp(6px, 1.4cqw, 16px);
+}
+
+.board .campfire-mood {
+  position: relative;
+  box-sizing: border-box;
+  flex: 0 1 136px;
+  min-width: 0;
+  height: 88px;
+  padding: 6px 2px;
+  border: 3px solid var(--ink);
+  border-radius: 16px;
+  box-shadow: 0 5px 0 var(--ink);
+  display: grid;
+  place-items: center;
+  font: 600 15px var(--display);
+  user-select: none;
+  /* An upward swipe from a button is a toss; a downward one still scrolls the board where the browser can tell them apart. */
+  touch-action: none;
+  touch-action: pan-up;
+  transition: transform 0.15s, box-shadow 0.15s;
+}
+
+.campfire-mood svg {
+  width: 54px;
+  max-width: 100%;
+  height: 42px;
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 4px;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+
+@media (hover: hover) {
+  .board .campfire-mood:hover:not(:disabled, [aria-pressed='true']) {
+    transform: translateY(-5px) rotate(-2deg);
+    box-shadow: 0 10px 0 var(--ink);
+  }
+}
+
+.board .campfire-mood[aria-pressed='true'] {
+  transform: translateY(5px);
   box-shadow: 0 0 0 3px var(--paper), 0 0 0 6px var(--ink);
 }
 
-.mood-buttons .btn:disabled {
-  cursor: not-allowed;
+.board .campfire-mood:disabled {
+  cursor: default;
+}
+
+.board .campfire-mood:disabled:not([aria-pressed='true']) {
   opacity: 0.55;
 }
 
-.mood-histogram {
-  display: flex;
-  gap: 12px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
+.board .campfire-carried {
+  position: absolute;
+  inset: -3px;
+  height: auto;
+  z-index: 1;
+  pointer-events: none;
+  transition: none;
 }
 
-.mood-histogram li {
-  display: grid;
-  justify-items: center;
-  gap: 2px;
-  font-size: 13px;
-}
+@container scene (max-width: 560px) {
+  .campfire-signs {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 8px 8px 0;
+  }
 
-.mood-track {
-  display: flex;
-  align-items: flex-end;
-  width: 28px;
-  height: 64px;
-}
+  .campfire-signs .scene-sign,
+  .campfire-signs .campfire-ask {
+    max-width: none;
+    padding: 7px 12px;
+  }
 
-.mood-bar {
-  width: 100%;
-  border: 2px solid var(--ink);
-  border-radius: 6px 6px 0 0;
-  box-sizing: border-box;
-}
+  .scene-tray h3 {
+    font-size: 17px;
+  }
 
-.mood-count {
-  font-family: var(--display);
-  font-weight: 600;
+  .campfire-count {
+    font-size: 13px;
+  }
+
+  .board .campfire-mood {
+    height: 80px;
+    font-size: 14px;
+  }
+
+  .campfire-mood svg {
+    width: 40px;
+  }
 }
 
 .board-head-actions {
@@ -577,4 +821,363 @@ canvas:focus {
   font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.04em;
+}
+
+/* T69: your own Raise hand button, at the end of the topic banner. */
+.topic-hand {
+  margin-left: auto;
+  min-height: 36px;
+  padding: 0 12px;
+  font-size: 14px;
+}
+
+.scores {
+  display: flex;
+  gap: 6px;
+}
+
+.scores .btn {
+  min-width: 44px;
+}
+
+.scores .btn[aria-pressed='true'] {
+  background: var(--sun);
+}
+
+/* A phone: the board takes the screen, so the HUD and the board's header shrink to what they must say. */
+@media (max-width: 480px) {
+  .hud {
+    gap: 6px;
+  }
+
+  .hud,
+  .board .hud {
+    padding: 8px 8px 6px;
+  }
+
+  .hud-row {
+    gap: 6px;
+  }
+
+  .board-chip {
+    padding: 6px 12px;
+  }
+
+  .hud kbd,
+  .board kbd {
+    display: none;
+  }
+
+  .phases {
+    order: 1;
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    box-sizing: border-box;
+    gap: 3px;
+    padding: 4px 6px;
+    border-radius: 18px;
+  }
+
+  .phases li {
+    width: 24px;
+    height: 24px;
+    border-width: 2px;
+    font-size: 12px;
+  }
+
+  .phases li.now {
+    padding: 0 8px;
+  }
+
+  .board-panel {
+    width: calc(100% - 16px);
+    margin-bottom: 8px;
+  }
+
+  .board-panel > header {
+    gap: 6px;
+    padding: 8px 10px;
+  }
+
+  .board-panel h2 {
+    font-size: 19px;
+  }
+
+  .board-head-actions {
+    gap: 6px;
+  }
+
+  .board-head-actions .btn {
+    min-height: 40px;
+    padding: 0 10px;
+    font-size: 14px;
+  }
+
+  .board-head-actions .open-island {
+    min-height: 44px;
+  }
+}
+
+/* The phase the room has just moved to (PhaseBanner.tsx), gone after its 2 seconds. */
+.hud .hud-toasts > .phase-banner-slot {
+  pointer-events: none;
+}
+
+.phase-banner {
+  margin: 0;
+  padding: 8px 26px 10px;
+  border: 3px solid var(--ink);
+  border-radius: 16px;
+  background: var(--sun);
+  box-shadow: 0 5px 0 var(--ink);
+  font-family: var(--display);
+  font-size: clamp(20px, 3.4vw, 32px);
+  font-weight: 700;
+  text-align: center;
+  animation: phase-banner 2s both;
+}
+
+@keyframes phase-banner {
+  0% {
+    opacity: 0;
+    transform: translateY(-14px);
+  }
+  10%,
+  88% {
+    opacity: 1;
+    transform: none;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+[data-reduced-motion] .phase-banner {
+  animation: none;
+}
+
+/* The row for whatever has just happened (highlight.ts). A glow, since an outline is how focus shows. */
+.board .answered {
+  filter: drop-shadow(0 0 3px var(--sun)) drop-shadow(0 0 7px var(--sun));
+  animation: board-answered 0.6s ease-in;
+}
+
+@keyframes board-answered {
+  to {
+    filter: drop-shadow(0 0 3px transparent) drop-shadow(0 0 7px transparent);
+  }
+}
+
+/* A finger: every control is at least 44 px each way, and no field is small enough for iOS to zoom in on. */
+@media (pointer: coarse) {
+  .hud kbd,
+  .board kbd {
+    display: none;
+  }
+
+  .board-chip {
+    padding: 6px 12px;
+  }
+
+  .nudge .btn.small,
+  .crystal-panel .btn.small,
+  .topic-hand,
+  .board-head-actions .btn {
+    flex-shrink: 0;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .topic-banner {
+    align-items: center;
+  }
+
+  .board-settings label:not(.setting-check) {
+    font-size: 16px;
+  }
+
+  .board-settings input[type='range'],
+  .board-settings .setting-check {
+    min-height: 44px;
+  }
+}
+
+/* A phone, either way up: the whole board scrolls, so the HUD and the header give their room to the phase. */
+@media (pointer: coarse) and (max-width: 480px), (pointer: coarse) and (max-height: 480px) {
+  .hud {
+    gap: 6px;
+    padding: calc(8px + env(safe-area-inset-top)) calc(8px + env(safe-area-inset-right)) 6px calc(8px + env(safe-area-inset-left));
+  }
+
+  .board .hud {
+    padding: 8px 8px 6px;
+  }
+
+  .board {
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+    padding-bottom: 0;
+    /* A border, not padding: a tray that sticks to the bottom then stops above the facilitator's line. */
+    border-bottom: max(0px, var(--command-bar-h, 0px) + env(safe-area-inset-bottom) - var(--keyboard-bottom, 0px)) solid transparent;
+  }
+
+  .board-panel {
+    flex: 1 0 auto;
+    width: calc(100% - 16px);
+    margin-bottom: 8px;
+  }
+
+  .board-panel > header {
+    gap: 6px;
+    padding: 8px 10px;
+  }
+
+  .board-body {
+    flex: 1 0 auto;
+    overflow: visible;
+  }
+
+  .board-body > .board-phase,
+  .board-phase > .scene {
+    border-radius: inherit;
+  }
+
+  .board-settings-pop {
+    position: static;
+    width: auto;
+    margin: 8px;
+  }
+
+  .topic-banner {
+    position: sticky;
+    top: 0;
+    z-index: 12;
+    padding: 6px 10px;
+  }
+
+  /* Seen from anywhere on a board that has scrolled its HUD away. */
+  .board .hud-toasts {
+    position: fixed;
+    top: calc(8px + env(safe-area-inset-top) + var(--keyboard-top, 0px));
+    left: calc(8px + env(safe-area-inset-left));
+    right: calc(8px + env(safe-area-inset-right));
+    z-index: 13;
+  }
+}
+
+/* The island by touch (T116): the HUD keeps to its row between the board button and the two at the right, and a finger on it turns the view. */
+.hud-touch {
+  gap: 6px;
+  padding: calc(8px + env(safe-area-inset-top)) calc(8px + env(safe-area-inset-right)) 6px calc(8px + env(safe-area-inset-left));
+}
+
+.hud-touch > *,
+.hud-touch .hud-row > :not(.board-chip) {
+  pointer-events: none;
+}
+
+.hud-touch .hud-toasts > * {
+  pointer-events: auto;
+}
+
+.hud-touch .hud-row {
+  gap: 8px;
+}
+
+.hud-touch .board-chip {
+  display: grid;
+  flex: none;
+  place-items: center;
+  box-sizing: border-box;
+  padding: 0;
+  touch-action: none;
+}
+
+.hud-touch .board-chip svg {
+  width: 52%;
+  height: 52%;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.hud-touch .timer {
+  flex: none;
+  box-sizing: border-box;
+  min-height: 48px;
+  padding: 4px 12px;
+  font-size: 22px;
+}
+
+.hud-touch .timer-note {
+  padding-right: 0;
+}
+
+.hud-touch .phases {
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.hud-touch .phases li {
+  flex: none;
+}
+
+.hud-touch .phases li.now {
+  display: block;
+  flex: 0 1 auto;
+  min-width: 0;
+  padding: 0 10px;
+  overflow: hidden;
+  line-height: 24px;
+  text-overflow: ellipsis;
+}
+
+@media (orientation: portrait) {
+  .hud-touch .phases {
+    order: 1;
+    flex: 0 1 auto;
+    flex-wrap: nowrap;
+    max-width: 100%;
+    gap: 5px;
+    padding: 5px 8px;
+    border-radius: 999px;
+  }
+
+  .hud-touch .phases li {
+    width: 28px;
+    height: 28px;
+  }
+
+  .hud-touch .phases li.now {
+    width: auto;
+    line-height: 22px;
+  }
+}
+
+@media (orientation: landscape) {
+  .hud-touch .hud-row {
+    flex-wrap: nowrap;
+    padding-right: 56px;
+  }
+
+  .hud-touch .phases {
+    order: 0;
+    flex: 0 1 auto;
+    flex-wrap: nowrap;
+  }
+
+  /* Clear of the camera button beside it. */
+  .hud-touch .goal {
+    max-width: calc(100% - 118px);
+  }
+}
+
+/* One line on a phone, clear of the interact pill below. */
+@media (orientation: landscape) and (max-height: 480px) {
+  .hud-touch .goal {
+    padding: 3px 12px;
+    font-size: 12px;
+  }
 }

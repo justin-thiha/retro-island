@@ -18,15 +18,15 @@ if (phase === 'A') {
   }
 }
 if (phase === 'B') {
-  const levers = ['', 'dpr=1.5', 'dpr=1', 'dpr=0.75', 'aa=0', 'shadow=0', 'smap=1024', 'smap=512', 'shadowEvery=4', 'ink=0', 'horizon=0', 'sea=0', 'clouds=0', 'scatter=0', 'stations=0', 'remote=0', 'cull=1', 'tags=0', 'smoke=0', 'aim=0',
-    'dpr=1&aa=0&shadow=0&ink=0', 'dpr=1&aa=0&shadow=0&ink=0&clouds=0&smoke=0&tags=0&cull=1'];
+  const levers = ['', 'dpr=1.5', 'dpr=1', 'dpr=0.75', 'aa=0', 'shadow=0', 'smap=1024', 'smap=512', 'shadowEvery=4', 'ink=0', 'horizon=0', 'sea=0', 'clouds=0', 'scatter=0', 'stations=0', 'remote=0', 'tags=0', 'smoke=0', 'aim=0',
+    'dpr=1&aa=0&shadow=0&ink=0', 'dpr=1&aa=0&shadow=0&ink=0&clouds=0&smoke=0&tags=0'];
   for (const b of BK) for (const l of levers) {
     if (b === 'ss' && /dpr=1(\.5)?(&|$)/.test(l) && !l.includes('&')) continue; // at dsf 1 these are no-ops or upscales
     list.push({ ...B[b], ...W, q: `at=summit${l ? '&' + l : ''}`, bots: 2, label: `${b} summit 3p ${l || 'base'}` });
   }
 }
 if (phase === 'C') {
-  for (const b of BK) for (const l of ['', 'cull=1', 'tags=0', 'smoke=0', 'remote=0', 'dpr=1&aa=0&shadow=0&ink=0&clouds=0&smoke=0&tags=0&cull=1'])
+  for (const b of BK) for (const l of ['', 'tags=0', 'smoke=0', 'remote=0', 'dpr=1&aa=0&shadow=0&ink=0&clouds=0&smoke=0&tags=0'])
     list.push({ ...B[b], ...W, q: `at=summit${l ? '&' + l : ''}`, bots: 11, label: `${b} summit 12p ${l || 'base'}` });
 }
 if (phase === 'D') {

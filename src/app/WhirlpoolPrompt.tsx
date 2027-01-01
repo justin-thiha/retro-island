@@ -1,12 +1,12 @@
 import type { CSSProperties } from 'react';
 import { seaFor } from '../retro/sea';
-import { useClientStore } from './clientStore';
+import { trailing, useClientStore } from './clientStore';
 import { useRetro } from './store';
 
 const box: CSSProperties = {
   position: 'fixed',
   left: '50%',
-  bottom: '12%',
+  bottom: 'max(12%, calc(var(--command-toast-h, 0px) + 12px))',
   transform: 'translateX(-50%)',
   padding: '8px 14px',
   borderRadius: 10,
@@ -16,11 +16,11 @@ const box: CSSProperties = {
   pointerEvents: 'none',
 };
 
-/** The line beside the whirlpool: shut until the sea opens at the summit, then the way out. */
+/** The line beside the whirlpool: shut until the sea opens at the summit, then the way out. On a touch device the pill says it. */
 export function WhirlpoolPrompt() {
   const phase = useRetro((s) => s.view.phase);
   const near = useClientStore((s) => s.nearWhirlpool);
-  const exploring = useClientStore((s) => s.input.mode === 'explore');
+  const exploring = useClientStore((s) => s.input.mode === 'explore' && !s.touch && !trailing(s));
   if (!near || !exploring) return null;
   const open = seaFor(phase) === 'open';
   return (

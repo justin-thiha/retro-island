@@ -1,0 +1,6 @@
+/* A phone on its side has no room for this and the pill, whose tap matters more (art/phone/phone.json). */
+@media (orientation: landscape) and (max-height: 480px) {
+  .grab-hint-yields {
+    display: none;
+  }
+}

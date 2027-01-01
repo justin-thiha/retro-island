@@ -8,7 +8,6 @@ import { PHASE_INFO } from './phases';
 type Code = RoomError['code'];
 type Of<K extends Code> = Extract<RoomError, { code: K }>;
 
-const NEEDS = { outcome: 'an outcome', owner: 'an owner', due: 'a date' } as const;
 const list = (items: readonly string[]) =>
   items.length <= 1 ? (items[0] ?? '') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
 
@@ -34,20 +33,22 @@ const MESSAGES: { readonly [K in Code]: string | ((e: Of<K>) => string) } = {
   'no-such-player': 'That person is not in the room.',
   'nothing-to-reveal': 'There are no pending cards to reveal.',
   'no-batch-yet': 'Reveal at least one batch of cards before revealing who wrote them.',
-  'batch-too-small': `A batch needs at least ${LIMITS.revealMinCards} cards from ${LIMITS.revealMinAuthors} people. Use Reveal anyway to force it.`,
-  'not-finishable': (e) =>
-    `${e.blockers.length} ${e.blockers.length === 1 ? 'flag is' : 'flags are'} still a draft. Plant or remove ${e.blockers.length === 1 ? 'it' : 'them'} before finishing.`,
+  'batch-too-small': `A batch needs at least ${LIMITS.revealMinCards} cards from ${LIMITS.revealMinAuthors} people.`,
   'pebbles-spent': 'All your pebbles are down. Take one back first.',
   'theme-capped': 'You already have the most pebbles allowed on that theme.',
   'rules-locked': 'The vote rules are fixed once anyone has dropped a pebble.',
   'invalid-rules': 'Those vote rules are out of range.',
+  'format-locked': 'The format is fixed once anyone has written a card.',
+  'no-such-column': 'This retro has no such column. Reload the page to see its columns.',
   'no-pebble-there': 'You have no pebble on that theme.',
   'moods-closed': 'The mood check has closed.',
+  'answers-closed': 'The facilitator has closed those answers.',
+  'health-locked': 'The health check’s statements are fixed once someone has answered.',
+  'invalid-statements': 'A health check needs five to seven different statements.',
+  'no-such-statement': 'That statement is no longer in the health check.',
   'voting-closed': 'Voting has closed.',
   'voting-open': 'Close voting before starting a topic.',
-  'not-on-agenda': 'That theme is not on the agenda.',
-  'not-plantable': (e) => `A flag needs ${list(e.missing.map((m) => NEEDS[m]))} before it can be planted.`,
-  'owner-not-present': 'A flag owner has to be in the room, or be the owner the carried action suggested.',
+  'owner-not-present': 'That person is not in the room now, so they cannot be picked as the owner.',
   'nobody-to-pick': 'Nobody else is here to pick.',
   'timer-state': 'The timer had already changed. Try again.',
   'no-topic': 'No topic is running.',
@@ -56,14 +57,18 @@ const MESSAGES: { readonly [K in Code]: string | ((e: Of<K>) => string) } = {
   removed: 'The facilitator removed you from this room.',
   'self-target': 'Pick someone other than yourself.',
   'too-many-previous': `At most ${LIMITS.previous} signposts fit.`,
+  'too-many-cards': `One person can have at most ${LIMITS.cardsEach} cards here, and you have reached that.`,
+  'too-many-themes': `A retro holds at most ${LIMITS.themes} themes. Merge some to make room.`,
+  'too-many-actions': `A retro holds at most ${LIMITS.actions} flags and insights. Remove some in Agree actions to make room.`,
   malformed: 'The room could not read that request. Reload the page.',
-  'toys-off': 'The facilitator has turned grabbing off.',
-  'toy-unavailable': 'Someone else has that card.',
+  'toys-off': 'The facilitator has switched that extra off.',
+  'toy-unavailable': 'Someone else has that.',
   'hands-full': 'You are already holding something.',
   'not-holding': 'You are not holding anything.',
   'bad-throw': 'That throw did not go through. Try again.',
   'player-unavailable': 'They cannot be picked up right now: they are busy, out of reach, or just landed.',
   'not-carrying': 'That person is not on top of your stack.',
+  'too-soon': 'One reaction a second is the limit.',
   offline: 'Not connected to the room. Try again when it reconnects.',
   'too-large': 'That is too long to send.',
 };

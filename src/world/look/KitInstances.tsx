@@ -1,8 +1,7 @@
 import { useLayoutEffect, useRef } from 'react';
-import { Color, Euler, Matrix4, Quaternion, Vector3, type InstancedMesh } from 'three';
-import { useKit, type KitId, type Recolour } from './kit';
-import { PALETTE, type PaletteRole } from './palette';
-import { toonMaterial, type Paint } from './toon';
+import { Euler, Matrix4, Quaternion, Vector3, type InstancedMesh } from 'three';
+import { useKit, type KitId } from './kit';
+import { toonMaterial } from './toon';
 
 export type Scale = number | readonly [number, number, number];
 
@@ -13,39 +12,16 @@ export function place(x: number, y: number, z: number, yaw = 0, scale: Scale = 1
   return new Matrix4().compose(new Vector3(x, y, z), q, s);
 }
 
-interface KitInstancesProps {
-  readonly piece: KitId;
-  readonly at: readonly Matrix4[];
-  readonly recolour?: Recolour;
-  /** Draws only the parts painted these roles, so one piece can be split across draws. */
-  readonly only?: readonly Paint[];
-  /** A palette role per placement, multiplied into the piece's vertex colours (paint those parts 'white'). */
-  readonly tints?: readonly PaletteRole[];
-  readonly castShadow?: boolean;
-}
-
-/** Every placement of one kit piece as one instanced draw. */
-export function KitInstances({ piece, at, recolour, only, tints, castShadow = true }: KitInstancesProps) {
-  const geometry = useKit(piece, recolour, only ?? null);
+/** Every placement of one kit piece as one instanced draw, casting no shadow. Pieces that cast one belong in the Scenery mesh. */
+export function KitInstances({ piece, at }: { readonly piece: KitId; readonly at: readonly Matrix4[] }) {
+  const geometry = useKit(piece);
   const mesh = useRef<InstancedMesh>(null);
   useLayoutEffect(() => {
     const m = mesh.current;
     if (!m) return;
     at.forEach((matrix, i) => m.setMatrixAt(i, matrix));
-    const c = new Color();
-    tints?.forEach((role, i) => m.setColorAt(i, c.set(PALETTE[role])));
-    if (m.instanceColor) m.instanceColor.needsUpdate = true;
-    m.count = at.length;
     m.instanceMatrix.needsUpdate = true;
     m.computeBoundingSphere();
-  }, [at, geometry, tints]);
-  return (
-    <instancedMesh
-      key={at.length}
-      ref={mesh}
-      args={[geometry, toonMaterial('white', { vertexColors: true }), at.length]}
-      castShadow={castShadow}
-      receiveShadow
-    />
-  );
+  }, [at, geometry]);
+  return <instancedMesh key={at.length} ref={mesh} name={`kit-${piece}`} args={[geometry, toonMaterial('white', { vertexColors: true, kind: 'instanced' }), at.length]} receiveShadow />;
 }

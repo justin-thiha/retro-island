@@ -1,0 +1,161 @@
+/* The island by touch (T116). art/phone/phone.json sets each control's place and size, and art/phone/lab.html its look. */
+
+/* Over the HUD (10), whose toasts can reach the corners. */
+.touch-controls {
+  position: fixed;
+  inset: 0;
+  z-index: 11;
+  pointer-events: none;
+  --touch-safe-bottom: env(safe-area-inset-bottom);
+}
+
+/* A phone on its side under a browser's own bars is too short for the column of buttons on the right, so it keeps 8px
+   between the lowest and the home indicator, not the 20px of art/phone/phone.json. */
+@media (orientation: landscape) and (max-height: 372px) {
+  .touch-controls {
+    --touch-safe-bottom: max(0px, env(safe-area-inset-bottom) - 12px);
+  }
+}
+
+/* Shorter still, the pill would reach the camera button, so it sits left of the throw button and above the numbers. */
+@media (orientation: landscape) and (max-height: 340px) {
+  .touch-controls .touch-ctl.pill {
+    translate: -132px 80px;
+  }
+}
+
+.touch-controls,
+.touch-controls * {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.touch-ctl,
+.touch-stick {
+  position: absolute;
+  box-sizing: border-box;
+  pointer-events: auto;
+}
+
+.touch-ctl {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 3px solid var(--ink);
+  border-radius: 50%;
+  background: var(--paper);
+  box-shadow: 0 4px 0 var(--ink);
+  color: var(--ink);
+  font: 600 19px/1 var(--display);
+}
+
+.touch-ctl svg {
+  display: block;
+  width: 52%;
+  height: 52%;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.touch-ctl.square {
+  border-radius: 14px;
+}
+
+button.touch-ctl:active {
+  transform: translateY(3px);
+  box-shadow: 0 1px 0 var(--ink);
+  background: var(--sun);
+}
+
+.touch-ctl:focus-visible {
+  outline: 3px solid var(--ask);
+  outline-offset: 2px;
+}
+
+.touch-ctl.pill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  padding: 0 18px 0 12px;
+  border-radius: 999px;
+  background: var(--sun);
+  font: 600 15px/1.2 var(--display);
+  text-align: left;
+}
+
+.touch-ctl.pill svg {
+  flex: none;
+  width: 26px;
+  height: 26px;
+}
+
+.touch-ctl.pill span {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.touch-ctl.pill.quiet {
+  padding-left: 18px;
+  border-color: transparent;
+  background: rgba(29, 36, 51, 0.78);
+  box-shadow: none;
+  color: var(--paper);
+  pointer-events: none;
+}
+
+.touch-row {
+  position: absolute;
+  display: flex;
+}
+
+.touch-row .touch-ctl {
+  position: static;
+  flex: none;
+}
+
+.touch-row .touch-ctl[aria-pressed='true'] {
+  background: var(--sun);
+}
+
+.touch-stick {
+  border: 3px solid rgba(255, 253, 246, 0.95);
+  border-radius: 50%;
+  background: rgba(29, 36, 51, 0.34);
+  box-shadow: 0 0 0 2px var(--ink);
+}
+
+.touch-stick[data-run] {
+  border-color: var(--sun);
+  background: rgba(245, 184, 0, 0.34);
+}
+
+.touch-stick u,
+.touch-stick i {
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  margin: auto;
+  border-radius: 50%;
+}
+
+.touch-stick u {
+  border: 2px dashed rgba(255, 253, 246, 0.8);
+}
+
+.touch-stick i {
+  width: 42%;
+  height: 42%;
+  border: 3px solid var(--ink);
+  background: var(--paper);
+  box-shadow: 0 4px 0 var(--ink);
+}

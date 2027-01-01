@@ -3,8 +3,7 @@
 // All of it is decoration: the words and numbers beside each drawing say the same thing.
 
 import type { ReactNode } from 'react';
-import type { Column } from '../retro/types';
-import { COLUMN_ROLE, type PaletteRole } from '../world/look/palette';
+import type { PaletteRole } from '../world/look/palette';
 import { SHADE, slab } from './stones';
 
 export const role = (r: PaletteRole): string => `var(--rr-${r})`;
@@ -68,10 +67,10 @@ function MonolithShape({ x, y, w, h, fill, seed, ink }: { x: number; y: number; 
   );
 }
 
-export function Monolith({ column, seed }: { column: Column; seed: number }) {
+export function Monolith({ paint, seed }: { paint: PaletteRole; seed: number }) {
   return (
     <Art w={120} h={156} className="rr-monolith-art">
-      <MonolithShape x={60} y={126} w={84} h={118} fill={role(COLUMN_ROLE[column])} seed={seed} />
+      <MonolithShape x={60} y={126} w={84} h={118} fill={role(paint)} seed={seed} />
     </Art>
   );
 }
@@ -139,6 +138,31 @@ export function Flag() {
     <Art w={44} h={52} className="rr-flag">
       {pole(8, 48, 44)}
       <Block d="M12 6 Q22 2 28 7 T42 7 V25 Q34 29 27 25 T12 25 Z" shade="M22 4 Q25 5 28 7 V25.4 Q25 23.6 22 23.5 Z" fill={role('flag')} ink={2} />
+    </Art>
+  );
+}
+
+/** The notched cloth of an experiment's flag, as it flies at the summit. */
+export function ExperimentFlag() {
+  return (
+    <Art w={44} h={52} className="rr-flag">
+      {pole(8, 48, 44)}
+      <Block d="M12 5 H42 L34 15 L42 25 H12 Z" fill={role('candyTeal')} ink={2} />
+      <path d="M18 5 H22 V25 H18 Z" fill={role('card')} />
+    </Art>
+  );
+}
+
+/** The stone lantern an insight lights at the summit. */
+export function Lantern() {
+  return (
+    <Art w={44} h={52} className="rr-flag">
+      <Block d="M12 48 L15 42 H29 L32 48 Z" fill={role('rock')} ink={2} />
+      <Block d="M18 42 L19 33 H25 L26 42 Z" fill={role('rock')} ink={2} />
+      <Block d="M14 21 H30 V31 H14 Z" fill={role('flame')} ink={2} />
+      <path d="M19.5 21 V31 M24.5 21 V31" stroke={role('trunk')} strokeWidth={2} />
+      <Block d="M11 30 H33 L30 34 H14 Z" fill={role('rock')} ink={2} />
+      <Block d="M4 21 L18 8 V4 H26 V8 L40 21 Z" shade="M4 21 L18 8 V4 H21 L17 21 Z" fill={role('rock')} ink={2} />
     </Art>
   );
 }

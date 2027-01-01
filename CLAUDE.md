@@ -16,7 +16,7 @@ A 3D walk-through retrospective any team can run. Vite, react-three-fiber, stati
 
 ## Design hand-off
 
-Design-led tickets start in a look-dev page, not in code. `art/house-head/spec.json` and `art/island/look.json`, with their reference renders, are the source of truth for the character and the island. `art/motion/motion.json`, tuned in `art/motion/lab.html`, is the source of truth for card reveal and spring motion. Build to them; never restyle in code.
+Design-led tickets start in a look-dev page, not in code. `art/house-head/spec.json` and `art/island/look.json`, with their reference renders, are the source of truth for the character and the island. `art/motion/motion.json`, tuned in `art/motion/lab.html`, is the source of truth for card reveal and spring motion, and its `climb` section, tuned in `art/motion/climb/lab.html`, for climbing. `art/motion/fx.json`, tuned in `art/motion/fx-lab.html`, with the cover masks in `art/motion/masks/` and the renders in `art/motion/renders/`, is the source of truth for effects, the tally cover and the full-screen covers. `art/phone/phone.json`, tuned in `art/phone/lab.html`, with the icons beside it and the renders in `art/phone/renders/`, is the source of truth for the home screen icon, the splash and the touch layout on a phone. `art/island-v2/look.json`, with `layout.js` and the renders beside it, is the source of truth for the bigger island in Release 3 (T106 to T111); until T106 replaces the island, `art/island/look.json` still governs today's game. Build to them; never restyle in code.
 
 ## Working the backlog
 

@@ -41,7 +41,7 @@ export const KIT: Readonly<Record<KitId, KitPiece>> = {
 
 export const kitUrl = (id: KitId) => assetUrl(`models/kit/${KIT[id].file}.glb`);
 
-/** Repaints one role of a piece, as a darker crown or a coloured sign board; 'white' leaves it for an instance colour. */
+/** Repaints one role of a piece, as a darker crown or a coloured sign board; 'white' leaves it for a tint. */
 export type Recolour = Readonly<Partial<Record<Paint, Paint>>>;
 
 // Meshopt stores positions quantised; transforming them in place would clamp, so each
@@ -66,10 +66,9 @@ function floatGeometry(mesh: Mesh, bake: Matrix4, colour: Color): BufferGeometry
  * The piece as one geometry in metres, standing on y = 0, each part's palette colour baked
  * into its vertices, so every placement of a piece is a single draw call.
  */
-export function useKit(id: KitId, recolour: Recolour = {}, only: readonly Paint[] | null = null): BufferGeometry {
+export function useKit(id: KitId, recolour: Recolour = {}): BufferGeometry {
   const gltf = useGLTF(kitUrl(id), false, true);
   const key = JSON.stringify(recolour);
-  const keep = only?.join('|') ?? null;
   return useMemo(() => {
     const repaint = JSON.parse(key) as Recolour;
     const piece = KIT[id];
@@ -82,13 +81,12 @@ export function useKit(id: KitId, recolour: Recolour = {}, only: readonly Paint[
       const name = (mesh.material as Material).name;
       const paint = piece.paint[name];
       if (!paint) throw new Error(`kit ${piece.file} has unmapped material ${name}`);
-      if (keep !== null && !keep.split('|').includes(paint)) return;
       const role = repaint[paint] ?? paint;
       parts.push(floatGeometry(mesh, bake, new Color(role === 'white' ? '#ffffff' : PALETTE[role])));
     });
     // Indexed, so each shared corner is shaded once: the scatter draws thousands of them.
     return mergeVertices(mergeGeometries(parts)!);
-  }, [gltf, id, key, keep]);
+  }, [gltf, id, key]);
 }
 
 export function preloadKit(): void {

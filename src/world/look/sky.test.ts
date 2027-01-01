@@ -1,6 +1,10 @@
 import { Color } from 'three';
 import { describe, expect, test } from 'vitest';
-import { retroMinute, skyAt } from './sky';
+import { heightAt } from '../ground/height';
+import { STOPS } from '../ground/stops';
+import { createSky, retroMinute, skyAt as skyInto } from './sky';
+
+const skyAt = (minute: number) => skyInto(minute, createSky());
 
 const hex = (c: Color) => `#${c.getHexString().toUpperCase()}`;
 const deg = (r: number) => (r * 180) / Math.PI;
@@ -26,15 +30,27 @@ describe('skyAt', () => {
     expect(hex(skyAt(20).fog)).toBe(hex(skyAt(20).horizon));
   });
 
-  test('the sun rises low over the beach, peaks at 30 and sets low beyond the summit side', () => {
+  test('the sun rises low over the beach, peaks at 30 and ends at 24 degrees beyond the summit side', () => {
     const [dawn, noon, dusk] = [angles(0), angles(30), angles(60)];
     expect(dawn.elevation).toBeCloseTo(7, 6);
     expect(dawn.azimuth).toBeCloseTo(140, 6);
     expect(noon.elevation).toBeCloseTo(58, 6);
     expect(noon.azimuth).toBeCloseTo(40, 6);
-    expect(dusk.elevation).toBeCloseTo(3, 6);
+    expect(dusk.elevation).toBeCloseTo(24, 6);
     expect(dusk.azimuth).toBeCloseTo(-60, 6);
     for (const a of [dawn, noon, dusk]) expect(a.length).toBeCloseTo(1, 9);
+  });
+
+  test.each(['fire', 'signs', 'meadow'] as const)('the mountain never hides the sun from the %s in the second half', (id) => {
+    const { x, z } = STOPS[id];
+    const eye = heightAt(x, z) + 1;
+    for (let minute = 30; minute <= 60; minute++) {
+      const d = skyAt(minute).sunDir;
+      for (let far = 2; far < 250; far++) {
+        const ground = heightAt(x + d.x * far, z + d.z * far);
+        expect(eye + d.y * far, `minute ${minute}, ${far} m out`).toBeGreaterThan(ground);
+      }
+    }
   });
 
   test('the sun is brightest at 30 and three quarters as bright at either end', () => {
@@ -46,8 +62,18 @@ describe('skyAt', () => {
   test('minutes outside the hour clamp to its ends', () => {
     expect(hex(skyAt(-10).top)).toBe(hex(skyAt(0).top));
     expect(hex(skyAt(95).horizon)).toBe(hex(skyAt(60).horizon));
-    expect(angles(95).elevation).toBeCloseTo(3, 6);
+    expect(angles(95).elevation).toBeCloseTo(24, 6);
   });
+});
+
+test('skyAt rewrites the state it is given, and nothing of the earlier minute remains', () => {
+  const held = createSky();
+  const { top } = held;
+  for (const minute of [0, 47, 12, 60]) {
+    expect(skyInto(minute, held)).toBe(held);
+    expect(held).toEqual(skyAt(minute));
+  }
+  expect(held.top).toBe(top);
 });
 
 describe('retroMinute', () => {

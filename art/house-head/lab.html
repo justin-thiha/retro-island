@@ -73,11 +73,13 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
         <button data-view="solo" aria-pressed="true">Solo</button>
         <button data-view="lineup" aria-pressed="false">Lineup of 16</button>
         <button data-view="compare" aria-pressed="false">Compare</button>
+        <button data-view="holds" aria-pressed="false">Holding poses</button>
       </div>
       <div class="seg" role="group" aria-label="Camera">
         <button data-cam="close" aria-pressed="true">Close</button>
         <button data-cam="game" aria-pressed="false">Game distance</button>
         <button data-cam="far" aria-pressed="false">Max zoom out</button>
+        <button data-cam="behind" aria-pressed="false">From behind</button>
       </div>
       <div class="seg" role="group" aria-label="Animation">
         <button data-anim="idle" aria-pressed="true">Idle</button>
@@ -85,7 +87,15 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
         <button data-anim="run" aria-pressed="false">Run</button>
         <button data-anim="jump" aria-pressed="false">Jump</button>
       </div>
+      <div class="seg" role="group" aria-label="Held item">
+        <button data-hold="none" aria-pressed="true">Empty hands</button>
+        <button data-hold="card" aria-pressed="false">Card</button>
+        <button data-hold="plane" aria-pressed="false">Plane</button>
+        <button data-hold="ball" aria-pressed="false">Ball</button>
+        <button data-hold="flag" aria-pressed="false">Flag</button>
+      </div>
       <span class="chip" id="tris">0 tris</span>
+      <span class="chip" id="clear" hidden></span>
     </div>
   </div>
 
@@ -112,6 +122,11 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
       <p class="note" id="presetInfo"></p>
     </fieldset>
     <fieldset id="f-motion"><legend>Motion</legend></fieldset>
+
+    <fieldset>
+      <legend>Holding poses</legend>
+      <p class="note">A card and the ball sit in both hands, a plane is pinched by its keel in the right, and the wrap-up flag stands in the right on a tall pole. Pick a held item above, or open the Holding poses view to see them side by side.</p>
+    </fieldset>
 
     <fieldset>
       <legend>Hand-off</legend>
@@ -164,7 +179,8 @@ function presetSpec(i) {
 function normalize(sp) { return presetSpec(Math.max(0, PALETTE.indexOf(sp?.look?.colour))) }
 const CONTROLS = {};
 let spec = structuredClone(DEFAULT); // replaced by presetSpec(0) at boot
-let view = "solo", cam = "close", anim = "idle";
+let view = "solo", cam = "close", anim = "idle", hold = "none";
+let frozen = null; // seconds into the motion, set by render-holds.mjs; null plays live
 let variants = [], chosenId = null, compareIds = new Set(), db = null;
 
 const get = (o, p) => p.split(".").reduce((a, k) => a[k], o);
@@ -373,6 +389,168 @@ function buildCharacter(sp, colour) {
   return root;
 }
 
+/* ---------- holding poses (issues #85 and #109) ---------- */
+// Metres and radians in the rig's frame, before its lean: x < 0 is the character's right, +z is ahead.
+// `aim` points the right arm from its shoulder; with two hands the left arm mirrors it. `at` is the item's
+// centre, `turn` its x, y, z rotation, and `lean` tips the whole body back under it.
+// The arms hold still through the gait. Mirrored in spec.json `hold`; render-holds.mjs fails if the two differ.
+const HOLD = {
+  card: { hands: 2, scale: 0.17, aim: [-0.23, -0.62, 0.75], at: [0, 0.285, 0.29], turn: [0, 0, 0], lean: 0.08 },
+  plane: { hands: 1, scale: 0.5, aim: [-0.45, -0.75, 0.6], at: [-0.321, 0.376, 0.24], turn: [-0.45, -0.6, 0], lean: 0 },
+  ball: { hands: 2, scale: 0.66, aim: [-0.2, -0.55, 0.8], at: [0, 0.28, 0.54], turn: [0, 0, 0], lean: 0.2 },
+  // The wrap-up flag (issue #109): `at` is the mitten's centre, which the pole passes through, and `above` the pole's length over it.
+  flag: { hands: 1, scale: 1, aim: [-0.9, -0.36, 0.2], at: [-0.356, 0.354, 0.053], turn: [0, 0, 0.27], lean: 0, above: 1.2 },
+};
+// Sizes from `heldFlag` in art/island/look.json, which owns them.
+const FLAG = { below: 0.22, radius: 0.025, width: 0.5, height: 0.34, depth: 0.03, digit: 0.3, pole: 0xb5774a, cloth: 0xff6b8b };
+let own = false; // draw flags as their holder sees them: the number on, the cloth turned to the camera
+const digit = (() => {
+  const c = document.createElement("canvas"); c.width = c.height = 128;
+  const g = c.getContext("2d"); g.fillStyle = "#1c2a2b"; g.font = "bold 112px system-ui"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText("4", 64, 70);
+  const map = new THREE.CanvasTexture(c); map.colorSpace = THREE.SRGBColorSpace;
+  const m = new THREE.MeshBasicMaterial({ map, transparent: true, side: THREE.DoubleSide }); m.userData.outlineParameters = { visible: false }; return m;
+})();
+const poleGeo = () => new THREE.CylinderGeometry(FLAG.radius, FLAG.radius, FLAG.below + HOLD.flag.above, 6).translate(0, (HOLD.flag.above - FLAG.below) / 2, 0);
+const clothGeo = () => new THREE.BoxGeometry(FLAG.width, FLAG.height, FLAG.depth).translate(FLAG.width / 2, HOLD.flag.above - FLAG.height / 2, 0);
+function buildFlag() {
+  const g = new THREE.Group(), turning = new THREE.Group(), add = (to, geo, c) => { const m = new THREE.Mesh(geo, itemMaterial(c)); m.castShadow = true; to.add(m) };
+  add(g, poleGeo(), FLAG.pole); add(turning, clothGeo(), FLAG.cloth); g.add(turning);
+  // The number is on both faces, so the cloth never has to cross the head to show it.
+  const numbers = [1, -1].map(s => { const n = new THREE.Mesh(new THREE.PlaneGeometry(FLAG.digit, FLAG.digit), digit); n.position.set(FLAG.width / 2, HOLD.flag.above - FLAG.height / 2, s * (FLAG.depth / 2 + 0.005)); if (s < 0) n.rotation.y = Math.PI; turning.add(n); return n });
+  g.userData = { turning, numbers }; return g;
+}
+/** Turns the cloth to the holder's camera, always out from the head, or straight out to the body's right for everyone else. */
+function turnCloth(f) {
+  f.item.userData.numbers.forEach(n => { n.visible = own });
+  f.obj.updateMatrixWorld(true);
+  const to = own ? f.item.worldToLocal(camera.position.clone()) : new THREE.Vector3(0, 0, -1);
+  const face = Math.atan2(to.x, to.z);
+  f.item.userData.turning.rotation.y = Math.cos(face) > 0 ? face + Math.PI : face;
+}
+/** The whole space the flag can take up: its pole, and its cloth everywhere from ahead to behind on the outer side.
+ * The game lets it lean in by LEAN_IN (src/world/stations/wrapUp.ts) before it changes sides. */
+function flagTriangles(f, into) {
+  const STEPS = 8, REACH = Math.PI / 2 + Math.asin(0.15), at = geo => { const m = new THREE.Mesh(geo); m.matrixWorld = f.item.matrixWorld; const t = triangles(m, into); geo.dispose(); return t };
+  return [at(poleGeo()), ...Array.from({ length: STEPS + 1 }, (_, i) => at(clothGeo().rotateY(Math.PI + REACH * (2 * i / STEPS - 1))))];
+}
+const CARD = 1.15; // BLOCK_SIZE in src/world/stations/layout.ts
+// Palette roles from art/island/look.json.
+const ITEM_COLOUR = { card: 0xfffdf5, band: 0xff7eb9, pink: 0xff7eb9, yellow: 0xffd84a, teal: 0x2fcfc1, orange: 0xff9846 };
+function itemMaterial(c) { const m = new THREE.MeshToonMaterial({ color: c, gradientMap: gradientMap(3) }); m.userData.outlineParameters = { visible: true, thickness: 0.006 }; return m }
+// buildBall and buildPlane follow art/island/lab.html; that lab and look.json own these shapes.
+function sheet(a, b, c, t) {
+  const [A, B, C] = [a, b, c].map(v => new THREE.Vector3(...v)), n = B.clone().sub(A).cross(C.clone().sub(A)).setLength(t / 2);
+  const up = [A, B, C].map(v => v.clone().add(n)), dn = [A, B, C].map(v => v.clone().sub(n)), tri = [...up, dn[0], dn[2], dn[1]];
+  for (let i = 0; i < 3; i++) { const j = (i + 1) % 3; tri.push(dn[i], dn[j], up[j], dn[i], up[j], up[i]) }
+  const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(tri.flatMap(v => v.toArray()), 3)); g.computeVertexNormals(); return g;
+}
+function buildItem(kind) {
+  if (kind === "flag") return buildFlag();
+  const g = new THREE.Group(), add = (geo, c) => { const m = new THREE.Mesh(geo, itemMaterial(c)); m.castShadow = true; g.add(m) };
+  if (kind === "card") {
+    add(roundedBox(CARD, CARD, CARD, CARD * 0.12), ITEM_COLOUR.card);
+    add(new THREE.BoxGeometry(CARD * 1.02, CARD * 0.16, CARD * 1.02).translate(0, -CARD * 0.2, 0), ITEM_COLOUR.band);
+    add(new THREE.BoxGeometry(CARD * 0.78, CARD * 0.04, CARD * 0.78).translate(0, CARD * 0.5, 0), ITEM_COLOUR.band);
+  } else if (kind === "ball") {
+    const wide = Math.PI / 3;
+    [ITEM_COLOUR.pink, ITEM_COLOUR.card, ITEM_COLOUR.yellow, ITEM_COLOUR.card, ITEM_COLOUR.teal, ITEM_COLOUR.card].forEach((c, i) => add(new THREE.SphereGeometry(0.4, 4, 20, i * wide, wide), c));
+    for (const rx of [0, Math.PI]) add(new THREE.SphereGeometry(0.41, 20, 3, 0, Math.PI * 2, 0, 0.3).rotateX(rx), ITEM_COLOUR.card);
+    g.children.forEach(m => m.geometry.applyMatrix4(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(0.5, 0.4, 0.35))));
+  } else {
+    const l = 0.375, w = 0.34, t = 0.036;
+    add(sheet([0, 0, l], [0, 0, -l], [0, -0.17, -l], t), ITEM_COLOUR.orange);
+    for (const s of [-1, 1]) {
+      add(sheet([0, 0, l], [s * w, 0.09, -l], [s * 0.012, 0, -l], t), ITEM_COLOUR.card);
+      add(sheet([0, t, l * 0.94], [s * 0.1, t + 0.02, -l * 1.02], [0, t, -l * 1.02], t), ITEM_COLOUR.orange);
+    }
+  }
+  return g;
+}
+/** The arm's pivot angles that point it along `aim`. */
+function armAngles([x, y, z]) { const n = Math.hypot(x, y, z); return { x: Math.atan2(-z, -y), z: Math.asin(x / n) } }
+const held = f => f.hold ?? hold;
+
+/** Poses the arms and places the item, after the clip has posed the body. */
+function applyHold(f) {
+  const u = f.obj.userData, kind = held(f), H = HOLD[kind];
+  if (f.item) f.item.visible = !!H;
+  if (!H) return;
+  if (f.itemKind !== kind) { if (f.item) f.obj.remove(f.item); f.item = buildItem(kind); f.itemKind = kind; f.obj.add(f.item) }
+  const reach = armAngles(H.aim);
+  u.arms[0].rotation.set(reach.x, 0, reach.z);
+  if (H.hands === 2) u.arms[1].rotation.set(reach.x, 0, -reach.z);
+  u.rig.rotation.x -= H.lean;
+  u.rig.updateMatrix();
+  f.item.position.set(...H.at).applyMatrix4(u.rig.matrix);
+  f.item.quaternion.copy(u.rig.quaternion).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(...H.turn)));
+  f.item.scale.setScalar(H.scale);
+  if (kind === "flag") turnCloth(f);
+}
+
+// Clearance: the least distance in metres between the item and the head, negative when they overlap.
+// Both surfaces are sampled as points and measured to the other's triangles; the inside test uses the closed convex pieces.
+function triangles(o, into) {
+  const out = [], a = new THREE.Vector3(), M = new THREE.Matrix4().multiplyMatrices(into, o.matrixWorld);
+  const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry, p = g.attributes.position;
+  for (let i = 0; i < p.count; i += 3) { const T = new THREE.Triangle(...[0, 1, 2].map(k => a.fromBufferAttribute(p, i + k).clone().applyMatrix4(M))); if (T.getArea() > 1e-10) out.push(T) }
+  return out;
+}
+function samples(tris, step) {
+  const out = new Map(), put = p => out.set(`${p.x.toFixed(3)},${p.y.toFixed(3)},${p.z.toFixed(3)}`, p);
+  for (const { a, b, c } of tris) {
+    const n = Math.max(1, Math.ceil(Math.max(a.distanceTo(b), b.distanceTo(c), c.distanceTo(a)) / step));
+    for (let i = 0; i <= n; i++) for (let j = 0; j <= n - i; j++) put(a.clone().multiplyScalar(1 - (i + j) / n).addScaledVector(b, i / n).addScaledVector(c, j / n));
+  }
+  return [...out.values()];
+}
+/** The least distance from any point to the triangles; a point inside a convex `solid` counts as minus its depth. */
+function gapTo(points, tris, solid = []) {
+  const q = new THREE.Vector3(), planes = tris.map(T => T.getPlane(new THREE.Plane()));
+  const inside = solid.map(ts => ts.map(T => T.getPlane(new THREE.Plane())));
+  let best = Infinity;
+  for (const p of points) {
+    const deep = inside.some(ps => ps.every(P => P.distanceToPoint(p) < -1e-6));
+    if (deep) { best = Math.min(best, Math.max(...inside.map(ps => Math.max(...ps.map(P => P.distanceToPoint(p)))).filter(d => d < 0))); continue }
+    if (best < 0) continue;
+    // A triangle is never nearer than its plane, so most are skipped without the full test.
+    tris.forEach((T, i) => { if (Math.abs(planes[i].distanceToPoint(p)) < best) { T.closestPointToPoint(p, q); best = Math.min(best, p.distanceTo(q)) } });
+  }
+  return best;
+}
+const SAMPLE = 0.05;
+/** The chimney's stack and cap at every place a preset puts it, so one sweep answers for all sixteen. */
+function chimneyTriangles(head, into) {
+  const Hs = DEFAULT.house, rh = Hs.width * Hs.roofPitch, ow = Hs.width / 2 + Hs.roofOverhang;
+  return [...new Set(PRESETS.map(p => p.chimneyX))].flatMap(k => {
+    const x = k * Hs.width, y = Hs.height + rh * (1 - Math.abs(x) / ow) + Hs.chimneyHeight, z = -Hs.depth * 0.12;
+    return [new THREE.BoxGeometry(0.11, Hs.chimneyHeight + 0.1, 0.11).translate(x, y - Hs.chimneyHeight / 2 - 0.04, z), new THREE.BoxGeometry(0.14, 0.035, 0.14).translate(x, y + 0.01, z)]
+      .map(geo => { const m = new THREE.Mesh(geo); m.matrixWorld = head.matrixWorld; const t = triangles(m, into); geo.dispose(); return t });
+  });
+}
+function measure(f) {
+  const kind = held(f);
+  f.obj.updateMatrixWorld(true);
+  const I = new THREE.Matrix4(), u = f.obj.userData, meshes = o => { const l = []; o.traverse(m => { if (m.isMesh && m.geometry !== puffGeo && m.parent?.visible !== false) l.push(m) }); return l };
+  const chimneys = chimneyTriangles(u.head, I), head = meshes(u.head).map(m => triangles(m, I)), headTris = [...head, ...chimneys].flat(), house = [...head.slice(0, 2), ...chimneys]; // the bevelled house, its gable and the chimneys, all convex
+  const item = kind === "flag" ? flagTriangles(f, I) : meshes(f.item).map(m => triangles(m, I)), itemTris = item.flat(), cube = kind === "card" ? [item[0]] : kind === "flag" ? item : []; // the convex pieces
+  const centre = f.item.getWorldPosition(new THREE.Vector3()), radius = 0.41 * f.item.scale.x;
+  const itemPts = samples(itemTris, SAMPLE);
+  // A ball is measured as a sphere from its centre, everything else surface to surface, both ways.
+  const toItem = pts => kind === "ball" ? Math.min(...pts.map(p => p.distanceTo(centre))) - radius : gapTo(pts, itemTris, cube);
+  const headGap = kind === "ball" ? gapTo([centre], headTris, house) - radius : Math.min(gapTo(itemPts, headTris, house), toItem(samples(headTris, SAMPLE)));
+  const hands = (HOLD[kind].hands === 2 ? [0, 1] : [0]).map(i => u.arms[i].children[1]);
+  const mitten = m => { const c = m.getWorldPosition(new THREE.Vector3()); return (kind === "ball" ? c.distanceTo(centre) - radius : gapTo([c], itemTris, cube)) - 0.08 };
+  return {
+    head: headGap,
+    mittenToHead: Math.min(...hands.map(m => gapTo(samples(triangles(m, I), SAMPLE), headTris, house))),
+    mittenToItem: Math.max(...hands.map(mitten)),
+    legs: Math.min(...u.legs.flatMap(meshes).map(m => toItem(samples(triangles(m, I), SAMPLE)))),
+    body: Math.min(...meshes(u.torso).map(m => toItem(samples(triangles(m, I), SAMPLE)))),
+    ground: kind === "ball" ? centre.y - radius : Math.min(...itemPts.map(p => p.y)),
+    at: centre.toArray(),
+  };
+}
+
 /* ---------- smoke ---------- */
 const smokeMat = new THREE.MeshToonMaterial({ color: 0xf4f1ea, transparent: true, opacity: 0.85 });
 smokeMat.userData.outlineParameters = { visible: false };
@@ -393,10 +571,11 @@ function rebuild() {
     const chosen = variants.filter(v => compareIds.has(v.id)).slice(0, 3);
     const list = [{ sp: spec, label: "current" }, ...chosen.map(v => ({ sp: v.spec, label: v.name }))];
     entries = list.map((e, i) => ({ ...e, x: (i - (list.length - 1) / 2) * 1.6, z: 0 }));
-  } else entries = [{ sp: spec, x: 0, z: 0 }];
+  } else if (view === "holds") entries = Object.keys(HOLD).map((k, i) => ({ sp: spec, hold: k, x: (i - 1.5) * 1.6, z: 0 }));
+  else entries = [{ sp: spec, x: 0, z: 0 }];
   for (const e of entries) {
     const sp = normalize(e.sp); const obj = buildCharacter(sp, e.colour); obj.position.set(e.x, 0, e.z); scene.add(obj);
-    figures.push({ obj, sp, puffs: [], phase: Math.random() * 6, act: null, actT: 0, side: 1, next: 1 + Math.random() * 3, blinkIn: 0.5 + Math.random() * 3, blinkT: -1 });
+    figures.push({ obj, sp, hold: e.hold, puffs: [], phase: Math.random() * 6, act: null, actT: 0, side: 1, next: 1 + Math.random() * 3, blinkIn: 0.5 + Math.random() * 3, blinkT: -1 });
   }
   syncControls(); placeCamera(false); countTris();
 }
@@ -406,10 +585,10 @@ function countTris() {
   chip.className = "chip " + (t <= 5000 ? "ok" : "warn");
 }
 
-const CAMS = { close: [1.1, 3.2], game: [3.2, 8], far: [8, 18] };
+const CAMS = { close: [1.1, 3.2], game: [3.2, 8], far: [8, 18], behind: [2.1, -4.4] };
 function placeCamera(force = true) {
   const [h, d] = CAMS[cam];
-  const spread = LINEUP.has(view) ? 2.4 : view === "compare" ? 1.5 : 1;
+  const spread = LINEUP.has(view) ? 2.4 : view === "compare" ? 1.5 : view === "holds" ? 2.2 : 1;
   const dist = d * spread, z0 = LINEUP.has(view) ? -0.8 : 0;
   if (force || !placeCamera.done) { camera.position.set(dist * 0.18, h * spread, dist + z0); placeCamera.done = true }
   controls.target.set(0, LINEUP.has(view) ? 0.6 : 0.72, LINEUP.has(view) ? -0.8 : 0); controls.update();
@@ -439,9 +618,16 @@ function playAct(name) {
 }
 
 function animate() {
-  const dt = Math.min(clock.getDelta(), 0.05); const t = clock.elapsedTime;
+  draw(Math.min(clock.getDelta(), 0.05));
+  controls.update();
+  effect.enabled = figures.some(f => f.sp.look.outline);
+  if (figures[0]?.sp.look.outline) effect.render(scene, camera); else renderer.render(scene, camera);
+  requestAnimationFrame(animate);
+}
+function draw(dt) {
+  const t = frozen ?? clock.elapsedTime;
   for (const f of figures) {
-    const u = f.obj.userData, M = f.sp.motion, tt = t + f.phase;
+    const u = f.obj.userData, M = f.sp.motion, tt = frozen ?? t + f.phase;
     let rx = 0, ry = 0, rz = 0, px = 0, py = 0, sq = 1, hx = 0, hy = 0, hz = 0, hLift = 0;
     let breath = 0, lid = 0, glow = 0, spreadMul = 1, bubbleP = -1;
     const armX = [0, 0], armZ = [0, 0], legX = [0, 0];
@@ -452,7 +638,7 @@ function animate() {
       px = ws * 0.012; rz = ws * 0.025; hz = -ws * 0.035; hLift = breath * M.bob * 0.12;
       armZ[0] = -breath * 0.03; armZ[1] = breath * 0.03;
 
-      if (!f.act) { f.next -= dt; if (f.next <= 0 && M.acts) startAct(f, pickAct()) }
+      if (!f.act) { f.next -= dt; if (f.next <= 0 && M.acts && !HOLD[held(f)]) startAct(f, pickAct()) }
       if (f.act) {
         f.actT += dt; const p = f.actT / ACTS[f.act], s = f.side;
         if (p >= 1) { f.act = null; f.next = M.actGap * (0.6 + Math.random() * 0.8) }
@@ -498,7 +684,7 @@ function animate() {
       legX[0] = legX[1] = 0.6 * air; armZ[0] = -0.6 * air; armZ[1] = 0.6 * air; hx = -0.12 * air;
     }
 
-    if (!reduced && M.blink) {
+    if (!reduced && M.blink && frozen === null) {
       f.blinkIn -= dt;
       if (f.blinkIn <= 0) { f.blinkT = 0; f.blinkIn = Math.random() < 0.22 ? 0.28 : 2.2 + Math.random() * 3.2 }
       if (f.blinkT >= 0) { f.blinkT += dt; const q = f.blinkT / 0.17; if (q >= 1) f.blinkT = -1; else lid = Math.max(lid, Math.sin(q * Math.PI)) }
@@ -509,6 +695,7 @@ function animate() {
     u.head.position.y = u.headY + hLift; u.head.rotation.set(hx, hy, hz);
     u.arms.forEach((a, i) => { a.rotation.x = armX[i]; a.rotation.z = a.userData.rest * spreadMul + armZ[i] });
     u.legs.forEach((l, i) => { l.rotation.x = legX[i] });
+    applyHold(f);
     for (const l of u.lids) { l.scale.y = Math.max(0.001, lid); l.visible = lid > 0.02 }
     u.glass.emissiveIntensity = u.glow + glow;
     for (const bb of u.bubbles.children) {
@@ -517,17 +704,13 @@ function animate() {
       bb.scale.setScalar(Math.max(0.0001, sc * d.r)); bb.position.y = d.y0 + Math.sin(t * 2 + d.r) * 0.01 * sc;
     }
 
-    if (f.sp.motion.chimneySmoke && u.chimneyTop && !reduced && !LINEUP.has(view)) {
+    if (f.sp.motion.chimneySmoke && u.chimneyTop && !reduced && frozen === null && !LINEUP.has(view)) {
       f.acc = (f.acc || 0) + dt;
       if (f.acc > 0.35) { f.acc = 0; const p = new THREE.Mesh(puffGeo, smokeMat); p.position.copy(u.chimneyTop); u.head.add(p); f.puffs.push({ p, age: 0 }) }
       for (const pf of f.puffs) { pf.age += dt; pf.p.position.y += dt * 0.25; pf.p.position.x += dt * 0.06; pf.p.scale.setScalar(1 + pf.age * 1.6) }
       f.puffs = f.puffs.filter(pf => { if (pf.age > 1.6) { u.head.remove(pf.p); return false } return true });
     }
   }
-  controls.update();
-  effect.enabled = figures.some(f => f.sp.look.outline);
-  if (figures[0]?.sp.look.outline) effect.render(scene, camera); else renderer.render(scene, camera);
-  requestAnimationFrame(animate);
 }
 
 /* ---------- hud buttons ---------- */
@@ -537,9 +720,27 @@ function bindSeg(attr, apply) {
     apply(b.dataset[attr]);
   }));
 }
-bindSeg("view", v => { view = v; if (v === "compare" && !compareIds.size) toast("Tick variants below to compare them with the current one"); rebuild(); placeCamera(true) });
+bindSeg("view", v => { view = v; if (v === "compare" && !compareIds.size) toast("Tick variants below to compare them with the current one"); rebuild(); placeCamera(true); showClearance() });
 bindSeg("cam", c => { cam = c; placeCamera(true) });
-bindSeg("anim", a => { anim = a });
+bindSeg("anim", a => { anim = a; showClearance() });
+bindSeg("hold", h => { hold = h; figures.forEach(f => { f.act = null }); showClearance() });
+
+/** The worst of every measure over one whole loop of a motion, for the solo figure. */
+const LOOP = { idle: 2 * Math.PI / 0.15, walk: 2 * Math.PI / 7, run: 2 * Math.PI / 12, jump: 1.4 };
+function sweep(name, steps) {
+  const was = { anim, frozen }, f = figures[0]; anim = name; f.act = null;
+  const all = [];
+  for (let i = 0; i < steps; i++) { frozen = (i / steps) * LOOP[name]; draw(0); all.push({ t: frozen, ...measure(f) }) }
+  ({ anim, frozen } = was); draw(0);
+  const least = k => all.reduce((a, b) => (b[k] < a[k] ? b : a));
+  return { head: least("head").head, worstAt: least("head").t, mittenToHead: least("mittenToHead").mittenToHead, legs: least("legs").legs, body: least("body").body, ground: least("ground").ground, mittenToItem: Math.max(...all.map(a => a.mittenToItem)), at: all[0].at,
+    drift: Math.max(...all.map(a => Math.hypot(...a.at.map((v, i) => v - all[0].at[i])))) };
+}
+function showClearance() {
+  const chip = $("clear"); chip.hidden = hold === "none";
+  if (chip.hidden || view !== "solo") { chip.hidden = true; return }
+  const d = sweep(anim, 24); chip.textContent = `${Math.round(d.head * 1000)} mm from the head at the closest`; chip.className = "chip " + (d.head > 0 ? "ok" : "warn");
+}
 
 /* ---------- variants ---------- */
 function renderVariants() {
@@ -596,7 +797,14 @@ buildControls(); spec = presetSpec(0);
   row.querySelectorAll("[data-act]").forEach(b => b.addEventListener("click", () => playAct(b.dataset.act)));
   $("f-motion").appendChild(row);
 }
-resize(); rebuild(); placeCamera(true); animate();
+resize(); rebuild(); placeCamera(true); animate(); showClearance();
+// render-holds.mjs drives the page through this.
+window.__lab = {
+  hold: HOLD,
+  show(o) { ({ hold = hold, anim = anim, frozen = frozen, own = false } = o); if (o.view) { view = o.view; rebuild() } figures.forEach(f => { f.act = null; f.next = Infinity }) },
+  look(eye, target) { camera.position.set(...eye); controls.target.set(...target); controls.update() },
+  sweep,
+};
 (async () => {
   try { db = await window.claude?.use?.("db") } catch { db = null }
   if (!db) { lsLoad(); renderVariants(); $("store").textContent = "Variants are kept in this browser only."; return }

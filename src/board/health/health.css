@@ -1,0 +1,145 @@
+/* The health check (T83), on the board under the campfire and in setup. */
+
+.health {
+  border-top-style: dashed;
+}
+
+.health-note {
+  margin: 0 0 10px;
+  text-wrap: balance;
+}
+
+.health-list {
+  counter-reset: statement;
+  display: grid;
+  gap: 8px;
+  max-width: 720px;
+  margin: 0 auto 10px;
+  padding: 0;
+  list-style: none;
+  text-align: left;
+}
+
+.health-list li {
+  counter-increment: statement;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 14px;
+}
+
+.health-list li > :first-child {
+  flex: 1 1 220px;
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.health-list li > :first-child::before {
+  content: counter(statement) '. ';
+}
+
+.health-result {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px 28px;
+}
+
+.health-result .health-list {
+  flex: 1 1 320px;
+  margin: 0;
+}
+
+.radar {
+  flex: 0 1 280px;
+  width: 280px;
+  min-width: 0;
+}
+
+.radar text {
+  fill: var(--ink);
+  font: 600 14px var(--display);
+  text-anchor: middle;
+  dominant-baseline: central;
+}
+
+.radar-ring {
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1px;
+  stroke-opacity: 0.45;
+}
+
+.radar-now path {
+  fill: none;
+  stroke: var(--ask);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+
+.radar-now path[data-whole='true'] {
+  fill: var(--ask);
+  fill-opacity: 0.18;
+}
+
+.radar-now circle {
+  fill: var(--ask);
+}
+
+.radar-last path {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 2px;
+  stroke-dasharray: 5 4;
+}
+
+.radar-last circle {
+  fill: var(--paper);
+  stroke: var(--ink);
+  stroke-width: 2px;
+}
+
+.health-setup,
+.health-history {
+  display: grid;
+  gap: 8px;
+}
+
+.health-setup .btn[aria-pressed='true'] {
+  background: var(--sun);
+}
+
+.health-rows,
+.health-fixed {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.health-fixed {
+  padding-left: 22px;
+  list-style: decimal;
+  font-size: 14px;
+}
+
+.health-rows li {
+  flex-wrap: nowrap;
+}
+
+.health-history .health-list {
+  gap: 6px;
+  font-size: 13.5px;
+}
+
+.health-history .health-list li > :last-child {
+  display: grid;
+}
+
+.health-history .radar {
+  flex-basis: 220px;
+}

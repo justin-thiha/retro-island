@@ -37,7 +37,9 @@ Verify.
       node .claude/skills/verify/scripts/verify.mjs reflections
       node .claude/skills/verify/scripts/verify.mjs two-players
 
-  plus `--gpu` runs of the same.
+      node .claude/skills/verify/scripts/verify.mjs follow
+
+  plus `--gpu` runs of the same. In `follow`, C stands in for Board only by loading the app with its `Canvas` stubbed out (T86 merged first): load C with `?quality=board` instead and drop the stub.
 
 Traps.
 

@@ -2,7 +2,8 @@
 // draw it formatted. Pure, no DOM or three.js. Anything outside these constructs reads as a
 // paragraph, the way a Markdown viewer shows text it does not recognise.
 //
-//   # / ## / ### headings      - bullets       1. numbered items
+//   # / ## / ### headings      - bullets       1. numbered items, each with at most one
+//                                              bullet of its own, indented under its text
 //   paragraphs (lines joined)   **bold**        | table | rows | after a | --- | separator
 //   \| inside a table cell is a literal pipe.
 
@@ -13,10 +14,17 @@ export interface Span {
 
 export type Inline = readonly Span[];
 
+export interface ListItem {
+  readonly marker: string;
+  readonly text: Inline;
+  /** The bullet nested under it: a topic's note. */
+  readonly under?: Inline;
+}
+
 export type Block =
   | { readonly kind: 'heading'; readonly level: 1 | 2 | 3; readonly text: Inline }
   | { readonly kind: 'paragraph'; readonly text: Inline }
-  | { readonly kind: 'list'; readonly ordered: boolean; readonly items: readonly { readonly marker: string; readonly text: Inline }[] }
+  | { readonly kind: 'list'; readonly ordered: boolean; readonly items: readonly ListItem[] }
   | { readonly kind: 'table'; readonly header: readonly Inline[]; readonly rows: readonly (readonly Inline[])[] };
 
 /** `**bold**` runs; an unpaired `**` stays literal. Adjacent spans never share a weight. */
@@ -63,6 +71,7 @@ const isSeparator = (line: string | undefined) => isRow(line) && cells(line).eve
 const HEADING = /^(#{1,3}) (.*)$/;
 const BULLET = /^- (.*)$/;
 const NUMBERED = /^(\d+)\. (.*)$/;
+const NESTED = /^ {3,}- (.*)$/;
 
 export function parseNotes(markdown: string): Block[] {
   const lines = markdown.split('\n');
@@ -91,9 +100,12 @@ export function parseNotes(markdown: string): Block[] {
     const ordered = NUMBERED.test(line);
     if (ordered || BULLET.test(line)) {
       const pattern = ordered ? NUMBERED : BULLET;
-      const items: { marker: string; text: Inline }[] = [];
+      const items: ListItem[] = [];
       for (let m = pattern.exec(lines[i] ?? ''); m; m = pattern.exec(lines[++i] ?? '')) {
-        items.push(ordered ? { marker: `${m[1]}.`, text: parseInline(m[2]!) } : { marker: '•', text: parseInline(m[1]!) });
+        const item = ordered ? { marker: `${m[1]}.`, text: parseInline(m[2]!) } : { marker: '•', text: parseInline(m[1]!) };
+        const nested = ordered ? NESTED.exec(lines[i + 1] ?? '') : null;
+        if (nested) i++;
+        items.push(nested ? { ...item, under: parseInline(nested[1]!) } : item);
       }
       blocks.push({ kind: 'list', ordered, items });
       continue;

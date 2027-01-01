@@ -1,9 +1,8 @@
-import { useMemo } from 'react';
 import { BoxGeometry, BufferAttribute, BufferGeometry, Color, Matrix4 } from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import look from '../../../art/island/look.json';
 import { PALETTE, type PaletteRole } from '../look/palette';
-import { toonMaterial } from '../look/toon';
+import type { Prop } from '../look/scenery';
 import type { Shed } from './island';
 
 const S = look.shed;
@@ -69,17 +68,5 @@ function shedGeometry(shed: Shed): BufferGeometry {
   return g;
 }
 
-/** The shed from look.json: one vertex-coloured draw, inked and shadowed like any prop. */
-export function ShedMesh({ shed }: { shed: Shed }) {
-  const geometry = useMemo(() => shedGeometry(shed), [shed]);
-  return (
-    <mesh
-      name="shed"
-      geometry={geometry}
-      position={[shed.x, shed.floor, shed.z]}
-      material={toonMaterial('white', { vertexColors: true })}
-      castShadow
-      receiveShadow
-    />
-  );
-}
+/** The shed from look.json. */
+export const shedProp = (shed: Shed): Prop => ({ shape: shedGeometry(shed), at: [new Matrix4().makeTranslation(shed.x, shed.floor, shed.z)] });

@@ -18,12 +18,12 @@ export function ConsoleHost({ roomId }: { roomId: RoomId }) {
 
 function Hosting({ roomId }: { roomId: RoomId }) {
   const view = useRetro((s) => s.view);
-  const grabbing = useRetro((s) => s.grabbing);
+  const extras = useRetro((s) => s.extras);
   const dispatch = useRetro((s) => s.dispatch);
   const gather = useRetro((s) => s.gather);
-  const setGrabbing = useRetro((s) => s.setGrabbing);
-  const latest = useRef({ view, grabbing, dispatch, gather, setGrabbing });
-  latest.current = { view, grabbing, dispatch, gather, setGrabbing };
+  const setExtras = useRetro((s) => s.setExtras);
+  const latest = useRef({ view, extras, dispatch, gather, setExtras });
+  latest.current = { view, extras, dispatch, gather, setExtras };
   const host = useRef<Host | null>(null);
 
   useEffect(() => {
@@ -41,15 +41,18 @@ function Hosting({ roomId }: { roomId: RoomId }) {
           return s.dispatch(r.event);
         case 'gather':
           return s.gather();
-        case 'grabbing':
-          s.setGrabbing(r.on);
+        case 'extras':
+          s.setExtras(r.extras);
           return null;
         case 'setup':
           useClientStore.getState().setSetupOpen(true);
           return null;
+        default:
+          // A console tab on an older build can ask for something this island no longer does.
+          return { code: 'malformed' };
       }
     };
-    const h = hostConsole(roomId, { view: () => latest.current.view, grabbing: () => latest.current.grabbing, perform }, locks, lend);
+    const h = hostConsole(roomId, { view: () => latest.current.view, extras: () => latest.current.extras, perform }, locks, lend);
     host.current = h;
     lend(false);
     const bye = () => h.close();
@@ -62,6 +65,6 @@ function Hosting({ roomId }: { roomId: RoomId }) {
     };
   }, [roomId]);
 
-  useEffect(() => host.current?.publish(), [view, grabbing]);
+  useEffect(() => host.current?.publish(), [view, extras]);
   return null;
 }

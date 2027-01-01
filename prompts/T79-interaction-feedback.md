@@ -21,7 +21,8 @@ export function motions(prev: PlayerView | null, next: PlayerView): readonly Mot
 - Sources: `land` from new face-down blocks (`gatherBlocks` in `layout.ts`); `flip` from a block that became a revealed card; `settle` from pebbles; `grow` from towers; `unfurl` from flags; `topple` and `carry` from `previous/mark` statuses (look.json: "a knocked-down post means done"; carried posts go uphill); `catch` from a mood log.
 - The reveal follows `motion.json`: flip order by column, and within a column the order the server sent the batch in (already shuffled, with fresh IDs, by D5), one fixed gap shrunk evenly to fit `maxTotalMs`, the tuned flip ease, lift and landing wobble. `delayMs` carries the stagger.
 - Impacts: `settle`, `unfurl` and `topple` end with `fx.json`'s landing impact (ring, dust or sparks) from T94's pool. Throwables (T70) and thrown players (T41) reuse it if they exist when this lands; otherwise they pick it up. A thrown player's landing freezes the body for 60 to 100 ms. No camera shake (D22).
-- Each motion lasts under 600 ms; a reveal batch stays within `maxTotalMs`. `prev` null (join, reconnect) gives no motions.
+- The pebbles that fall when voting closes are T71's (`fx.json`, `tallyCover.pebbles`), and the 600 ms limit does not cover them. This ticket's `settle` is a pebble dropped while voting is open, and it adds `impactPebble` to both.
+- Each other motion lasts under 600 ms; a reveal batch stays within `maxTotalMs`. `prev` null (join, reconnect) gives no motions.
 - The board shows the same moment as a light highlight on the matching row, one CSS class for 600 ms.
 - Gates: T94's helper. Low runs only `MEANINGFUL`, with no particles; reduced motion shows the highlight only.
 

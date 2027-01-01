@@ -140,7 +140,13 @@ describe('a non-facilitator', () => {
       { type: 'topic/start', theme },
       { type: 'topic/extend', ms: 60_000 },
       { type: 'topic/end' },
+      { type: 'topic/note', theme, text: 'x' },
       { type: 'next/set', player: ids.c },
+      { type: 'confidence/close' },
+      { type: 'rating/close' },
+      { type: 'nudge/dismiss' },
+      { type: 'health/set', statements: [] },
+      { type: 'health/close' },
       { type: 'next/spin' },
       { type: 'retro/finish', header: '' },
       { type: 'facilitator/handover', to: ids.b },
@@ -148,6 +154,7 @@ describe('a non-facilitator', () => {
       { type: 'authors/reveal' },
       { type: 'agenda/set', minutes: { context: 9, review: 5, gather: 10, cluster: 10, vote: 20, actions: 10 } },
       { type: 'rules/set', rules: { pebbles: 4, maxOnOneTheme: 2, topics: 3, topicMinutes: 6 } },
+      { type: 'format/set', format: 'starfish' },
     ];
   };
 

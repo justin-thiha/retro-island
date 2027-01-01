@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'vitest';
-import { formatNotes, notesDate } from './notes';
+import { finishedNotes, formatNotes, notesDate, printedNotes } from './notes';
 import { project } from './project';
-import { A, B, C, EVERYONE, F, add, as, goTo, play, room, testCtx } from './testkit';
-import type { RetroState } from './types';
+import { A, B, C, EVERYONE, F, add, as, goTo, play, room, testCtx, ownedBy, dueOn } from './testkit';
+import type { EventOf, RetroState, ThemeId } from './types';
 
 /** A whole retro, finished: every section of the notes has something in it. */
 function finished(): RetroState {
@@ -69,6 +69,7 @@ function finished(): RetroState {
     [as(C), { type: 'vote/cast', theme: team! }],
     [as(F), { type: 'voting/close' }],
     [as(F), { type: 'topic/start', theme: release! }],
+    [as(F), { type: 'topic/note', theme: release!, text: 'Split the job\nand time each half' }],
     [as(F), { type: 'topic/end' }],
   );
   s = play(goTo(s, ctx, 'actions'), ctx, [as(A), { type: 'action/draft', outcome: 'Cut deploys | to ten\nminutes' }]);
@@ -79,13 +80,20 @@ function finished(): RetroState {
   s = play(
     s,
     ctx,
-    [as(B), { type: 'action/edit', id: carried, patch: { owner: A } }],
+    [as(B), { type: 'action/edit', id: carried, patch: { owner: ownedBy(A) } }],
     [as(B), { type: 'action/plant', id: carried }],
-    [as(B), { type: 'action/edit', id: rescoped, patch: { owner: B } }],
+    [as(B), { type: 'action/edit', id: rescoped, patch: { owner: ownedBy(B) } }],
     [as(B), { type: 'action/plant', id: rescoped, progress: 'in progress' }],
-    [as(A), { type: 'action/edit', id: fresh, patch: { owner: C, due: '2026-10-28', link: 'https://example.com/a|b' } }],
+    [as(A), { type: 'action/edit', id: fresh, patch: { owner: ownedBy(C), due: dueOn('2026-10-28'), link: 'https://example.com/a|b' } }],
     [as(A), { type: 'action/plant', id: fresh }],
     [as(F), { type: 'next/set', player: B }],
+    [as(A), { type: 'confidence/vote', action: fresh, score: 4 }],
+    [as(B), { type: 'confidence/vote', action: fresh, score: 5 }],
+    [as(C), { type: 'confidence/vote', action: fresh, score: 4 }],
+    [as(A), { type: 'confidence/vote', action: carried, score: 1 }],
+    [as(A), { type: 'rating/give', score: 3 }],
+    [as(B), { type: 'rating/give', score: 5 }],
+    [as(C), { type: 'rating/give', score: 4 }],
   );
   return play(s, ctx, [as(F), { type: 'retro/finish', header: 'Team page' }]);
 }
@@ -135,11 +143,12 @@ describe('formatNotes', () => {
         '',
         '### Ungrouped',
         '',
-        '- Question: Who owns the alerts?',
+        '- Questions: Who owns the alerts?',
         '',
         '## Discussed',
         '',
         '1. Release flow',
+        '   - Note: Split the job and time each half',
         '',
         '## Actions',
         '',
@@ -149,12 +158,110 @@ describe('formatNotes', () => {
         '| Quarantine the flaky test | Ben | 2026-10-21 | - | in progress |',
         '| Cut deploys \\| to ten minutes | Cyd | 2026-10-28 | https://example.com/a\\|b | not started |',
         '',
+        '## How sure we are it happens',
+        '',
+        '- Trial pairing: too few answers',
+        '- Quarantine the flaky test: too few answers',
+        '- Cut deploys | to ten minutes: 4.3 of 5 (3 answers)',
+        '',
+        '## Worth the time',
+        '',
+        '4.0 of 5 (3 answers)',
+        '',
         '## Next facilitator',
         '',
         'Ben',
         '',
+        'Carry forward:',
+        '',
+        'Tidy the backlog | the team | next retro | action | retros waited: 1',
+        '',
+        'Trial pairing | Ana | 2026-10-03 | action | retros waited: 1',
+        '',
+        'Quarantine the flaky test | Ben | 2026-10-21 | action | retros waited: 1',
+        '',
+        'Cut deploys \\| to ten minutes | Cyd | 2026-10-28 | action | retros waited: 0',
+        '',
       ].join('\n'),
     );
+  });
+
+  test('a note sits under its topic, on one line that no typed Markdown can break out of', () => {
+    const ctx = testCtx();
+    let s = play(goTo(room(ctx), ctx, 'gather'), ctx, add(A, 'one'), add(B, 'two'), add(C, 'three'));
+    s = play(goTo(s, ctx, 'cluster'), ctx, [as(F), { type: 'cards/reveal', force: false }]);
+    for (let i = 1; i <= 10; i++) s = { ...s, themes: [...s.themes, { id: `t${i}` as ThemeId, name: `Theme ${i}` }] };
+    s = play(goTo(s, ctx, 'vote'), ctx, [as(F), { type: 'voting/close' }]);
+    for (const [i, t] of s.themes.entries()) {
+      s = play(s, ctx, [as(F), { type: 'topic/start', theme: t.id }], ...(i === 0 || i === 9 ? [[as(F), { type: 'topic/note', theme: t.id, text: '# Big\n\n- a\n1. b\n| c |' }] as const] : []));
+    }
+    const lines = formatNotes(project(s, F), '', '2026-10-07').split('\n');
+    const from = lines.indexOf('## Discussed') + 2;
+    expect(lines.slice(from, from + 3)).toEqual(['1. Theme 1', '   - Note: # Big - a 1. b | c |', '2. Theme 2']);
+    // Under "10." a nested bullet needs a fourth space.
+    expect(lines.slice(from + 10, from + 13)).toEqual(['10. Theme 10', '    - Note: # Big - a 1. b | c |', '']);
+  });
+
+  test('the action table prints the team, an outside name, next retro, and a dash for none', () => {
+    const ctx = testCtx();
+    const plant = { type: 'action/draft', outcome: 'x', plant: true } as const;
+    const s = play(goTo(room(ctx), ctx, 'actions'), ctx, [as(A), plant], [as(A), { ...plant, owner: { kind: 'outside', name: 'Sam' }, due: { kind: 'none' } }], [as(A), { ...plant, owner: { kind: 'none' } }]);
+    const rows = formatNotes(project(s, F), '', '2026-10-07').split('\n').filter((l) => l.startsWith('| x |'));
+    expect(rows).toEqual(['| x | the team | next retro | - | not started |', '| x | Sam | - | - | not started |', '| x | - | next retro | - | not started |']);
+  });
+
+  const agreed = (...drafts: readonly Omit<EventOf<'action/draft'>, 'type'>[]) => {
+    const ctx = testCtx();
+    return play(goTo(room(ctx), ctx, 'actions'), ctx, ...drafts.map((d) => [as(A), { type: 'action/draft', plant: true, ...d }] as const));
+  };
+  /** The notes between Discussed and what follows the outcomes. */
+  const outcomes = (s: RetroState, before = '## Next facilitator') => {
+    const notes = formatNotes(project(s, F), '', '2026-10-07');
+    return notes.slice(notes.indexOf('No topics discussed.') + 'No topics discussed.'.length, notes.indexOf(before)).trim().split('\n');
+  };
+
+  test('experiments, then actions, then insights, each under its own heading, whatever order they were agreed in', () => {
+    const ctx = testCtx();
+    let s = agreed({ outcome: 'Reviews are the\nbottleneck', kind: 'insight' }, { outcome: 'Fix the build' }, { outcome: 'Trial pairing | daily', kind: 'experiment' }, { outcome: 'Fridays are quiet', kind: 'insight' });
+    s = play(s, ctx, [as(A), { type: 'action/edit', id: s.actions[0]!.id, patch: { link: 'https://example.com/chart' } }], [as(F), { type: 'confidence/close' }]);
+    expect(outcomes(s)).toEqual([
+      '## Experiments',
+      '',
+      '| Outcome | Owner | Due | Link | Status |',
+      '| --- | --- | --- | --- | --- |',
+      '| Trial pairing \\| daily | the team | next retro | - | not started |',
+      '',
+      '## Actions',
+      '',
+      '| Outcome | Owner | Due | Link | Status |',
+      '| --- | --- | --- | --- | --- |',
+      '| Fix the build | the team | next retro | - | not started |',
+      '',
+      '## Insights',
+      '',
+      '- Reviews are the bottleneck (https://example.com/chart)',
+      '- Fridays are quiet',
+      '',
+      '## How sure we are it happens',
+      '',
+      '- Trial pairing | daily: too few answers',
+      '- Fix the build: too few answers',
+    ]);
+  });
+
+  test.each([
+    ['only insights', ['insight', 'insight'], 'No actions or experiments, 2 insights.'],
+    ['one insight', ['insight'], 'No actions or experiments, 1 insight.'],
+    ['an experiment and an insight', ['experiment', 'insight'], 'No actions agreed.'],
+    ['an experiment', ['experiment'], 'No actions agreed.'],
+  ] as const)('with %s, Actions says there are none', (_, kinds, want) => {
+    const lines = outcomes(agreed(...kinds.map((kind) => ({ outcome: 'x', kind }))));
+    expect(lines[lines.indexOf('## Actions') + 2]).toBe(want);
+  });
+
+  test('an insight still in draft says so before Finish', () => {
+    const lines = outcomes(agreed({ outcome: 'Not agreed yet', kind: 'insight', plant: false }, { outcome: 'Agreed', kind: 'insight' }));
+    expect(lines.slice(lines.indexOf('## Insights') + 2)).toEqual(['- Not agreed yet (draft)', '- Agreed']);
   });
 
   test('reads only what every player shares: each view in done gives the same notes', () => {
@@ -191,6 +298,10 @@ describe('formatNotes', () => {
         '',
         'No actions agreed.',
         '',
+        '## Worth the time',
+        '',
+        'too few answers',
+        '',
         '## Next facilitator',
         '',
         'Not chosen.',
@@ -198,6 +309,22 @@ describe('formatNotes', () => {
       ].join('\n'),
     );
   });
+});
+
+test('a draft says so under the title and is otherwise the same notes', () => {
+  const view = project(finished(), F);
+  const lines = formatNotes(view, 'Team page', '2026-10-07', true).split('\n');
+  expect(lines.slice(0, 5)).toEqual(['# Retro notes', '', 'Draft: the retro was not finished when these notes were saved.', '', 'Team page']);
+  expect([...lines.slice(0, 2), ...lines.slice(4)].join('\n')).toBe(formatNotes(view, 'Team page', '2026-10-07'));
+});
+
+test('nothing is printed while the retro is reopened, and the next finish prints again', () => {
+  const s = finished();
+  const reopened = play(s, testCtx(), [as(F), { type: 'phase/back' }]);
+  expect([printedNotes(project(reopened, A)), finishedNotes(project(reopened, A))]).toEqual([null, null]);
+  const again = play(reopened, testCtx(), [as(F), { type: 'retro/finish', header: 'Second page' }]);
+  expect(printedNotes(project(again, A))).toContain('\nSecond page\n');
+  expect(finishedNotes(project(again, A))?.header).toBe('Second page');
 });
 
 describe('notesDate', () => {

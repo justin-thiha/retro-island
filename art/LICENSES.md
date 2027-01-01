@@ -21,6 +21,6 @@ Every model the game loads from `public/models/kit/` comes from the kit below. E
 
 ## Original work
 
-`public/models/house-head.glb` is built from an empty Blender scene by `art/house-head/build.py`. Everything under `art/house-head/` and `art/island/` is original to this project, rendered from its own look-dev pages.
+`public/models/house-head.glb` is built from an empty Blender scene by `art/house-head/build.py`, then compressed with `@gltf-transform/cli meshopt` (both steps are `npm run build:character`). Everything under `art/house-head/` and `art/island/` is original to this project, rendered from its own look-dev pages.
 
 `public/stops/*.webp` are the facilitator console's island thumbnails: `art/facilitator/backdrops/`, this project's own island screenshots, resized to 540 px wide.

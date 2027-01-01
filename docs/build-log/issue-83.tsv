@@ -1,0 +1,9 @@
+ts	phase	decision	why	evidence	result
+2026-12-25T23:20:24Z	issue-83	start	the time gate passed on 22 December; no other blocker	origin/main fea3a2e	started
+2026-12-25T23:44:33Z	issue-83	the live site bundle is from after T67	it holds no grabbing string and does hold throwPlayers, so no freshly loaded tab needs the shims	https://retro-island.vercel.app assets	pass
+2026-12-25T23:44:33Z	issue-83	a stray grabbing field in a stored record loads as the default extras	every record that held it has been rewritten or has expired	server/record.ts, server/record.test.ts	chosen
+2026-12-25T23:44:33Z	issue-83	unit, type, build and contract checks on the branch at origin/main fea3a2e	merge bar item 2	npm run typecheck pass; npm test 93 files 1398 tests pass; npm run build pass; npm run test:contract 22 tests pass	pass
+2026-12-25T23:44:33Z	issue-83	verify grab and throw-players on the local stack	merge bar item 3; the first grab run, on SwiftShader under machine load, failed walking up to the tower before any grab was sent, and the rerun with --gpu passed	verify-evidence/grab/2026-12-25T23-31-01-350Z verify-evidence/throw-players/2026-12-25T23-26-09-856Z	pass
+2026-12-25T23:44:33Z	issue-83	frame privacy: every recorded frame of both runs	D5; no toys frame carries on, no author key, no card holds a player id, no card text before its reveal, no individual mood	frames-a.json, frames-b.json and frames-c.json in the same folders	pass
+2026-12-25T23:44:33Z	issue-83	adversarial review on Claude: interrogate (Opus and Sonnet)	merge bar item 4; no findings. Extras in frames and records read the same on the T67, base and branch builds for all 64 sets	reviews in session	pass
+2026-12-25T23:44:33Z	issue-83	done	merge bar met: the issue's list is removed, checks pass, verify passes, review left no blocker, diff holds only this issue	issue 83	elapsed 25m, interventions 0

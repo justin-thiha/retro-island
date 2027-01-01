@@ -27,7 +27,7 @@ export interface ConsoleAgenda {
 function contextLeft(view: PlayerView, now: number): number {
   if (view.phase !== 'context') return 0;
   const t = view.timer;
-  return t.kind === 'running' ? Math.max(0, t.endsAt - now) : t.kind === 'paused' ? t.remainingMs : t.durationMs;
+  return Math.max(0, t.kind === 'running' ? t.endsAt - now : t.kind === 'paused' ? t.remainingMs : t.durationMs);
 }
 
 /**

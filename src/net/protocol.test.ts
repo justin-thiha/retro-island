@@ -2,8 +2,10 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { initialState } from '../retro/initial';
+import { formatOf } from '../retro/formats';
 import { project } from '../retro/project';
 import { reduce } from '../retro/reduce';
+import type { Action, ActionDue, ActionId, ActionOwner } from '../retro/types';
 import {
   encode,
   encodeEvent,
@@ -20,7 +22,9 @@ import {
   PALETTE_NAMES,
   parseClientMessage,
   parseCreateRequest,
+  parseRoomCheck,
   parseServerMessage,
+  PROTOCOL,
   roomIdOf,
   type ClientMessage,
   type EventId,
@@ -28,7 +32,9 @@ import {
   type PlayerToken,
   type ServerMessage,
 } from './protocol';
-import type { CardId, Initials, PlayerId } from '../retro/types';
+import type { CardId, Initials, PlayerId, ThemeId } from '../retro/types';
+import { DEFAULT_EXTRAS } from '../toys/extras';
+import { REACTIONS } from '../toys/reactions';
 
 const A = 'AAAAAAAAAAAA' as PlayerId;
 const TOKEN = 'Zm9vYmFyYmF6cXV4cXV1dw' as FacToken;
@@ -38,7 +44,8 @@ const PT = 'cGxheWVydG9rZW5wbGF5ZQ' as PlayerToken;
 
 describe('round trips', () => {
   const client: ClientMessage[] = [
-    { type: 'join', token: PT, name: 'Ana', initials: 'AN' as Initials, colour: '#F9E08B' },
+    { type: 'join', protocol: PROTOCOL, token: PT, name: 'Ana', initials: 'AN' as Initials, colour: '#F9E08B' },
+    { type: 'join', protocol: PROTOCOL, token: PT, name: 'Ana', initials: 'AN' as Initials, colour: '#F9E08B', facToken: TOKEN, reconnect: true },
     { type: 'pos', x: 1.25, y: 0.8, z: -3.5, ry: 3.14, moving: true },
     { type: 'claim', id: CID, facToken: TOKEN },
     { type: 'gather', id: CID },
@@ -114,6 +121,7 @@ describe('client parser rejects', () => {
   test('a name is trimmed and stripped of control characters', () => {
     expect(parseClientMessage(JSON.stringify({ type: 'join', token: PT, name: '  A\u0007na\n ', initials: 'AN', colour: '#F9E08B' }))).toEqual({
       type: 'join',
+      protocol: 1,
       token: PT,
       name: 'Ana',
       initials: 'AN',
@@ -121,9 +129,18 @@ describe('client parser rejects', () => {
     });
   });
 
+  test.each([['short', 'abc'], ['129-bit', 'AAAAAAAAAAAAAAAAAAAAAB'], ['non-string', 7], ['null', null]])(
+    'a join with a %s facilitator token is read as a join without one',
+    (_label, facToken) => {
+      const join = { type: 'join', protocol: PROTOCOL, token: PT, name: 'Ana', initials: 'AN', colour: '#F9E08B' };
+      expect(parseClientMessage(JSON.stringify({ ...join, facToken }))).toEqual(join);
+    },
+  );
+
   test('initials are trimmed and uppercased by the reducer parser', () => {
     expect(parseClientMessage(JSON.stringify({ type: 'join', token: PT, name: 'Ana', initials: ' am ', colour: '#F9E08B' }))).toEqual({
       type: 'join',
+      protocol: 1,
       token: PT,
       name: 'Ana',
       initials: 'AM',
@@ -134,6 +151,7 @@ describe('client parser rejects', () => {
   test('unknown fields are not copied through', () => {
     expect(parseClientMessage(JSON.stringify({ type: 'join', token: PT, name: 'Ana', initials: 'AN', colour: '#F9E08B', id: A }))).toEqual({
       type: 'join',
+      protocol: 1,
       token: PT,
       name: 'Ana',
       initials: 'AN',
@@ -157,6 +175,36 @@ describe('server parser rejects', () => {
   ];
   test.each(rejected)('%s', (_label, raw) => {
     expect(parseServerMessage(raw)).toBeNull();
+  });
+});
+
+describe('deploy skew', () => {
+  const joinAt = (protocol: unknown) => JSON.stringify({ type: 'join', protocol, token: PT, name: 'Ana', initials: 'AN', colour: '#F9E08B' });
+  const protocolOf = (raw: string) => {
+    const msg = parseClientMessage(raw);
+    return msg?.type === 'join' ? msg.protocol : null;
+  };
+
+  test('a join with no protocol is protocol 1, every page deployed before it was sent', () => {
+    expect(protocolOf(JSON.stringify({ type: 'join', token: PT, name: 'Ana', initials: 'AN', colour: '#F9E08B' }))).toBe(1);
+  });
+
+  // 0 must parse: it is the only number below the window, and the server refuses it as outdated.
+  test.each([0, 2, 3])('a join at protocol %d parses', (protocol) => {
+    expect(protocolOf(joinAt(protocol))).toBe(protocol);
+  });
+
+  test.each([['a string', 'x'], ['a fraction', 1.5], ['a negative', -1], ['null', null]])('a join whose protocol is %s does not parse', (_label, protocol) => {
+    expect(parseClientMessage(joinAt(protocol))).toBeNull();
+  });
+
+  test('outdated is a final refusal the client reads', () => {
+    expect(parseServerMessage(encode({ type: 'refused', reason: 'outdated' }))).toEqual({ type: 'refused', reason: 'outdated' });
+  });
+
+  test('a refusal reason the client does not know is unrecognised, never dropped', () => {
+    expect(parseServerMessage(JSON.stringify({ type: 'refused', reason: 'from-the-future' }))).toEqual({ type: 'refused', reason: 'unrecognised' });
+    expect(parseServerMessage(JSON.stringify({ type: 'refused' }))).toBeNull();
   });
 });
 
@@ -232,6 +280,14 @@ function sampleView() {
   return project(joined.value, A);
 }
 
+describe('the check before joining', () => {
+  test('reads open and the taken colours, and nothing else as an answer', () => {
+    const taken = [PALETTE[0], PALETTE[2]];
+    expect(parseRoomCheck(JSON.stringify({ open: true, taken }))).toEqual({ open: true, taken });
+    for (const bad of ['Not found', '{}', '{"open":true}', '{"open":"yes","taken":[]}', '{"open":true,"taken":["red"]}']) expect(parseRoomCheck(bad), bad).toBeNull();
+  });
+});
+
 describe('retro messages', () => {
   test('an event round-trips with a decoded body', () => {
     const msg: ClientMessage = { type: 'event', id: EID, event: { type: 'card/add', column: 'well', text: 'Pairing helped' } };
@@ -272,6 +328,7 @@ describe('retro messages', () => {
     { type: 'refused', reason: 'room-closed' },
     { type: 'refused', reason: 'removed' },
     { type: 'refused', reason: 'replaced' },
+    { type: 'refused', reason: 'reclaimed' },
     { type: 'refused', reason: 'colour-taken', free: ['#A8E6C4', '#D7C4A3'] },
     { type: 'ack', id: EID },
     { type: 'reject', id: EID, reason: { code: 'wrong-phase', opensIn: ['gather', 'cluster'] } },
@@ -288,6 +345,127 @@ describe('retro messages', () => {
     expect(parseServerMessage(encode(msg))).toEqual(msg);
   });
 
+  // Until the site is deployed with T88, a site from before it reads these frames and sends the patches below.
+  describe('actions across T88', () => {
+    const owners: ActionOwner[] = [{ kind: 'team' }, { kind: 'player', id: A }, { kind: 'outside', name: 'Sam' }, { kind: 'none' }];
+    const dues: ActionDue[] = [{ kind: 'next-retro' }, { kind: 'date', date: '2026-10-20' }, { kind: 'none' }];
+    const actions = owners.flatMap((owner) =>
+      dues.flatMap((due): Action[] => {
+        const common = { id: 'action-aaaaa' as ActionId, kind: 'action', outcome: 'x', owner, due, link: '', from: null, dueHint: 'next sprint' } as const;
+        return [{ ...common, stage: 'draft' }, { ...common, stage: 'planted', progress: 'in progress' }];
+      }),
+    );
+    const msg: ServerMessage = { type: 'view', version: 1, view: { ...sampleView(), actions } };
+
+    test('every owner and due round-trips, and the frame holds them as text or null', () => {
+      const raw = encode(msg);
+      expect(parseServerMessage(raw)).toEqual(msg);
+      const sent: { owner: unknown; ownerHint: unknown; due: unknown }[] = JSON.parse(raw).view.actions;
+      for (const a of sent) for (const v of [a.owner, a.due]) expect(v === null || typeof v === 'string').toBe(true);
+      const drafts = sent.filter((a) => !('progress' in a));
+      expect(drafts.filter((_, i) => i % 3 === 0).map((a) => [a.owner, a.ownerHint])).toEqual([['suggested', 'the team'], [A, ''], ['suggested', 'Sam'], [null, '']]);
+      expect(drafts.slice(0, 3).map((a) => a.due)).toEqual(['next retro', '2026-10-20', null]);
+    });
+
+    test('each kind round-trips, and a planted insight reads as not started to a page that prints it', () => {
+      const text = { outcome: 'x', link: 'https://example.com', from: null };
+      const insight = { ...text, kind: 'insight', owner: { kind: 'none' }, due: { kind: 'none' }, dueHint: '' } as const;
+      const kinds: Action[] = [
+        { ...text, id: 'action-aaaaa' as ActionId, kind: 'experiment', stage: 'planted', owner: { kind: 'team' }, due: { kind: 'next-retro' }, dueHint: '', progress: 'in progress' },
+        { ...insight, id: 'action-bbbbb' as ActionId, stage: 'planted' },
+        { ...insight, id: 'action-ccccc' as ActionId, stage: 'draft' },
+      ];
+      const sent: ServerMessage = { type: 'view', version: 1, view: { ...sampleView(), actions: kinds } };
+      const raw = encode(sent);
+      expect(parseServerMessage(raw)).toStrictEqual(sent);
+      const [, planted, draft] = JSON.parse(raw).view.actions;
+      expect(planted).toMatchObject({ owner: null, ownerHint: '', due: null, progress: 'not started' });
+      expect(draft).not.toHaveProperty('progress');
+    });
+
+    test('an action from a room server before T90 reads as an action', () => {
+      const [{ kind: _kind, ...old }] = JSON.parse(encode(msg)).view.actions;
+      const read = parseServerMessage(JSON.stringify({ ...msg, view: { ...msg.view, actions: [old] } }));
+      expect(read?.type === 'view' && read.view.actions).toEqual([actions[0]]);
+    });
+
+    test('a frame already in the new shape parses unchanged', () => {
+      expect(parseServerMessage(JSON.stringify(msg))).toEqual(msg);
+    });
+
+    test.each([
+      [{ owner: A }, { owner: { kind: 'player', id: A } }],
+      [{ owner: 'suggested', link: 'x' }, { link: 'x' }],
+      [{ owner: null }, { owner: { kind: 'none' } }],
+      [{ due: 'next retro' }, { due: { kind: 'next-retro' } }],
+      [{ due: null }, { due: { kind: 'none' } }],
+      [{ due: '' }, { due: { kind: 'none' } }],
+      [{ due: '2026-10-20' }, { due: { kind: 'date', date: '2026-10-20' } }],
+      [{ owner: { kind: 'team' }, due: { kind: 'none' } }, { owner: { kind: 'team' }, due: { kind: 'none' } }],
+    ])('the edit patch %j reads as %j', (patch, want) => {
+      const event = { type: 'action/edit', id: 'action-aaaaa' };
+      expect(parseClientMessage(JSON.stringify({ type: 'event', id: EID, event: { ...event, patch } }))).toEqual({ type: 'event', id: EID, event: { ...event, patch: want } });
+    });
+
+    test('an owner that is no player id is malformed in either shape', () => {
+      for (const owner of ['Ben', { kind: 'player', id: 'Ben' }]) {
+        const raw = JSON.stringify({ type: 'event', id: EID, event: { type: 'action/edit', id: 'action-aaaaa', patch: { owner } } });
+        expect(parseClientMessage(raw)).toEqual({ type: 'malformed', id: EID });
+      }
+    });
+  });
+
+  test('a view from a room server before T69 reads as an empty hands queue', () => {
+    const { hands: _hands, ...old } = sampleView();
+    const msg = parseServerMessage(JSON.stringify({ type: 'view', version: 1, view: old }));
+    expect(msg?.type === 'view' && msg.view.hands).toEqual([]);
+  });
+
+  test('a view from a room server before T66 reads as counts of unknown age', () => {
+    const { pendingAt: _at, ...old } = sampleView();
+    const msg = parseServerMessage(JSON.stringify({ type: 'view', version: 1, view: old }));
+    expect(msg?.type === 'view' && msg.view.pendingAt).toBeNull();
+  });
+
+  test('a view from a room server before T85 reads as no topic notes', () => {
+    const { topicNotes: _notes, ...old } = sampleView();
+    const msg = parseServerMessage(JSON.stringify({ type: 'view', version: 1, view: old }));
+    expect(msg?.type === 'view' && msg.view.topicNotes).toEqual({});
+  });
+
+  test('a view from a room server before T82 reads as the classic format, fixed', () => {
+    const { format: _f, formatOpen: _o, ...old } = sampleView();
+    const msg = parseServerMessage(JSON.stringify({ type: 'view', version: 1, view: old }));
+    expect(msg?.type === 'view' && [msg.view.format, msg.view.formatOpen]).toEqual([formatOf('classic'), false]);
+  });
+
+  test('a view from a room server before T83 reads as no health check', () => {
+    const { health: _h, ...old } = sampleView();
+    const msg = parseServerMessage(JSON.stringify({ type: 'view', version: 1, view: old }));
+    expect(msg?.type === 'view' && msg.view.health).toEqual({ kind: 'off' });
+  });
+
+  test('a view from a room server before T84 reads as no wrap-up answers', () => {
+    const { confidence: _c, rating: _r, ...old } = sampleView();
+    const msg = parseServerMessage(JSON.stringify({ type: 'view', version: 1, view: old }));
+    expect(msg?.type === 'view' && [msg.view.confidence, msg.view.rating]).toEqual([
+      { kind: 'open', answered: 0, mine: {} },
+      { kind: 'open', answered: 0, mine: null },
+    ]);
+  });
+
+  test('a signpost from a room server before T91 reads as a new action', () => {
+    const old = { id: 'prev00000001', text: 'Write the runbook', ownerHint: 'Sam', due: '', status: { kind: 'open' } };
+    const msg = parseServerMessage(JSON.stringify({ type: 'view', version: 1, view: { ...sampleView(), previous: [old] } }));
+    expect(msg?.type === 'view' && msg.view.previous).toEqual([{ ...old, kind: 'action', waited: 0 }]);
+  });
+
+  test('a view from a room server before T93 keeps the nudge away, since that server cannot dismiss it', () => {
+    const { nudgeDismissed: _n, ...old } = sampleView();
+    const msg = parseServerMessage(JSON.stringify({ type: 'view', version: 1, view: old }));
+    expect(msg?.type === 'view' && msg.view.nudgeDismissed).toBe(true);
+  });
+
   const rejected: [string, string][] = [
     ['view with version 0', JSON.stringify({ type: 'view', version: 0, view: sampleView() })],
     ['view with a fractional version', JSON.stringify({ type: 'view', version: 1.5, view: sampleView() })],
@@ -296,7 +474,6 @@ describe('retro messages', () => {
     ['reject with an unknown code', JSON.stringify({ type: 'reject', id: EID, reason: { code: 'nope' } })],
     ['reject with a prototype code', JSON.stringify({ type: 'reject', id: EID, reason: { code: 'constructor' } })],
     ['ack with a bad id', JSON.stringify({ type: 'ack', id: 'abc' })],
-    ['refused for an unknown reason', JSON.stringify({ type: 'refused', reason: 'bored' })],
     ['colour-taken without free colours', JSON.stringify({ type: 'refused', reason: 'colour-taken' })],
     ['colour-taken with none free', JSON.stringify({ type: 'refused', reason: 'colour-taken', free: [] })],
     ['colour-taken with an off-palette colour', JSON.stringify({ type: 'refused', reason: 'colour-taken', free: ['red'] })],
@@ -321,9 +498,13 @@ describe('toy messages', () => {
 
   test.each<ClientMessage>([
     { type: 'grab', id: CID, toy },
+    { type: 'grab', id: CID, toy: { kind: 'ball', id: 'ball' } },
+    { type: 'grab', id: CID, toy: { kind: 'plane', id: 'p0' } },
+    { type: 'grab', id: CID, toy: { kind: 'plane', id: 'p15' } },
     { type: 'drop', id: CID },
     { type: 'throw', id: CID, from: v, v },
-    { type: 'grabbing', id: CID, on: false },
+    { type: 'extras', id: CID, extras: { grab: false } },
+    { type: 'extras', id: CID, extras: { emotes: true, raiseHand: false, throwables: true, celebrations: false, grab: true, throwPlayers: true } },
   ])('client $type round-trips under 512 characters', (msg) => {
     const wire = encode(msg);
     expect(wire.length).toBeLessThan(512);
@@ -333,7 +514,7 @@ describe('toy messages', () => {
   test('a toys frame round-trips with rounded numbers', () => {
     const msg: ServerMessage = {
       type: 'toys',
-      on: true,
+      extras: DEFAULT_EXTRAS,
       carried: [
         { at: 'held', toy, holder: A },
         { at: 'thrown', toy: { kind: 'card', id: 'cardBBBBBBBB' as CardId }, from: v, v, land: { x: 4.567, y: 0, z: 1 }, flightMs: 812.4, wet: false, elapsed: 30.6 },
@@ -345,20 +526,39 @@ describe('toy messages', () => {
     });
   });
 
-  test('a toys entry of an unknown kind is skipped, not fatal', () => {
-    const raw = JSON.stringify({ type: 'toys', on: true, carried: [{ at: 'held', toy: { kind: 'pencil', id: 'p' }, holder: A }, { at: 'held', toy, holder: A }] });
-    expect(parseServerMessage(raw)).toEqual({ type: 'toys', on: true, carried: [{ at: 'held', toy, holder: A }] });
+  test('a toys entry of an unknown kind is skipped, while missing or bad extras reject the frame', () => {
+    const raw = JSON.stringify({ type: 'toys', extras: DEFAULT_EXTRAS, carried: [{ at: 'held', toy: { kind: 'pencil', id: 'p' }, holder: A }, { at: 'held', toy, holder: A }] });
+    expect(parseServerMessage(raw)).toEqual({ type: 'toys', extras: DEFAULT_EXTRAS, carried: [{ at: 'held', toy, holder: A }] });
+    expect(parseServerMessage(JSON.stringify({ type: 'toys', on: true, carried: [] }))).toBeNull();
+    expect(parseServerMessage(JSON.stringify({ type: 'toys', extras: { ...DEFAULT_EXTRAS, grab: 'on' }, carried: [] }))).toBeNull();
   });
 
   test('toy fields beyond the known ones are not copied', () => {
     expect(parseClientMessage(JSON.stringify({ type: 'grab', id: CID, toy: { ...toy, author: A }, pad: 1 }))).toEqual({ type: 'grab', id: CID, toy });
+    for (const known of [{ kind: 'ball', id: 'ball' }, { kind: 'plane', id: 'p3' }] as const) {
+      const noisy = { ...known, author: A, text: 'hello', colour: '#ffffff' };
+      expect(parseClientMessage(JSON.stringify({ type: 'grab', id: CID, toy: noisy }))).toEqual({ type: 'grab', id: CID, toy: known });
+      expect(parseServerMessage(JSON.stringify({ type: 'toys', extras: DEFAULT_EXTRAS, carried: [{ at: 'held', toy: noisy, holder: A }] }))).toEqual({
+        type: 'toys',
+        extras: DEFAULT_EXTRAS,
+        carried: [{ at: 'held', toy: known, holder: A }],
+      });
+    }
   });
 
   test.each([
     ['grab of a non-card kind', { type: 'grab', id: CID, toy: { kind: 'pencil', id: CARD } }],
     ['grab with a malformed id', { type: 'grab', id: CID, toy: { kind: 'card', id: '__proto__' } }],
+    ['grab of a plane past the last', { type: 'grab', id: CID, toy: { kind: 'plane', id: 'p16' } }],
+    ['grab of a plane with a padded id', { type: 'grab', id: CID, toy: { kind: 'plane', id: 'p01' } }],
+    ['grab of a plane with a numeric id', { type: 'grab', id: CID, toy: { kind: 'plane', id: 0 } }],
+    ['grab of a second ball', { type: 'grab', id: CID, toy: { kind: 'ball', id: 'ball2' } }],
     ['throw with a huge velocity component', { type: 'throw', id: CID, from: v, v: { x: 1e5, y: 0, z: 0 } }],
-    ['grabbing with a string flag', { type: 'grabbing', id: CID, on: 'off' }],
+    ['the retired grabbing flag', { type: 'grabbing', id: CID, on: true }],
+    ['extras with a string value', { type: 'extras', id: CID, extras: { grab: 'off' } }],
+    ['extras with an unknown key', { type: 'extras', id: CID, extras: { grab: false, eggs: false } }],
+    ['extras with no key', { type: 'extras', id: CID, extras: {} }],
+    ['extras without an id', { type: 'extras', extras: { grab: false } }],
     ['drop without an id', { type: 'drop' }],
   ])('rejects %s', (_label, frame) => {
     expect(parseClientMessage(JSON.stringify(frame))).toBeNull();
@@ -403,9 +603,9 @@ describe('player carry messages (T41)', () => {
 
   test('riders ride the toys frame only when someone rides', () => {
     const riders = [{ rider: B, mount: A }];
-    expect(encode({ type: 'toys', on: true, carried: [] })).not.toContain('riders');
-    expect(parseServerMessage(encode({ type: 'toys', on: true, carried: [], riders }))).toEqual({ type: 'toys', on: true, carried: [], riders });
-    expect(parseServerMessage(JSON.stringify({ type: 'toys', on: true, carried: [], riders: [{ rider: A, mount: A }] }))).toBeNull();
+    expect(encode({ type: 'toys', extras: DEFAULT_EXTRAS, carried: [] })).not.toContain('riders');
+    expect(parseServerMessage(encode({ type: 'toys', extras: DEFAULT_EXTRAS, carried: [], riders }))).toEqual({ type: 'toys', extras: DEFAULT_EXTRAS, carried: [], riders });
+    expect(parseServerMessage(JSON.stringify({ type: 'toys', extras: DEFAULT_EXTRAS, carried: [], riders: [{ rider: A, mount: A }] }))).toBeNull();
   });
 
   test('launch round-trips with a rounded impulse', () => {
@@ -416,5 +616,79 @@ describe('player carry messages (T41)', () => {
     for (const code of ['player-unavailable', 'not-carrying']) {
       expect(parseServerMessage(JSON.stringify({ type: 'reject', id: CID, reason: { code } }))).not.toBeNull();
     }
+  });
+});
+
+describe('reactions (T68)', () => {
+  const THEME = 'themeAAAAAAA' as ThemeId;
+  const CARD = 'cardAAAAAAAA' as CardId;
+  const toys = (reactionCounts?: unknown) => JSON.stringify({ type: 'toys', extras: DEFAULT_EXTRAS, carried: [], reactionCounts });
+  const bare = { type: 'toys', extras: DEFAULT_EXTRAS, carried: [] };
+
+  test.each(REACTIONS.flatMap((reaction) => (['head', 'board'] as const).map((on) => ({ type: 'react', id: CID, reaction, on }) as const)))(
+    '$reaction on the $on round-trips',
+    (msg) => {
+      expect(parseClientMessage(encode(msg))).toEqual(msg);
+    },
+  );
+
+  test.each([
+    ['no id', { type: 'react', reaction: 'clap', on: 'head' }],
+    ['an unknown reaction', { type: 'react', id: CID, reaction: 'boo', on: 'head' }],
+    ['an inherited name', { type: 'react', id: CID, reaction: 'constructor', on: 'head' }],
+    ['no place', { type: 'react', id: CID, reaction: 'clap' }],
+    ['an unknown place', { type: 'react', id: CID, reaction: 'clap', on: 'both' }],
+  ])('a react with %s is dropped', (_label, frame) => {
+    expect(parseClientMessage(JSON.stringify(frame))).toBeNull();
+  });
+
+  test('a react keeps only what it knows: a client cannot name a player or a target', () => {
+    const msg = { type: 'react', id: CID, reaction: 'clap', on: 'board' };
+    expect(parseClientMessage(JSON.stringify({ ...msg, player: A, target: { kind: 'topic', theme: THEME } }))).toEqual(msg);
+  });
+
+  test('a reaction round-trips, and one this page does not know is dropped', () => {
+    const msg = { type: 'reaction', player: A, reaction: 'heart' } as const;
+    expect(parseServerMessage(encode(msg))).toEqual(msg);
+    expect(parseServerMessage(JSON.stringify({ ...msg, reaction: 'boo' }))).toBeNull();
+    expect(parseServerMessage(JSON.stringify({ ...msg, player: 'x' }))).toBeNull();
+  });
+
+  test.each([{ kind: 'topic', theme: THEME }, { kind: 'crystal', card: CARD }] as const)('counts for a $kind ride the toys frame, with or without riders', (target) => {
+    const reactionCounts = { target, counts: { wave: 1, heart: 12 } };
+    for (const riders of [undefined, [{ rider: B, mount: A }]]) {
+      const msg: ServerMessage = { type: 'toys', extras: DEFAULT_EXTRAS, carried: [], ...(riders ? { riders } : {}), reactionCounts };
+      expect(parseServerMessage(encode(msg))).toEqual(msg);
+    }
+    expect(encode({ type: 'toys', extras: DEFAULT_EXTRAS, carried: [] })).not.toContain('reactionCounts');
+  });
+
+  test.each([
+    ['an unknown target', { target: { kind: 'flag', action: CARD }, counts: { clap: 1 } }],
+    ['a bad theme id', { target: { kind: 'topic', theme: '__proto__' }, counts: { clap: 1 } }],
+    ['a bad card id', { target: { kind: 'crystal', card: 7 }, counts: { clap: 1 } }],
+    ['no target', { counts: { clap: 1 } }],
+    ['no counts', { target: { kind: 'topic', theme: THEME } }],
+    ['a string', 'clap'],
+    ['null', null],
+  ])('counts with %s are left out and the rest of the frame stands', (_label, counts) => {
+    expect(parseServerMessage(toys(counts))).toEqual(bare);
+  });
+
+  test('a reaction or number this page cannot read is skipped, and nothing extra is copied', () => {
+    const target = { kind: 'topic', theme: THEME };
+    const counts = { clap: 2, boo: 3, wave: 0, laugh: -1, thinking: 1.5, heart: '4', plusOne: 1e300 };
+    expect(parseServerMessage(toys({ target: { ...target, player: A }, counts, player: A }))).toEqual({ ...bare, reactionCounts: { target, counts: { clap: 2 } } });
+  });
+
+  // What a page from before T68 does with both of its messages, and a room server from before it with react.
+  test('a frame type nobody knows is dropped, and a toys field nobody knows is ignored', () => {
+    expect(parseServerMessage(JSON.stringify({ type: 'from-the-future', player: A }))).toBeNull();
+    expect(parseClientMessage(JSON.stringify({ type: 'from-the-future', id: CID }))).toBeNull();
+    expect(parseServerMessage(JSON.stringify({ ...bare, fromTheFuture: { target: 1 } }))).toEqual(bare);
+  });
+
+  test('too-soon parses as a reason', () => {
+    expect(parseServerMessage(JSON.stringify({ type: 'reject', id: CID, reason: { code: 'too-soon' } }))).not.toBeNull();
   });
 });

@@ -59,14 +59,8 @@ export function agenda(themes: readonly Theme[], count: Readonly<Record<ThemeId,
   return { kind: 'pick', sure, tied, slots: topics - sure.length };
 }
 
-export function slotsTaken(tied: readonly ThemeId[], started: readonly ThemeId[]): number {
-  return new Set(started.filter((t) => tied.includes(t))).size;
-}
-
-export function mayStart(a: Agenda, theme: ThemeId, started: readonly ThemeId[]): boolean {
-  if (a.kind === 'clear') return a.topics.includes(theme);
-  if (a.sure.includes(theme)) return true;
-  if (!a.tied.includes(theme)) return false;
-  if (started.includes(theme)) return true;
-  return slotsTaken(a.tied, started) < a.slots;
+/** The tie places still to fill. Any theme can start, so more tied themes than places may have: never below zero. */
+export function openSlots(a: Agenda, started: readonly ThemeId[]): number {
+  if (a.kind === 'clear') return 0;
+  return Math.max(0, a.slots - a.tied.filter((t) => started.includes(t)).length);
 }

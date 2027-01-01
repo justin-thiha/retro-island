@@ -1,33 +1,40 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
-import { COLUMN_INFO } from '../../board/phases';
+import { useShallow } from 'zustand/react/shallow';
 import { plateInk } from '../../board/plate';
-import { STATUS_LABEL } from '../../board/phases/review/ReviewPanel';
+import { KIND_LABEL, statusLabel } from '../../board/phases/review/ReviewPanel';
 import type { RoomClient } from '../../net/room';
-import type { PrevStatus } from '../../retro/types';
+import { retrosText } from '../../retro/carry';
+import type { OutcomeKind, PrevStatus } from '../../retro/types';
+import { COLUMN_LOOK } from '../../world/look/palette';
 import { useRetroView } from '../../world/useRetroView';
 import { useClientStore } from '../clientStore';
-import { nextShown, PREVIEW_LINGER_MS, previewOf, type CardPreview, type FlagPreview, type Preview, type Shown, type SignpostPreview } from './preview';
+import { nextShown, PREVIEW_LINGER_MS, previewOf, said, type CardPreview, type FlagPreview, type Preview, type Shown, type SignpostPreview } from './preview';
 import './hover-preview.css';
 
-// Darker cousins of the island's flag and board colours, so the label reads on the cream panel.
-const FLAG_ACCENT = '#B8304F';
+// Darker cousins of the island's cloth, lantern and board colours, so the label reads on the cream panel.
+const FLAG_LOOK: Readonly<Record<OutcomeKind, { readonly accent: string; readonly planted: string; readonly draft: string }>> = {
+  action: { accent: '#B8304F', planted: 'Planted flag', draft: 'Draft flag' },
+  experiment: { accent: '#0B756B', planted: 'Experiment', draft: 'Draft experiment' },
+  insight: { accent: '#8A5200', planted: 'Insight', draft: 'Draft insight' },
+};
 const SIGN_ACCENT: Record<PrevStatus['kind'], string> = {
   open: '#7A4A28',
   done: '#4A5263',
-  carried: COLUMN_INFO.well.colour,
-  rescoped: COLUMN_INFO.ask.colour,
+  carried: COLUMN_LOOK.green.board,
+  rescoped: COLUMN_LOOK.blue.board,
 };
 
 /** The aimed card, flag or signpost just below the crosshair, read only from this player's view. */
 export function HoverPreview({ room }: { room: RoomClient }) {
   const view = useRetroView(room);
-  const aim = useClientStore((s) => s.aim);
+  // Not the whole aim: its distance changes on almost every frame of a walk.
+  const aimed = useClientStore(useShallow((s) => s.aim && { kind: s.aim.kind, id: s.aim.id }));
   const exploring = useClientStore((s) => s.input.mode === 'explore');
   const [shown, setShown] = useState<Shown>(null);
 
   useEffect(() => {
-    setShown((s) => nextShown(s, view ? previewOf(view, aim) : null, performance.now()));
-  }, [view, aim]);
+    setShown((s) => nextShown(s, view ? previewOf(view, aimed) : null, performance.now()));
+  }, [view, aimed]);
 
   // The store only reports aim changes, so the end of a linger needs its own timer.
   useEffect(() => {
@@ -65,13 +72,12 @@ function Shell({ id, kind, accent, label, aside, children, extra }: { id: string
 }
 
 function CardPanel({ preview }: { preview: CardPreview }) {
-  const column = COLUMN_INFO[preview.column];
-  const author = preview.author;
+  const { column, author } = preview;
   return (
     <Shell
       id={preview.id}
       kind={preview.onlyYou ? 'own' : 'revealed'}
-      accent={column.colour}
+      accent={COLUMN_LOOK[column.colour].board}
       label={column.question}
       aside={
         author && (
@@ -91,13 +97,13 @@ function CardPanel({ preview }: { preview: CardPreview }) {
   );
 }
 
-function Facts({ rows }: { rows: readonly (readonly [string, string, string | null])[] }) {
+function Facts({ rows, empty = 'Not set' }: { rows: readonly (readonly [string, string, string | null])[]; empty?: string }) {
   return (
     <dl className="hover-preview-facts">
       {rows.map(([key, label, value]) => (
         <div key={key} data-preview-fact={key} data-empty={value === null ? '' : undefined}>
           <dt>{label}</dt>
-          <dd>{value ?? 'Not set'}</dd>
+          <dd>{value ?? empty}</dd>
         </div>
       ))}
     </dl>
@@ -106,14 +112,14 @@ function Facts({ rows }: { rows: readonly (readonly [string, string, string | nu
 
 function FlagPanel({ preview }: { preview: FlagPreview }) {
   const planted = preview.stage === 'planted';
-  const owner = preview.owner && (preview.owner.hint ? `${preview.owner.name} (suggested)` : preview.owner.name);
+  const look = FLAG_LOOK[preview.outcomeKind];
   return (
-    <Shell id={preview.id} kind="flag" accent={FLAG_ACCENT} label={planted ? 'Planted flag' : 'Draft flag'} extra={{ 'data-preview-stage': preview.stage }}>
+    <Shell id={preview.id} kind="flag" accent={look.accent} label={planted ? look.planted : look.draft} extra={{ 'data-preview-stage': preview.stage, 'data-preview-outcome-kind': preview.outcomeKind }}>
       <p data-preview-text>{preview.outcome || 'No outcome yet'}</p>
       <Facts
+        empty="-"
         rows={[
-          ['owner', 'Owner', owner],
-          ['due', 'Due', preview.due],
+          ...(preview.outcomeKind === 'insight' ? [] : ([['owner', 'Owner', preview.owner], ['due', 'Due', preview.due]] as const)),
           ...(preview.link ? [['link', 'Link', preview.link] as const] : []),
           ...(preview.progress ? [['progress', 'Progress', preview.progress] as const] : []),
         ]}
@@ -130,7 +136,7 @@ function SignpostPanel({ preview }: { preview: SignpostPreview }) {
       id={preview.id}
       kind="signpost"
       accent={SIGN_ACCENT[status.kind]}
-      label={`Last retro: ${STATUS_LABEL[status.kind]}`}
+      label={`Last retro: ${statusLabel({ kind: preview.outcomeKind, status })}`}
       extra={{ 'data-preview-status': status.kind }}
     >
       <p data-preview-text>{preview.text}</p>
@@ -138,6 +144,8 @@ function SignpostPanel({ preview }: { preview: SignpostPreview }) {
         rows={[
           ['owner', 'Owner', preview.owner],
           ['due', 'Due', preview.due],
+          ['kind', 'Kind', KIND_LABEL[preview.outcomeKind]],
+          ['waited', 'Waited', preview.waited === 0 ? 'New last retro' : retrosText(preview.waited)],
         ]}
       />
       {status.kind === 'rescoped' && (
@@ -146,7 +154,7 @@ function SignpostPanel({ preview }: { preview: SignpostPreview }) {
           <p data-preview-rescope-text>{status.outcome}</p>
           <Facts
             rows={[
-              ['rescope-owner', 'Owner', status.ownerHint || null],
+              ['rescope-owner', 'Owner', said(status.ownerHint)],
               ['rescope-due', 'Due', status.due],
             ]}
           />

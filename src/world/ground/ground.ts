@@ -1,3 +1,5 @@
+import { STOPS } from './stops';
+
 export interface Collider {
   readonly x: number;
   readonly z: number;
@@ -37,4 +39,20 @@ export function nearestTrailPoint(ground: Ground, x: number, z: number): TrailPo
 export function distanceToTrail(ground: Ground, x: number, z: number): number {
   const p = nearestTrailPoint(ground, x, z);
   return Math.hypot(x - p.x, z - p.z);
+}
+
+export interface TrailStone {
+  readonly x: number;
+  readonly z: number;
+  readonly radius: number;
+}
+
+// The trail ends at the fire; stones stop short of the ring, as in the station study.
+const FIRE_CLEARANCE = 3.4;
+
+/** The stepping stones, on alternate sides of the trail's line. */
+export function trailStones(trail: readonly TrailPoint[]): TrailStone[] {
+  return trail
+    .filter((p) => Math.hypot(p.x - STOPS.fire.x, p.z - STOPS.fire.z) > FIRE_CLEARANCE)
+    .map((p, i) => ({ x: p.x + (i % 2 ? 0.5 : -0.5), z: p.z, radius: 0.8 * (0.8 + ((i * 37) % 10) / 25) }));
 }

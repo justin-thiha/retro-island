@@ -1,0 +1,23 @@
+.miro-copies {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.miro-fallback {
+  flex-basis: 100%;
+  max-height: 30vh;
+  overflow: auto;
+  padding: 7px 10px;
+  border: 3px solid var(--ink);
+  border-radius: 12px;
+  background: #fff;
+  color: var(--ink);
+  font-size: 13px;
+  user-select: text;
+}
+
+.miro-fallback td {
+  padding: 2px 8px;
+  vertical-align: top;
+}

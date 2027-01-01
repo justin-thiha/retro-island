@@ -14,8 +14,11 @@ import {
   encodeEvent,
   newEventId,
   newFacToken,
+  parseRoomCheck,
   parseServerMessage,
+  PROTOCOL,
   roomIdOf,
+  type ClientRefusal,
   type Colour,
   type EventId,
   type FacToken,
@@ -23,13 +26,14 @@ import {
   type PlayerToken,
   type Point,
   type Pose,
-  type Refusal,
+  type RoomCheck,
   type RoomId,
 } from './protocol';
 import { ToyStore } from './toys';
 import { RemoteRoom, type Request, type Room, type RoomError, type SendResult } from './retroRoom';
 import type { PlayerView } from '../retro/project';
 import type { Initials, PlayerEvent, PlayerId } from '../retro/types';
+import type { Reaction } from '../toys/reactions';
 import type { Vec3 } from '../world/vec3';
 
 /** The kebab-case name of the RetroRoom Durable Object binding, as partyserver routes it. */
@@ -40,15 +44,26 @@ export const SEND_INTERVAL_MS = 100;
 export const RESEND_IDLE_MS = 1000;
 const MOVE_EPSILON = 0.01;
 const TURN_EPSILON = 0.01;
+/**
+ * A socket that opens but gets no welcome this long is reconnected: the server ignored the join.
+ * Each stall in a row doubles the next wait, up to 8 times this, and a welcome resets it.
+ */
+export const WELCOME_TIMEOUT_MS = 8000;
+const MAX_STALL_DOUBLINGS = 3;
 
-/** `refused` is final: the client stops reconnecting, and RoomView.refusal says why. */
-export type RoomStatus = 'connecting' | 'open' | 'closed' | 'refused';
+/**
+ * `connecting` until a socket opens, `joining` until its welcome, then `open`. `stalled` when a
+ * socket went WELCOME_TIMEOUT_MS without a welcome; it holds across reconnects until one arrives.
+ * `refused` is final: the client stops reconnecting, and RoomView.refusal says why. `closed` is
+ * a socket that will not reconnect for any other reason.
+ */
+export type RoomStatus = 'connecting' | 'joining' | 'open' | 'stalled' | 'closed' | 'refused';
 
 /** Immutable: a new object on every roster or status change, the same object otherwise. */
 export interface RoomView {
   readonly status: RoomStatus;
   /** Non-null exactly when status is `refused`. */
-  readonly refusal: Refusal | null;
+  readonly refusal: ClientRefusal | null;
   readonly you: PlayerId | null;
   /** Where to stand, from the latest welcome: a new object on every join, so a reconnect can move the body. */
   readonly spawn: Point | null;
@@ -70,6 +85,10 @@ export interface RoomClient {
   onTeleport(listener: (x: number, z: number) => void): () => void;
   /** T41: an impulse for this client's own body (a throw, a set-down or a wriggle hop). */
   onLaunch(listener: (v: Vec3) => void): () => void;
+  /** T79: the same impulse for anyone else's body, heard before the poses it leads to are drawn. */
+  onRemoteLaunch(listener: (player: PlayerId, v: Vec3) => void): () => void;
+  /** T68: a reaction over a player's head, this one's own included. */
+  onReaction(listener: (player: PlayerId, reaction: Reaction) => void): () => void;
   /** Whether this player may be grabbed right now. Sent on change and on every socket open. */
   setBusy(busy: boolean): void;
   close(): void;
@@ -89,6 +108,8 @@ export interface JoinOptions {
   readonly identity: Identity;
   /** The facilitator link's secret, claimed after join on every socket open. */
   readonly facToken: FacToken | null;
+  /** This browser opened the link rather than created the room, so join sends the secret too, to come back as the link's player. */
+  readonly resume: boolean;
   /** Called once if the server refuses the token, so the caller can forget it. */
   readonly onClaimRejected?: () => void;
 }
@@ -157,19 +178,34 @@ export async function createRoom(host: string): Promise<CreateResult> {
   }
 }
 
+/** A slow answer must not keep anyone from the join form, which works without it. */
+const CHECK_TIMEOUT_MS = 4000;
+
+/** Whether the room is open and which colours are taken. Null when it did not say, as a room server from before T66 does not. */
+export async function checkRoom(host: string, roomId: RoomId): Promise<RoomCheck | null> {
+  try {
+    const res = await PartySocket.fetch({ host, party: PARTY, room: roomId }, { signal: AbortSignal.timeout(CHECK_TIMEOUT_MS) });
+    return res.ok ? parseRoomCheck(await res.text()) : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Opens the socket and joins. Every socket open, the first and each partysocket
- * reconnect, sends join with the same token; the server maps it to the same
+ * reconnect, sends join with the same tokens; the server maps them to the same
  * player, and welcome replaces the roster wholesale, so a reconnect converges
  * without special cases.
  */
-export function joinRoom({ host, roomId, identity, facToken: token, onClaimRejected }: JoinOptions): RoomClient {
+export function joinRoom({ host, roomId, identity, facToken: token, resume, onClaimRejected }: JoinOptions): RoomClient {
   const socket = new PartySocket({ host, party: PARTY, room: roomId });
   const buffer = new SnapshotBuffer();
   const listeners = new Set<() => void>();
   const events: { type: 'joined' | 'left'; id: PlayerId; at: number }[] = [];
   const teleportListeners = new Set<(x: number, z: number) => void>();
   const launchListeners = new Set<(v: Vec3) => void>();
+  const remoteLaunchListeners = new Set<(player: PlayerId, v: Vec3) => void>();
+  const reactionListeners = new Set<(player: PlayerId, reaction: Reaction) => void>();
   let busy = true;
   let view: RoomView = {
     status: 'connecting',
@@ -181,6 +217,7 @@ export function joinRoom({ host, roomId, identity, facToken: token, onClaimRejec
     claimRejected: false,
   };
   let facToken = token;
+  const { token: playerToken, name, initials, colour } = identity;
   let claimId: EventId | null = null;
   let lastSent: Pose | null = null;
   let lastSentAt = -Infinity;
@@ -195,6 +232,8 @@ export function joinRoom({ host, roomId, identity, facToken: token, onClaimRejec
   };
   let remote: RemoteRoom | null = null;
   let local: Pose | null = null;
+  let welcomeTimer: ReturnType<typeof setTimeout> | undefined;
+  let stalls = 0;
   const toys = new ToyStore();
 
   // Only while OPEN: partysocket would otherwise queue the event and replay it on
@@ -212,27 +251,41 @@ export function joinRoom({ host, roomId, identity, facToken: token, onClaimRejec
     for (const l of listeners) l();
   };
 
+  // Each socket restarts the wait, which doubles per stall, so attempts on a silent server back off;
+  // a socket that fails to open falls back to partysocket's backoff. `stalled` holds until a welcome.
+  const stall = () => {
+    stalls++;
+    update({ status: 'stalled' });
+    socket.reconnect();
+  };
+
   socket.addEventListener('open', () => {
     lastSent = null;
-    socket.send(encode({ type: 'join', ...identity }));
+    clearTimeout(welcomeTimer);
+    welcomeTimer = setTimeout(stall, WELCOME_TIMEOUT_MS * 2 ** Math.min(stalls, MAX_STALL_DOUBLINGS));
+    socket.send(encode({ type: 'join', protocol: PROTOCOL, token: playerToken, name, initials, colour, ...(facToken && resume ? { facToken } : {}), ...(view.you ? { reconnect: true } : {}) }));
     socket.send(encode({ type: 'busy', busy }));
     if (facToken) {
       claimId = newEventId();
       socket.send(encode({ type: 'claim', id: claimId, facToken }));
     }
-    update({ status: 'open' });
+    if (view.status !== 'stalled') update({ status: 'joining' });
   });
   socket.addEventListener('close', () => {
+    clearTimeout(welcomeTimer);
     remote?.drop();
-    update({ status: view.refusal ? 'refused' : socket.shouldReconnect ? 'connecting' : 'closed' });
+    const status = view.refusal ? 'refused' : !socket.shouldReconnect ? 'closed' : view.status === 'stalled' ? 'stalled' : 'connecting';
+    update({ status });
   });
   socket.addEventListener('message', (e: MessageEvent) => {
     const msg = parseServerMessage(e.data);
     if (!msg) return;
     switch (msg.type) {
       case 'welcome':
+        clearTimeout(welcomeTimer);
+        stalls = 0;
         buffer.clear();
-        update({ you: msg.you, spawn: msg.spawn, players: new Map(msg.players.map((p) => [p.id, p])) });
+        update({ status: 'open', you: msg.you, spawn: msg.spawn, players: new Map(msg.players.map((p) => [p.id, p])) });
         return;
       case 'joined': {
         events.push({ type: 'joined', id: msg.player.id, at: performance.now() });
@@ -289,6 +342,10 @@ export function joinRoom({ host, roomId, identity, facToken: token, onClaimRejec
         return;
       case 'launch':
         if (msg.player === view.you) for (const l of launchListeners) l(msg.v);
+        else for (const l of remoteLaunchListeners) l(msg.player, msg.v);
+        return;
+      case 'reaction':
+        for (const l of reactionListeners) l(msg.player, msg.reaction);
         return;
     }
   });
@@ -318,6 +375,14 @@ export function joinRoom({ host, roomId, identity, facToken: token, onClaimRejec
       launchListeners.add(listener);
       return () => launchListeners.delete(listener);
     },
+    onRemoteLaunch(listener) {
+      remoteLaunchListeners.add(listener);
+      return () => remoteLaunchListeners.delete(listener);
+    },
+    onReaction(listener) {
+      reactionListeners.add(listener);
+      return () => reactionListeners.delete(listener);
+    },
     setBusy(next) {
       if (next === busy) return;
       busy = next;
@@ -328,6 +393,8 @@ export function joinRoom({ host, roomId, identity, facToken: token, onClaimRejec
       listeners.clear();
       teleportListeners.clear();
       launchListeners.clear();
+      remoteLaunchListeners.clear();
+      reactionListeners.clear();
       if (import.meta.env.DEV && window.__room === hook) delete window.__room;
       if (import.meta.env.DEV && window.__retro === retroHook) delete window.__retro;
     },

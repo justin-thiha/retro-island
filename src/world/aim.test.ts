@@ -8,9 +8,9 @@ import {
   markInteractableInstances,
   pickAim,
   REACH,
-  sameAim,
   type AimHit,
 } from './aim';
+import { sameAim } from './aimTarget';
 
 const eye = { x: 0, y: 1.5, z: 0 };
 const at = (id: string, z: number, x = 0): AimHit => ({ kind: 'probe', id, point: { x, y: 1.5, z } });

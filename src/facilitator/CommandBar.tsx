@@ -1,24 +1,34 @@
 import { useEffect, useState, type RefObject } from 'react';
 import { useClientStore } from '../app/clientStore';
+import { boardOpen } from '../app/inputMode';
 import { useRetro } from '../app/store';
-import { formatClock } from '../board/clock';
-import { finishedNotes, notesDate } from '../retro/notes';
+import { readClock } from '../board/clock';
 import type { PlayerView } from '../retro/project';
 import { LIMITS } from '../retro/rules';
 import type { Clock } from '../retro/runsheet';
 import { PHASES, type PlayerEvent } from '../retro/types';
 import { suns, useFacilitatorActions } from './actions';
-import { BAR_COPY, fill } from './copy';
+import { asOf, BAR_COPY, ELSEWHERE_COPY, fill } from './copy';
 import { confirmBox, type Confirm } from './confirm';
-import { allowed, WithLine, type BarActions } from './parts';
+import { allowed, Hands, WithLine, type BarActions } from './parts';
 import { Drawer } from './Drawer';
-import { download, notesFile } from './files';
+import { ElsewhereLine } from './ElsewhereLine';
 import './commandBar.css';
 
 const MINUTE = 60_000;
 const S = BAR_COPY.strip;
 
-/** Publishes the strip's height as --command-bar-h, so the open board ends above it. */
+interface BarProps {
+  readonly hidden: boolean;
+  readonly rootRef: RefObject<HTMLDivElement | null>;
+  /** Null when this browser does not hold the link, as after a handover. */
+  readonly facilitatorLink: string | null;
+}
+
+/**
+ * Publishes the strip's height as --command-bar-h, so the open board ends above it, and the height up to the top of
+ * the ready toast as --command-toast-h, so the island's prompts sit above both.
+ */
 function useBarHeight(ref: RefObject<HTMLDivElement | null>, hidden: boolean, pill: boolean) {
   useEffect(() => {
     const el = ref.current;
@@ -28,12 +38,15 @@ function useBarHeight(ref: RefObject<HTMLDivElement | null>, hidden: boolean, pi
     const measure = () => {
       const strip = el.lastElementChild ?? el;
       root.setProperty('--command-bar-h', `${Math.ceil(strip.getBoundingClientRect().height) + 16}px`);
+      const top = (el.querySelector('[data-toast]') ?? strip).getBoundingClientRect().top;
+      root.setProperty('--command-toast-h', `${Math.ceil(el.getBoundingClientRect().bottom - top) + 16}px`);
     };
     const observer = new ResizeObserver(measure);
     observer.observe(el);
     return () => {
       observer.disconnect();
       root.removeProperty('--command-bar-h');
+      root.removeProperty('--command-toast-h');
     };
   }, [ref, hidden, pill]);
 }
@@ -44,13 +57,57 @@ function useBarHeight(ref: RefObject<HTMLDivElement | null>, hidden: boolean, pi
  * board, so nothing typed is lost when the board opens or closes. Renders nothing, not even
  * hidden markup, for anyone else. `hidden` keeps its state while setup holds the screen.
  */
-export function CommandBar({ hidden, rootRef }: { hidden: boolean; rootRef: RefObject<HTMLDivElement | null> }) {
+export function CommandBar(props: BarProps) {
   const facilitating = useRetro((s) => s.view.you.isFacilitator);
+  const phone = useClientStore((s) => s.phone);
   if (!facilitating) return null;
-  return <Bar hidden={hidden} rootRef={rootRef} />;
+  return phone ? <PhoneBar {...props} /> : <Bar {...props} />;
 }
 
-function Bar({ hidden, rootRef }: { hidden: boolean; rootRef: RefObject<HTMLDivElement | null> }) {
+/** On the board only: the island's touch controls need all of a phone's height (T116). */
+function PhoneBar({ hidden: covered, rootRef, facilitatorLink }: BarProps) {
+  const hidden = useClientStore((s) => !boardOpen(s.input)) || covered;
+  useBarHeight(rootRef, hidden, false);
+  return (
+    <div ref={rootRef} className="command-dock" data-command-bar="phone" hidden={hidden}>
+      <div className="chip command-elsewhere">
+        {facilitatorLink === null ? <HandOn /> : <ElsewhereLine link={facilitatorLink} />}
+      </div>
+    </div>
+  );
+}
+
+/** Without this, a room handed to a phone would have no one able to run it. */
+function HandOn() {
+  const you = useRetro((s) => s.view.you.id);
+  const players = useRetro((s) => s.view.players);
+  const dispatch = useRetro((s) => s.dispatch);
+  const others = players.filter((p) => p.id !== you && p.present);
+  return (
+    <>
+      <p data-facilitator-elsewhere="">{ELSEWHERE_COPY.handedLine}</p>
+      <select
+        aria-label={ELSEWHERE_COPY.handTo}
+        data-facilitator-hand-on=""
+        value=""
+        disabled={others.length === 0}
+        onChange={(e) => {
+          const to = others.find((p) => p.id === e.target.value);
+          if (to) void dispatch({ type: 'facilitator/handover', to: to.id });
+        }}
+      >
+        <option value="">{ELSEWHERE_COPY.pick}</option>
+        {others.map((p) => (
+          <option key={p.id} value={p.id}>
+            {p.name}
+          </option>
+        ))}
+      </select>
+    </>
+  );
+}
+
+function Bar({ hidden, rootRef, facilitatorLink }: BarProps) {
   const consoleHook = useClientStore((s) => s.console);
   const actions = useFacilitatorActions();
   const { view, sheet, state, send } = actions;
@@ -82,41 +139,61 @@ function Bar({ hidden, rootRef }: { hidden: boolean; rootRef: RefObject<HTMLDivE
 
   const toast = !confirm && !state.drawer && sheet.ready && sheet.next !== null && (sheet.primary === null || sheet.primary.soft);
   return (
-    <div ref={rootRef} className="command-dock" data-command-bar="" hidden={hidden}>
-      {confirm ? (
-        <ConfirmCard confirm={confirm} actions={actions} />
-      ) : (
-        toast &&
-        sheet.next !== null && (
-          <div className="chip command-toast" role="status" data-toast="ready">
-            {fill(BAR_COPY.toast.ready, { readyLine: sheet.ready ? (sheet.readyLine ?? '') : '' })}
-            <button type="button" className="btn sm" data-command="toast-advance" onClick={() => void send({ type: 'phase/advance' })}>
-              {fill(BAR_COPY.toast.readyButton, { nextLabel: BAR_COPY.phases[sheet.next] })}
-            </button>
-          </div>
-        )
-      )}
-      {state.drawer && !confirm && <Drawer actions={actions} />}
-      <Strip actions={actions} />
-    </div>
+    <>
+      {!state.drawer && !hidden && <HandsBox actions={actions} />}
+      <div ref={rootRef} className="command-dock" data-command-bar="" hidden={hidden}>
+        {confirm ? (
+          <ConfirmCard confirm={confirm} actions={actions} />
+        ) : (
+          toast &&
+          sheet.next !== null && (
+            <div className="chip command-toast" role="status" data-toast="ready">
+              {fill(BAR_COPY.toast.ready, { readyLine: sheet.ready ? (sheet.readyLine ?? '') : '' })}
+              <button type="button" className="btn sm" data-command="toast-advance" onClick={() => void send({ type: 'phase/advance' })}>
+                {fill(BAR_COPY.toast.readyButton, { nextLabel: BAR_COPY.phases[sheet.next] })}
+              </button>
+            </div>
+          )
+        )}
+        {state.drawer && !confirm && <Drawer actions={actions} facilitatorLink={facilitatorLink} />}
+        <Strip actions={actions} />
+      </div>
+    </>
   );
 }
 
+
+/**
+ * The lab's hands box: the queue at the island's top right while the drawer is shut, so the
+ * facilitator sees who is waiting without opening More. Not over the open board, where it
+ * would sit beside the running topic's cards (D5); the drawer holds it there.
+ */
+function HandsBox({ actions }: { actions: BarActions }) {
+  const onBoard = useClientStore((s) => boardOpen(s.input));
+  if (onBoard || actions.sheet.hands.length === 0) return null;
+  return (
+    <div className="chip command-handsbox" data-hands-box="">
+      <Hands actions={actions} heading={<span className="command-eyebrow">{BAR_COPY.drawer.handsHeading}</span>} />
+    </div>
+  );
+}
 
 export const phaseName = (view: PlayerView) => fill(S.phase, { n: PHASES.indexOf(view.phase) + 1, phaseLabel: BAR_COPY.phases[view.phase] });
 
 
 export function ClockFace({ clock }: { clock: Clock }) {
+  const { time, over } = readClock(clock.leftMs);
   return (
-    <span className="command-time" role="timer" data-timer data-timer-of={clock.of} data-timer-kind={clock.of === 'phase' ? clock.state : 'topic'}>
-      <span className="sr-only">Time left </span>
-      {formatClock(clock.leftMs)}
+    <span className="command-time" role="timer" data-timer data-timer-of={clock.of} data-timer-kind={clock.of === 'phase' ? clock.state : 'topic'} data-timer-over={over}>
+      {!over && <span className="sr-only">Time left </span>}
+      {time}
+      {over && <small> over time</small>}
     </span>
   );
 }
 
 /** Bolds a leading number, as the lab does: "5/8 moods". */
-function Pulse({ text }: { text: string }) {
+function Pulse({ text, countedAt }: { text: string; countedAt: number | null }) {
   const m = /^([\d:/]+)(.*)$/.exec(text);
   return (
     <div className="command-pulse" data-pulse>
@@ -128,6 +205,7 @@ function Pulse({ text }: { text: string }) {
       ) : (
         text
       )}
+      {countedAt !== null && <small>{asOf(countedAt)}</small>}
     </div>
   );
 }
@@ -146,7 +224,7 @@ function Strip({ actions }: { actions: BarActions }) {
         </span>
       </div>
       {sheet.clock && <TimerCell clock={sheet.clock} view={view} send={send} />}
-      {sheet.pulse !== null && <Pulse text={sheet.pulse} />}
+      {sheet.pulse !== null && <Pulse text={sheet.pulse} countedAt={view.phase === 'gather' ? sheet.countedAt : null} />}
       {primary !== null ? (
         <WithLine line={primary.irreversible}>
           <button
@@ -154,8 +232,7 @@ function Strip({ actions }: { actions: BarActions }) {
             className={`btn${primarySun ? ' primary' : ''}`}
             data-command="primary"
             data-primary-type={primary.type}
-            disabled={primary.disabled !== null || !allowed(view, primary.type)}
-            title={primary.disabled ?? undefined}
+            disabled={!allowed(view, primary.type)}
             onClick={() => void actions.primary(primary)}
           >
             {primary.label}
@@ -172,12 +249,12 @@ function Strip({ actions }: { actions: BarActions }) {
       )}
       {done && <DoneTools actions={actions} />}
       {sheet.finish !== null ? (
-        <WithLine line={sheet.finish.irreversible} why={sheet.finish.disabled}>
+        <WithLine line={sheet.finish.irreversible}>
           <button
             type="button"
             className={`btn${nextSun ? ' primary' : ''}`}
             data-command="finish"
-            disabled={sheet.finish.disabled !== null || !allowed(view, 'retro/finish')}
+            disabled={!allowed(view, 'retro/finish')}
             onClick={() => actions.ask({ kind: 'finish' })}
           >
             {sheet.finish.label}
@@ -239,28 +316,27 @@ function TimerCell({ clock, view, send }: { clock: Clock; view: PlayerView; send
   );
 }
 
-/** spec phases.done.tools in the strip: Download notes takes the sun, Close room… carries its line. */
+/** spec phases.done.tools in the strip: Download notes takes the sun, Reopen and Close room… carry their lines. */
 export function DoneTools({ actions, size = '' }: { actions: BarActions; size?: string }) {
-  const { view, state } = actions;
-  const notes = finishedNotes(view);
-  const finish = view.finish;
+  const { view, state, send } = actions;
+  // Held until the room answers: a double click would step back twice, past Agree actions into the vote.
+  const [reopening, setReopening] = useState(false);
+  const reopen = () => {
+    setReopening(true);
+    void send({ type: 'phase/back' }).then(() => setReopening(false));
+  };
   return (
     <>
       <div>
-        <button
-          type="button"
-          className={`btn${size}${state.confirm === null ? ' primary' : ''}`}
-          data-command="downloadNotes"
-          disabled={notes === null || finish === null}
-          onClick={() => {
-            if (finish === null) return;
-            const date = notesDate(finish.at);
-            download(notesFile(view, finish.header, date), `retro-notes-${date}.md`, 'text/markdown');
-          }}
-        >
+        <button type="button" className={`btn${size}${state.confirm === null ? ' primary' : ''}`} data-command="downloadNotes" onClick={actions.downloadNotes}>
           {BAR_COPY.tools.downloadNotes}
         </button>
       </div>
+      <WithLine line={BAR_COPY.toolLines.reopen}>
+        <button type="button" className={`btn${size}`} data-command="reopen" disabled={reopening || !allowed(view, 'phase/back')} onClick={reopen}>
+          {BAR_COPY.tools.reopen}
+        </button>
+      </WithLine>
       <WithLine line={BAR_COPY.irreversible['room/close']}>
         <button type="button" className={`btn${size} danger`} data-command="closeRoom" disabled={!allowed(view, 'room/close')} onClick={() => actions.ask({ kind: 'closeRoom' })}>
           {BAR_COPY.tools.closeRoom}
@@ -272,7 +348,7 @@ export function DoneTools({ actions, size = '' }: { actions: BarActions; size?: 
 
 export function ConfirmCard({ confirm, actions }: { confirm: Confirm; actions: BarActions }) {
   const { sheet, view, state, set, send } = actions;
-  const box = confirmBox(confirm, sheet, view);
+  const box = confirmBox(confirm, sheet, view, state);
   const close = () => set({ confirm: null });
   return (
     <div className="chip command-confirm" role="alertdialog" aria-label={box.text} data-confirm={confirm.kind}>
@@ -283,7 +359,7 @@ export function ConfirmCard({ confirm, actions }: { confirm: Confirm; actions: B
       {box.field && (
         <label>
           {box.field.label}
-          <input type="text" maxLength={LIMITS.longText} value={state.header} data-confirm-field="header" onChange={(e) => set({ header: e.target.value })} />
+          <input type="text" maxLength={LIMITS.longText} value={box.field.value} data-confirm-field="header" onChange={(e) => set({ header: e.target.value })} />
           <span className="command-hint">{box.field.hint}</span>
         </label>
       )}
@@ -294,7 +370,7 @@ export function ConfirmCard({ confirm, actions }: { confirm: Confirm; actions: B
           data-confirm-yes=""
           onClick={() => {
             close();
-            void send(box.event(state.header));
+            void send(box.event(box.field?.value ?? ''));
           }}
         >
           {box.yes}

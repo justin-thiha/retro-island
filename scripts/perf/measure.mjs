@@ -6,23 +6,28 @@ import { randomBytes } from 'node:crypto';
 import { loadavg } from 'node:os';
 import { APP, ROOM, PALETTE, PALETTE_NAMES } from './env.mjs';
 
-const cfg = { backend: 'swiftshader', dsf: 1, q: '', bots: 0, view: 'orbit', windows: 4, seconds: 4, settle: 3000, width: 1280, height: 720, shot: null, ...JSON.parse(process.argv[2] ?? '{}') };
+const cfg = { backend: 'swiftshader', dsf: 1, q: '', bots: 0, view: 'orbit', windows: 4, seconds: 4, settle: 3000, width: 1280, height: 720, shot: null, args: [], ...JSON.parse(process.argv[2] ?? '{}') };
 const ARGS = {
   swiftshader: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--enable-precise-memory-info'],
+  swiftshaderUncapped: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--enable-precise-memory-info', '--disable-gpu-vsync', '--disable-frame-rate-limit'],
   metal: ['--use-angle=metal', '--ignore-gpu-blocklist', '--enable-precise-memory-info'],
   metalUncapped: ['--use-angle=metal', '--ignore-gpu-blocklist', '--enable-precise-memory-info', '--disable-gpu-vsync', '--disable-frame-rate-limit'],
   // Chromium's own GPU choice: a Windows or Linux laptop's integrated graphics.
   native: ['--ignore-gpu-blocklist', '--enable-gpu', '--enable-precise-memory-info'],
 };
 
-// Runs in the page before any script: counts draws, CPU ms in rAF callbacks, and GPU ms per rAF callback via timer queries.
+// Runs in the page before any script: counts draws, GL program switches (three.js already skips a repeat of the bound program), CPU ms in rAF callbacks, and GPU ms per rAF callback via timer queries.
 function instrument() {
-  const w = (window.__fw = { draws: 0, rafMs: 0, gpu: [], gpuDisjoint: 0 });
+  const w = (window.__fw = { draws: 0, switches: 0, resolves: 0, rafMs: 0, gpu: [], gpuDisjoint: 0 });
   for (const p of [WebGLRenderingContext.prototype, WebGL2RenderingContext.prototype])
     for (const n of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'drawRangeElements']) {
       const o = p[n];
       if (o) p[n] = function (...a) { w.draws++; return o.apply(this, a); };
     }
+  for (const p of [WebGLRenderingContext.prototype, WebGL2RenderingContext.prototype]) {
+    const o = p.useProgram;
+    p.useProgram = function (program) { w.switches++; return o.call(this, program); };
+  }
   const raf = window.requestAnimationFrame.bind(window);
   let pending = [];
   let ctx = null, ext = null;
@@ -52,7 +57,7 @@ function instrument() {
 function windowStats(ms) {
   return new Promise((res) => {
     const w = window.__fw;
-    const b = { draws: w.draws, rafMs: w.rafMs, gpuN: w.gpu.length };
+    const b = { draws: w.draws, switches: w.switches, resolves: w.resolves, rafMs: w.rafMs, gpuN: w.gpu.length };
     const gaps = [];
     let last = performance.now();
     const end = last + ms;
@@ -69,7 +74,7 @@ function windowStats(ms) {
       const gl = window.__gl;
       res({
         frames: gaps.length, meanMs: gaps.reduce((x, y) => x + y, 0) / gaps.length, p50Ms: q(0.5), p95Ms: q(0.95), p99Ms: q(0.99), maxMs: s.at(-1),
-        drawsPerFrame: (w.draws - b.draws) / gaps.length, rafMsPerFrame: (w.rafMs - b.rafMs) / gaps.length,
+        drawsPerFrame: (w.draws - b.draws) / gaps.length, switchesPerFrame: (w.switches - b.switches) / gaps.length, resolvesPerFrame: (w.resolves - b.resolves) / gaps.length, rafMsPerFrame: (w.rafMs - b.rafMs) / gaps.length,
         gpuMsPerFrame: g.length ? gpuSum / gaps.length : null, gpuMaxQuery: g.length ? Math.max(...g) : null, gpuQueries: g.length,
         render: ri, memory: gl ? { ...gl.info.memory, programs: gl.info.programs?.length } : null,
         heapMB: performance.memory ? performance.memory.usedJSHeapSize / 1048576 : null,
@@ -101,7 +106,7 @@ function bot(roomId, i, colour) {
 
 const T0 = Date.now(); const step = (m) => process.env.DBG && console.error(`[${((Date.now() - T0) / 1000).toFixed(1)}s] ${m}`);
 const r2 = (v) => Math.round(v * 100) / 100;
-const browser = await chromium.launch({ channel: 'chromium', headless: true, args: ARGS[cfg.backend] });
+const browser = await chromium.launch({ channel: 'chromium', headless: true, args: [...ARGS[cfg.backend], ...cfg.args] });
 const bots = [];
 let botTimer = null;
 try {
@@ -119,12 +124,17 @@ try {
   const cdp = await ctx.newCDPSession(page);
   await cdp.send('Performance.enable');
   const t0 = Date.now();
-  await page.goto(APP + (cfg.q ? `?${cfg.q}` : ''), { timeout: 120000 });
+  // On Auto a slow backend would change tier in the middle of a run.
+  const q = new URLSearchParams(cfg.q);
+  if (!q.has('quality')) q.set('quality', 'high');
+  await page.goto(`${APP}?${q}`, { timeout: 120000 });
   await page.getByText('Share this link with your team').waitFor({ timeout: 60000 });
   step('join screen');
   const tJoinScreen = Date.now() - t0;
   await page.getByLabel('Your name').fill('Walker');
   await page.getByRole('radio', { name: 'coral', exact: true }).check();
+  // The tab that created the room holds Join until its facilitator link is ticked as saved, then opens setup.
+  await page.locator('[data-link-saved]').check();
   const tClick = Date.now();
   await page.getByRole('button', { name: 'Join' }).click();
   await page.waitForSelector('canvas', { timeout: 60000 });
@@ -134,6 +144,11 @@ try {
   while (!(await page.evaluate(() => (window.__renderInfo?.().calls ?? 0) > 0))) { if (Date.now() > deadline) throw new Error('no frame'); await new Promise((r) => setTimeout(r, 15)); }
   step('first frame');
   const tFirstFrame = Date.now() - tClick;
+  const steps = page.locator('[data-setup] [data-setup-nav]');
+  await steps.first().waitFor({ timeout: 60000 });
+  await steps.last().click();
+  await page.locator('[data-setup] [data-setup-action="open"]').click();
+  await page.locator('[data-setup]').waitFor({ state: 'detached', timeout: 15000 });
   const roomId = /#\/r\/([A-Za-z0-9_-]{22})/.exec(page.url())[1];
   const walker = await page.evaluate(() => window.__room.you());
   // Bots: colours other than the walker's coral.
@@ -142,7 +157,16 @@ try {
   step('bots joined');
   await page.locator('canvas').click({ timeout: 10000 }).catch((e) => step('click failed ' + e.message.split('\n')[0]));
   step('clicked');
-  if (cfg.view === 'orbit' && (await page.evaluate(() => window.__camera.mode())) !== 'orbit') await page.keyboard.press('KeyV');
+  if (cfg.view === 'orbit') {
+    // KeyV is ignored until the app has seen the click's pointer lock. Without it the run would measure first person and report it as orbit.
+    const until = (what, fn) => page.waitForFunction(fn, null, { timeout: 15000 }).catch(() => { throw new Error(`orbit view not reached: ${what}`); });
+    await until('no pointer lock', () => { const i = window.__input(); return i.mode === 'explore' && i.locked; });
+    if ((await page.evaluate(() => window.__camera.mode())) !== 'orbit') await page.keyboard.press('KeyV');
+    await until('camera still on the player', () => {
+      const p = window.__player.position(), c = window.__camera.position();
+      return window.__camera.mode() === 'orbit' && Math.hypot(p[0] - c[0], p[2] - c[2]) > 1;
+    });
+  }
   await page.waitForTimeout(800);
   // Place bots in rows ahead of the walker, facing away from the camera, each circling 0.6 m.
   const at = await page.evaluate((n) => {
@@ -197,7 +221,7 @@ try {
   const med = (k, f = (w) => w[k]) => { const v = windows.map(f).filter((x) => x !== null && x !== undefined).sort((a, b) => a - b); return v.length ? { med: r2(v[Math.floor(v.length / 2)]), min: r2(v[0]), max: r2(v.at(-1)) } : null; };
   const summary = {
     fps: med(null, (w) => 1000 / w.meanMs), meanMs: med('meanMs'), p95Ms: med('p95Ms'), maxMs: med('maxMs'),
-    rafCpuMs: med('rafMsPerFrame'), gpuMs: med('gpuMsPerFrame'), draws: med('drawsPerFrame'), mainBusy: med('mainThreadBusy'), scriptBusy: med('scriptBusy'),
+    rafCpuMs: med('rafMsPerFrame'), gpuMs: med('gpuMsPerFrame'), draws: med('drawsPerFrame'), switches: med('switchesPerFrame'), resolves: med('resolvesPerFrame'), mainBusy: med('mainThreadBusy'), scriptBusy: med('scriptBusy'),
     calls: windows.at(-1).render?.calls, passes: windows.at(-1).render?.passes, triangles: windows.at(-1).render?.triangles, meshes: windows.at(-1).render?.meshes, casters: windows.at(-1).render?.casters,
     memory: windows.at(-1).memory, heapMB: r2(windows.at(-1).heapMB), canvas: windows.at(-1).canvas, dpr: windows.at(-1).dpr,
     walkerNet: windows.at(-1).walkerNet, botNet: windows.at(-1).botNet,

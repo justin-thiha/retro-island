@@ -1,7 +1,8 @@
 import { useEffect, useRef, type RefObject } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import { useClientStore } from '../app/clientStore';
-import { castAim, createAimRaycaster, type Aim } from './aim';
+import { castAim, createAimRaycaster } from './aim';
+import type { Aim } from './aimTarget';
 import { eyeOf } from './camera/firstPerson';
 import type { PlayerState } from './player/controller';
 
@@ -26,6 +27,8 @@ export function AimRay({ player }: { player: RefObject<PlayerState> }) {
   }, []);
 
   useFrame(() => {
+    // The camera is at the facilitator, or on its way back, so its sights are not this player's (T86).
+    if (useClientStore.getState().cameraAway) return useClientStore.getState().setAim(null);
     useClientStore.getState().setAim(castAim(raycaster, camera, scene, eyeOf(player.current.position)));
   });
 

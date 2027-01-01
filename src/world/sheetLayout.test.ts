@@ -24,6 +24,7 @@ const SAMPLE = [
   '## Discussed',
   '',
   '1. Release flow',
+  '   - Note: Split the deploy job',
   '',
   '## Actions',
   '',
@@ -47,6 +48,11 @@ describe('wrapInline', () => {
     ]);
     expect(lines[0]![1]!.x).toBe(2);
   });
+
+  test('never splits a character in two', () => {
+    const lines = wrapInline(parseInline('😀😀😀😀😀'), 5, 2, mono);
+    expect(lines.map((l) => l.map((s) => s.text).join(''))).toEqual(['😀😀', '😀😀', '😀']);
+  });
 });
 
 describe('columnWidths', () => {
@@ -66,7 +72,7 @@ describe('layoutNotes', () => {
     expect(layout.scale).toBe(1);
     expect(words(layout.drawn.join(''))).toBe(
       words(
-        'Retro notes Date: 2026-10-07 Mood • Flat: 1 Release flow (2 votes) • To improve: Deploys took an hour Discussed 1. Release flow Actions ' +
+        'Retro notes Date: 2026-10-07 Mood • Flat: 1 Release flow (2 votes) • To improve: Deploys took an hour Discussed 1. Release flow • Note: Split the deploy job Actions ' +
           'Outcome Owner Due Link Status Cut deploys | to ten minutes Cyd 2026-10-28 https://example.com/a|b not started',
       ),
     );

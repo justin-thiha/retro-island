@@ -2,10 +2,12 @@
 // event its yes sends. Replacing signposts is setup's confirm (T63), raised from Edit setup.
 
 import type { PlayerView } from '../retro/project';
-import { LIMITS, prevPhase } from '../retro/rules';
+import { leftoverDrafts, LIMITS, prevPhase } from '../retro/rules';
 import type { RunSheet } from '../retro/runsheet';
 import type { PlayerEvent, PlayerId } from '../retro/types';
 import { BAR_COPY, fill } from './copy';
+import { finishHeader, notesContent } from './files';
+import type { BarState } from './parts';
 
 export type Confirm =
   | { readonly kind: 'advanceNotReady' }
@@ -21,7 +23,7 @@ export interface ConfirmBox {
   /** A second line under the question. */
   readonly sub: string | null;
   /** The Finish confirm's notes header field. */
-  readonly field: { readonly label: string; readonly hint: string } | null;
+  readonly field: { readonly label: string; readonly hint: string; readonly value: string } | null;
   readonly yes: string;
   readonly no: string;
   /** The irreversible line under the yes button, when yes is itself an irreversible action. */
@@ -32,7 +34,7 @@ export interface ConfirmBox {
 
 const C = BAR_COPY.confirm;
 
-export function confirmBox(c: Confirm, sheet: RunSheet, view: PlayerView): ConfirmBox {
+export function confirmBox(c: Confirm, sheet: RunSheet, view: PlayerView, { header, downloaded }: Pick<BarState, 'header' | 'downloaded'>): ConfirmBox {
   const plain = { sub: null, field: null, line: null };
   switch (c.kind) {
     case 'advanceNotReady':
@@ -48,19 +50,25 @@ export function confirmBox(c: Confirm, sheet: RunSheet, view: PlayerView): Confi
         event: () => ({ type: 'phase/back' }),
       };
     }
-    case 'finish':
+    case 'finish': {
+      const { planted, dropped } = leftoverDrafts(view.actions);
       return {
         ...plain,
         text: C.finish.text,
+        sub: planted + dropped === 0 ? null : fill(C.finish.drafts, { toPlant: planted, toDrop: dropped }),
         yes: C.finish.yes,
         no: C.finish.no,
-        field: { label: C.finish.field, hint: C.finish.fieldHint },
-        event: (header) => ({ type: 'retro/finish', header }),
+        field: { label: C.finish.field, hint: C.finish.fieldHint, value: finishHeader(view, header) },
+        event: (typed) => ({ type: 'retro/finish', header: typed }),
       };
+    }
     case 'revealAuthors':
       return { ...plain, ...C.revealAuthors, event: () => ({ type: 'authors/reveal' }) };
-    case 'closeRoom':
-      return { ...plain, ...C.closeRoom, event: () => ({ type: 'room/close' }) };
+    case 'closeRoom': {
+      const { text, yes, no, notDownloaded, changed, unchanged } = C.closeRoom;
+      const sub = downloaded === null ? notDownloaded : downloaded === notesContent(view, header) ? unchanged : changed;
+      return { ...plain, text, sub, yes, no, event: () => ({ type: 'room/close' }) };
+    }
     case 'removePlayer':
       return {
         ...plain,

@@ -1,0 +1,337 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Vote and discuss lab</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;700&family=Fredoka:wght@500;600&display=swap">
+<style>
+:root{--ink:#1d2433;--paper:#fffdf6;--sun:#f5b800;--ask:#2459b8;--muted:#4c5364;--display:'Fredoka','Trebuchet MS',sans-serif;--body:'Figtree','Segoe UI',system-ui,sans-serif}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.4 var(--body)}
+button{font:600 15px var(--display);color:var(--ink);cursor:pointer}
+button:focus-visible,input:focus-visible{outline:3px solid var(--ask);outline-offset:3px}
+.btn{min-height:44px;padding:0 14px;border:3px solid var(--ink);border-radius:12px;background:#fff}
+.btn.primary{background:var(--sun)}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.lab{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px}
+.lab label{display:flex;align-items:center;gap:6px;min-height:44px}
+.lab input[type=number]{width:60px;height:44px;border:3px solid var(--ink);border-radius:12px;font:600 15px var(--display);padding:0 8px;background:#fff;color:var(--ink)}
+.lab p{margin:0}
+@media(prefers-color-scheme:dark){.lab label,.lab p{color:#f2f2f2}}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.panel{border:4px solid var(--ink);border-radius:22px;box-shadow:0 7px 0 var(--ink);background:var(--ink);color:var(--ink);max-width:1400px;margin:0 auto 18px}
+.panel>header{color:#fff;padding:12px 18px;font:600 22px var(--display)}
+.stage{position:relative;border-radius:0 0 17px 17px;overflow:clip;background:#FFB066}
+#scene{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.body{position:relative;padding:16px 14px 18px;display:grid;gap:16px}
+h3{margin:0;font:600 19px/1.2 var(--display)}
+p{margin:0}
+.top{display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap}
+.sign{flex:1 1 380px;max-width:820px;background:var(--paper);border:3px solid var(--ink);border-radius:14px;box-shadow:0 4px 0 var(--ink);padding:10px 16px}
+.sign.loose{flex:0 1 230px;background:#ffe9b8;font-weight:600}
+.themes{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(var(--cols),minmax(0,1fr));gap:16px 10px}
+.theme{position:relative;display:flex;flex-direction:column;min-width:0}
+.plinth{flex:1;display:flex;flex-direction:column;width:100%;padding:0;border:0;background:none;text-align:center;color:var(--ink);border-radius:14px}
+.zone{position:relative;height:var(--zone);flex:none}
+.q{position:absolute;inset:2px 0 auto;font:600 34px/1 var(--display);color:#fff;-webkit-text-stroke:6px var(--ink);paint-order:stroke fill}
+.mine{position:absolute;right:0;bottom:12px;padding:1px 7px;border:2px solid var(--ink);border-radius:99px;background:var(--paper);font:600 14px var(--display);z-index:2}
+.peb{position:absolute;left:50%;width:42px;height:20px;margin-left:-21px;display:block}
+.block{position:relative;flex:1;display:flex;flex-direction:column;gap:8px;align-items:center;justify-content:space-between;padding:12px 7px 10px;background:#F0D39A;border:3px solid var(--ink);border-radius:8px 8px 14px 14px;box-shadow:0 5px 0 var(--ink);transition:transform .12s,box-shadow .12s}
+.block::before{content:'';position:absolute;inset:-9px -5px auto;height:14px;background:#FFE9B8;border:3px solid var(--ink);border-radius:7px}
+.name{position:relative;font:600 15px/1.25 var(--display);overflow-wrap:anywhere;text-wrap:balance;margin:auto 0;padding-top:4px}
+.cta,.stand{padding:3px 9px;border:2px solid var(--ink);border-radius:10px;font:600 15px/1.25 var(--display);background:var(--paper)}
+.cta{background:var(--sun);white-space:nowrap}
+.plinth[aria-disabled=true]{cursor:not-allowed}
+.plinth[aria-disabled=true] .cta{background:var(--paper);border-style:dashed}
+button.plinth:hover:not([aria-disabled=true]) .block,.theme.over .block{transform:translateY(3px);box-shadow:0 2px 0 var(--ink);background:#FFE9B8}
+.theme.over .block{outline:4px dashed var(--ink);outline-offset:5px}
+.take{margin-top:10px;min-height:44px;padding:0 4px;width:100%;border:3px solid var(--ink);border-radius:12px;background:#fff}
+.take[hidden]{display:block;visibility:hidden}
+.start{margin-top:10px;width:100%;padding:0 4px;background:var(--sun)}
+.tally{position:absolute;left:0;right:0;font:600 24px/1 var(--display);color:#fff;-webkit-text-stroke:6px var(--ink);paint-order:stroke fill;z-index:3}
+.rank{position:absolute;left:-5px;top:-21px;min-width:30px;height:30px;padding:0 5px;border:3px solid var(--ink);border-radius:99px;background:var(--paper);font:600 16px/24px var(--display);z-index:4}
+[data-st=agenda] .stand{background:var(--sun)}
+[data-st=tied] .stand{background:#ffe7a3;border-style:dashed}
+[data-st=running] .stand{background:var(--ink);color:#fff}
+[data-st=running] .block{background:var(--sun);outline:4px solid var(--paper)}
+[data-st=off] .block,[data-st=discussed] .block{background:#E4DCD3}
+[data-st=off] .block::before,[data-st=discussed] .block::before{background:#F3EEE8}
+.tray{position:relative;z-index:6;padding:12px 16px 14px;background:var(--paper);border-top:4px solid var(--ink);border-radius:0 0 17px 17px;display:flex;gap:12px 22px;align-items:center;justify-content:center;flex-wrap:wrap}
+.hand{display:flex;align-items:center;gap:14px}
+.slots{display:flex;gap:6px}
+.slot{position:relative;width:56px;height:44px;border:3px dashed #a9a08c;border-radius:14px;background:#F4ECD8}
+.slot .peb{width:50px;height:24px;margin-left:-25px;top:7px;cursor:grab;touch-action:none;user-select:none}
+.slot.full{border-style:solid;border-color:var(--ink);background:#FFE9B8}
+.room{display:flex;align-items:center;gap:10px;flex:0 1 235px}
+.room b{font:600 19px var(--display)}
+.braz{flex:none;width:52px;height:74px;overflow:visible}
+.flame{transform-origin:30px 46px;transition:transform .5s cubic-bezier(.3,1.35,.5,1)}
+.rule{flex:1 1 300px;max-width:900px}
+.picks{flex:none;padding:8px 12px;border:3px dashed var(--ink);border-radius:12px;background:#ffe7a3;font:600 16px var(--display)}
+.topic{background:var(--paper);border:4px solid var(--ink);border-radius:18px;box-shadow:0 6px 0 var(--ink);padding:14px 16px 16px}
+.topic>header{display:flex;gap:14px;align-items:center}
+.topic h3{font-size:clamp(20px,3vw,28px);overflow-wrap:anywhere;text-wrap:balance}
+.who{flex:1;min-width:0}
+.clock{text-align:right;font:600 15px var(--display)}
+.clock b{display:block;font:600 32px/1 var(--display);font-variant-numeric:tabular-nums}
+.clock.late{padding:6px 10px;border:3px solid var(--ink);border-radius:12px;background:#ffd0c4}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-top:12px}
+.cols h4{margin:0 0 6px;padding:3px 10px;border-radius:9px;background:var(--col);color:#fff;font:600 16px var(--display)}
+.cols ul{list-style:none;margin:0;padding:0;display:grid;gap:7px}
+.cols li{padding:8px 11px;border:3px solid var(--ink);border-left:9px solid var(--col);border-radius:11px;background:#fff;font-weight:600;overflow-wrap:anywhere}
+.ghost{position:fixed;z-index:20;pointer-events:none;width:50px;height:24px;margin:-12px 0 0 -25px;left:0;top:0}
+@media(max-width:560px){.body{padding:12px 10px 16px;gap:14px}.sign{padding:8px 12px}.sign.loose{flex-basis:100%}.tray{padding:9px 10px 11px;gap:6px 14px}.slot{width:48px}.slot .peb{width:42px;margin-left:-21px;top:9px}.hand{gap:10px}.room .braz{display:none}.room b{font-size:16px}.topic{padding:11px 11px 13px}.topic .braz{width:38px}.topic>header{gap:9px}.clock b{font-size:25px}}
+</style>
+</head>
+<body>
+<div class="panel">
+  <header>Vote and discuss</header>
+  <div class="stage" id="stage">
+    <svg id="scene" aria-hidden="true"></svg>
+    <div class="body">
+      <div class="top" id="top"></div>
+      <div id="topic"></div>
+      <ol class="themes" id="themes"></ol>
+    </div>
+    <section class="tray" id="tray"></section>
+  </div>
+</div>
+<div class="lab" role="group" aria-label="Lab controls: the room">
+  <button class="btn" id="mate">Teammate drops a pebble</button>
+  <button class="btn" id="rest">Everyone else votes</button>
+  <button class="btn primary" id="close">Close voting</button>
+  <button class="btn" id="tie">Close with a tie</button>
+  <button class="btn primary" id="next">Start next topic</button>
+  <button class="btn" id="end">End topic</button>
+  <button class="btn" id="skip">Skip 2 minutes</button>
+  <button class="btn" id="reset">Reset</button>
+</div>
+<div class="lab" role="group" aria-label="Lab controls: settings">
+  <label>Themes <input id="n" type="number" min="3" max="10" value="8"></label>
+  <label>Most on one theme <input id="max" type="number" min="1" max="3" value="3"></label>
+  <label><input id="fac" type="checkbox"> I am the facilitator</label>
+  <label><input id="still" type="checkbox"> Reduced motion</label>
+</div>
+<div class="lab"><p id="note"></p></div>
+<script>
+const $=id=>document.getElementById(id),INK='#1d2433';
+const THEMES=[
+ ['Handover notes',['Short written handovers saved a lot of back and forth'],['Half the notes live in chat and vanish','Nobody knows which version is the latest'],['Where should handover notes live?']],
+ ['Too many meetings on the same day',['Quiet mornings worked really well'],['Tuesday has five meetings and no time to think','Some meetings have no clear purpose'],['Could two of these be a written update?']],
+ ['Planning around work that arrives late and changes our priorities',['We said no twice and nothing bad happened'],['Late requests pushed planned work out three times, and we only noticed at the end because nobody wrote down what had moved or why it moved.','Priorities changed without a clear reason'],['Who decides what gets dropped?','How much room should we leave for surprises?']],
+ ['Testing before release',['The checklist caught two real problems'],['Testing is squeezed into the last day'],['Can we test smaller pieces sooner?']],
+ ['Welcoming new people',['Pairing in the first week was great'],['Setup took three days','The guide is out of date'],[]],
+ ['Pairing more often',['Pairing spread knowledge quickly','It made hard work feel lighter'],[],['How do we make time for it?']],
+ ['Clearer goals',['The one page goal was easy to share'],['We could not tell if we were finished'],['What does done look like next time?']],
+ ['Slow feedback',['Quick demos got useful answers'],['Reviews waited for days'],['What is a fair time to wait?']],
+ ['Celebrating the small wins',['The Friday round of thanks'],['We rush to the next thing'],[]],
+ ['Tools that get in the way',['The new board is easier to read'],['Too many places to update'],['Which tool could we stop using?']],
+];
+const COLS=[['Went well','#1A7A42'],['To improve','#C93F27'],['Question','#2459B8']];
+const LABEL={running:'Discussing now',discussed:'✓ Discussed',agenda:'On the agenda',tied:'Tied, facilitator picks',off:'Not on the agenda'};
+const CREW=12,PEBBLES=3,TOPICS=3,TOPIC_MS=6*60e3,LOOSE=2;
+const word=n=>n===1?'pebble':'pebbles';
+
+/* ---- The pretend server. Only project() below reaches the screen. ---- */
+let S;
+const num=(id,lo,hi)=>Math.min(hi,Math.max(lo,Math.round(+$(id).value)||lo));
+function fresh(){
+ const n=num('n',3,10);
+ S={n,max:num('max',1,3),mates:Array.from({length:CREW-1},()=>[]),mine:[],closed:false,topic:null,discussed:[]};
+ for(let i=0;i<16;i++)mateCasts(i);
+ S.mine=[S.max>1?0:1,n>6?6:2];
+}
+function mateCasts(i){
+ const open=S.mates.filter(m=>m.length<PEBBLES);if(!open.length)return false;
+ const m=open.sort((a,b)=>b.length-a.length)[0];
+ const ok=[...Array(S.n).keys()].filter(t=>m.filter(x=>x===t).length<S.max);
+ const weight=t=>[5,3,6,2,1,2,4,2,1,1][t],sum=ok.reduce((a,t)=>a+weight(t),0);
+ let r=(i===undefined?Math.random():(i*.618)%1)*sum;
+ m.push(ok.find(t=>(r-=weight(t))<0)??ok[0]);return m.length===PEBBLES;
+}
+function count(){const c=Array(S.n).fill(0);[...S.mates,S.mine].flat().forEach(t=>c[t]++);return c}
+/** Same rule as src/retro/agenda.ts. */
+function agenda(c,order){
+ const voted=order.filter(t=>c[t]>0),last=voted[TOPICS-1];
+ if(last===undefined||voted.length===TOPICS)return{kind:'clear',topics:voted};
+ const sure=voted.filter(t=>c[t]>c[last]),tied=voted.filter(t=>c[t]===c[last]);
+ return sure.length+tied.length<=TOPICS+2?{kind:'clear',topics:[...sure,...tied]}:{kind:'pick',sure,tied,slots:TOPICS-sure.length};
+}
+/** The same shape PlayerView sends: own pebbles and one room count while open, totals only once closed. */
+function project(){
+ const spent=[...S.mates,S.mine].filter(m=>m.length===PEBBLES).length;
+ const v={kind:S.closed?'closed':'open',mine:[...S.mine],spent};
+ if(S.closed){v.tallies=count();v.order=[...v.tallies.keys()].sort((a,b)=>v.tallies[b]-v.tallies[a]||a-b);v.agenda=agenda(v.tallies,v.order)}
+ return{votes:v,topic:S.topic,discussed:[...S.discussed],left:PEBBLES-S.mine.length,max:S.max,n:S.n};
+}
+const started=v=>v.topic?[...v.discussed,v.topic.theme]:v.discussed;
+const picksLeft=v=>{const a=v.votes.agenda;return a?.kind==='pick'?a.slots-started(v).filter(t=>a.tied.includes(t)).length:null};
+function standing(v,t){const a=v.votes.agenda;return v.topic?.theme===t?'running':v.discussed.includes(t)?'discussed':(a.topics??a.sure).includes(t)?'agenda':a.kind==='pick'&&a.tied.includes(t)?'tied':'off'}
+function startable(v,t){const s=standing(v,t);return s==='agenda'||s==='discussed'||(s==='tied'&&picksLeft(v)>0)}
+
+/* ---- Drawing ---- */
+const still=()=>$('still').checked;
+const pebble=(style='',k='')=>`<svg class="peb" ${k?`data-p="${k}"`:''} style="${style}" viewBox="0 0 42 20" aria-hidden="true"><path d="M2 12L8 4 22 2 34 4 40 10 35 18H8Z" fill="#FFFDF5" stroke="${INK}" stroke-width="3" stroke-linejoin="round"/><path d="M6 13L35 13 33 16H9Z" fill="#E0D6C2"/></svg>`;
+const brazier=f=>`<svg class="braz" viewBox="0 0 60 84" aria-hidden="true"><g stroke="${INK}" stroke-width="3.5" stroke-linejoin="round"><path d="M18 60L10 82M42 60L50 82M30 60V82" stroke="#8A5638" stroke-width="6"/><g class="flame" style="transform:scale(${f})" stroke-width="0"><path d="M30 2L42 22 48 32 43 48H17L12 32 20 24Z" fill="#FF6A2B"/><path d="M30 20L38 36 35 48H24L21 36Z" fill="#FFD84A"/></g><path d="M4 44H56L46 62H14Z" fill="#7b6a91"/></g></svg>`;
+let V,cols=4,phone=false;
+function layout(){
+ const w=$('stage').clientWidth;phone=w<520;
+ cols=phone?2:w/S.n>=125?S.n:Math.ceil(S.n/2);
+}
+function render(){
+ const v=V=project(),open=v.votes.kind==='open',fac=$('fac').checked;layout();
+ const key=document.activeElement?.dataset?.k,theme=document.activeElement?.closest?.('.theme')?.dataset.t;
+ const cap=v.max===1?'one on a theme at most':v.max>=PEBBLES?'more than one on a theme if you like':`up to ${v.max} on one theme`;
+ $('top').innerHTML=(open?`<section class="sign"><h3>What should we talk about?</h3><p>Drop your ${PEBBLES} pebbles on the themes worth discussing, ${cap}. Take one back any time. The wall hides every total until the facilitator closes voting.</p></section>`
+  :v.topic?'':`<section class="sign"><h3>${v.discussed.length?'Next on the ridge':'The wall is down'}</h3><p>${v.discussed.length?'Pick up the next topic when the facilitator starts it.':'Every pebble the room dropped, stacked by theme. Most pebbles first.'}</p></section>`)
+  +(v.topic?'':`<p class="sign loose" data-ungrouped="${LOOSE}">${LOOSE} cards are not in a theme, so they cannot get pebbles.</p>`);
+ $('themes').style.setProperty('--cols',cols);
+ const ids=open?[...Array(v.n).keys()]:v.votes.order;
+ const most=open?1:Math.max(1,...v.votes.tallies),room=v.topic?(phone?48:64):phone?92:150,pitch=open?12:Math.min(12,room/most);
+ const zone=r=>open?80:pitch*Math.max(...v.votes.order.slice(r-r%cols,r-r%cols+cols).map(t=>v.votes.tallies[t]))+54;
+ const at=(i,k='')=>pebble(`bottom:${5+i*pitch}px;transform:translateX(${[0,3,-2,2][i%4]}px);z-index:1`,k);
+ $('themes').innerHTML=ids.map((t,r)=>{
+  const name=THEMES[t][0];
+  if(open){
+   const m=v.votes.mine.filter(x=>x===t).length,why=v.left===0?'None left':m>=v.max?'Limit reached':'';
+   return`<li class="theme" style="--zone:${zone(r)}px" data-t="${t}"><button class="plinth" data-k="cast${t}" data-cast ${why?'aria-disabled="true"':''}><span class="zone"><span class="q" aria-hidden="true">?</span>${[...Array(m)].map((_,i)=>at(i,`${t}-${i}`)).join('')}${m?`<span class="mine">${m} yours</span>`:''}</span><span class="block"><span class="name">${name}</span><span class="cta">${why||'Drop a pebble'}</span></span></button><button class="take" data-k="take${t}" data-take ${m?'':'hidden'}>Take one back<span class="sr"> from ${name}</span></button></li>`;
+  }
+  const c=v.votes.tallies[t],st=standing(v,t);
+  return`<li class="theme" style="--zone:${zone(r)}px" data-t="${t}" data-st="${st}"><div class="plinth"><span class="zone"><span class="tally" style="bottom:${12+(c?c*pitch+10:0)}px">${c}<span class="sr"> ${word(c)}</span></span>${[...Array(c)].map((_,i)=>at(i)).join('')}</span><span class="block"><span class="rank" aria-hidden="true">${r+1}</span><span class="name">${name}</span><span class="stand">${LABEL[st]}</span></span></div>${fac&&startable(v,t)?`<button class="btn start" data-k="start${t}" data-start>${st==='discussed'?'Start again':st==='tied'?'Pick this':'Start topic'}<span class="sr">: ${name}</span></button>`:''}</li>`;
+ }).join('');
+ topic(v);
+ const p=picksLeft(v);
+ $('tray').innerHTML=open?`<div class="hand"><div class="slots" aria-hidden="true">${[...Array(PEBBLES)].map((_,i)=>`<span class="slot ${i<v.left?'full':''}">${i<v.left?pebble('',`hand-${i}`):''}</span>`).join('')}</div><div><h3 role="status">${v.left} ${word(v.left)} left</h3><p>${v.left?'Click a plinth, or drag one over.':'Take one back to change your mind.'}</p></div></div>
+  <div class="room">${brazier(.25+.75*v.votes.spent/CREW)}<p><b data-spent="${v.votes.spent}">${v.votes.spent} of ${CREW}</b> ${v.votes.spent===CREW?'have voted. The wall can come down.':'people have dropped all their pebbles.'}</p></div>`
+  :`<p class="rule" data-tie-rule>The top three themes by votes are discussed. If themes tie for third place and including them all makes five topics or fewer, they are all discussed; otherwise the facilitator picks among the tied themes.</p>${p>0?`<p class="picks" data-picks="${p}">The facilitator picks ${p} more of the tied themes.</p>`:''}`;
+ if(key)(document.querySelector(`[data-k="${key}"]:not([hidden])`)??document.querySelector(`[data-k="cast${theme}"]`))?.focus({preventScroll:true});
+ $('mate').disabled=$('rest').disabled=!open||S.mates.every(m=>m.length===PEBBLES);$('close').disabled=!open;
+ $('next').disabled=open||nextTopic(v)===undefined;$('end').disabled=$('skip').disabled=!v.topic;
+ scene();
+}
+const nextTopic=v=>v.votes.order.find(t=>startable(v,t)&&!v.discussed.includes(t));
+function topic(v){
+ if(!v.topic){$('topic').innerHTML='';return}
+ const[name,...groups]=THEMES[v.topic.theme];
+ $('topic').innerHTML=`<section class="topic" data-topic="${v.topic.theme}"><header>${brazier(1)}<div class="who"><p>Now discussing</p><h3>${name}</h3></div><div class="clock" id="clock" role="timer"><b></b><span></span></div></header><div class="cols">${groups.map((g,i)=>g.length?`<div style="--col:${COLS[i][1]}"><h4>${COLS[i][0]}</h4><ul>${g.map(c=>`<li>${c}</li>`).join('')}</ul></div>`:'').join('')}</div></section>`;
+ tick();
+}
+function tick(){
+ if(!V?.topic||!$('clock'))return;
+ const ms=V.topic.endsAt-Date.now(),s=Math.ceil(Math.abs(ms)/1000);
+ $('clock').classList.toggle('late',ms<0);
+ $('clock').firstChild.textContent=`${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`;$('clock').lastChild.textContent=ms<0?'over time':'left';
+ document.querySelector('.topic .flame').style.transform=`scale(${Math.max(0,ms/TOPIC_MS)*.85+(ms>0?.15:0)})`;
+}
+setInterval(tick,500);
+
+/** The ridge, and while voting is open the one wall in front of it. The wall's facets are its break pieces. */
+function scene(){
+ const w=$('stage').clientWidth,h=$('stage').clientHeight-$('tray').offsetHeight+6,svg=$('scene');
+ svg.setAttribute('viewBox',`0 0 ${w} ${$('stage').clientHeight}`);
+ const x=f=>f*w,y=f=>f*h,ln=`stroke="${INK}" stroke-width="3" stroke-linejoin="round"`;
+ const peaks=[[0,.5],[.1,.36],[.2,.5],[.32,.33],[.42,.49],[.56,.35],[.68,.5],[.82,.32],[.92,.46],[1,.38]];
+ svg.innerHTML=`<defs><linearGradient id="sky" x2="0" y2="1"><stop stop-color="#5872CF"/><stop offset=".6" stop-color="#FFB066"/></linearGradient></defs><path d="M0 0H${w}V${h}H0Z" fill="url(#sky)"/>
+ <circle cx="${x(.93)}" cy="${y(.2)}" r="34" fill="#FF7F3A"/>
+ <path d="M${x(.12)} ${h}L${x(.55)} ${y(.06)} ${x(.64)} ${y(.02)} ${x(1.02)} ${y(.6)}V${h}Z" fill="#F3EEF2" ${ln}/>
+ <path d="M${peaks.map(([a,b])=>`${x(a)} ${y(b+.12)}`).join('L')}V${h}H0Z" fill="#8d74ad"/>
+ <path d="M0 ${y(.66)}L${x(.3)} ${y(.6)} ${x(.7)} ${y(.64)} ${w} ${y(.57)}V${h}H0Z" fill="#78CC5C" ${ln}/>
+ <path d="M0 ${y(.82)}L${x(.4)} ${y(.78)} ${w} ${y(.84)}V${h}H0Z" fill="#66C04F"/><g id="wall"></g>`;
+ if(V.votes.kind==='open')$('wall').innerHTML=wall(w,h);
+}
+function wall(w,h){
+ const nx=Math.max(4,Math.round(w/130)),top=$('top').offsetHeight*.55+16,ny=Math.max(3,Math.round((h-top)/120));
+ const j=(a,b)=>{const s=Math.sin(a*127.1+b*311.7)*43758.5;return s-Math.floor(s)-.5};
+ const P=(i,k)=>[(i+(i&&i<nx?j(i,k)*.55:0))*w/nx,top+(k+(k<ny?j(k,i+9)*.5:0))*(h-top)/ny];
+ const tone=['#8570a6','#9580b5','#a58bc4','#8d78ad'];let out='';
+ for(let i=0;i<nx;i++)for(let k=0;k<ny;k++){const a=P(i,k),b=P(i+1,k),c=P(i+1,k+1),d=P(i,k+1);
+  [[a,b,c],[a,c,d]].forEach((t,q)=>out+=`<path class="shard" d="M${t.map(p=>p.map(Math.round).join(' ')).join('L')}Z" fill="${tone[Math.floor((j(i*3+q,k*5)+.5)*4)]}" stroke="#5d4a7c" stroke-width="2" stroke-linejoin="round"/>`)}
+ const edge=[...Array(nx+1).keys()].map(i=>P(i,0).map(Math.round).join(' ')).join('L');
+ return out+`<path class="edge" d="M${edge}" fill="none" stroke="${INK}" stroke-width="4" stroke-linejoin="round"/>`;
+}
+
+/* ---- Motion. State is always final first; motion only replays how it got there. ---- */
+const SPRING='cubic-bezier(.3,1.35,.5,1)';
+const box=s=>document.querySelector(s)?.getBoundingClientRect();
+function fly(el,from){
+ if(still()||!el||!from)return;const r=el.getBoundingClientRect(),base=el.style.transform||'';
+ const dx=from.left+from.width/2-r.left-r.width/2,dy=from.top+from.height/2-r.top-r.height/2;
+ el.animate([{transform:`translate(${dx}px,${dy}px)`},{transform:`translate(${dx/2}px,${Math.min(dy,0)-50}px)`,offset:.5},{transform:base||'none'}],{duration:340,easing:'ease-in'});
+ el.closest('.theme')?.querySelector('.block').animate([{transform:'none'},{transform:'translateY(4px)'},{transform:'none'}],{duration:160,delay:340});
+}
+function cast(t,from){
+ const m=V.votes.mine.filter(x=>x===t).length;
+ if(S.closed||V.left===0||m>=V.max)return false;
+ from??=box(`[data-p="hand-${V.left-1}"]`);
+ S.mine.push(t);render();fly(document.querySelector(`[data-p="${t}-${m}"]`),from);return true;
+}
+function take(t){
+ const i=S.mine.indexOf(t);if(S.closed||i<0)return;
+ const from=box(`[data-p="${t}-${S.mine.filter(x=>x===t).length-1}"]`);
+ S.mine.splice(i,1);render();fly(document.querySelector(`[data-p="hand-${V.left-1}"]`),from);
+}
+const spots=()=>new Map([...document.querySelectorAll('.theme')].map(e=>[e.dataset.t,e.getBoundingClientRect()]));
+function slide(was){document.querySelectorAll('.theme').forEach(e=>{const a=was.get(e.dataset.t),b=e.getBoundingClientRect();if(a)e.animate([{transform:`translate(${a.left-b.left}px,${a.top-b.top}px)`},{transform:'none'}],{duration:450,delay:80,fill:'backwards',easing:'cubic-bezier(.3,1.1,.5,1)'})})}
+/** D22: freeze 80 ms, then the wall's pieces fly and shrink while the stacks drop in together. */
+function closeVoting(){
+ const was=spots(),old=$('wall').innerHTML,w=$('stage').clientWidth;
+ S.closed=true;render();if(still())return;
+ slide(was);$('wall').innerHTML=old;$('wall').querySelector('.edge')?.remove();
+ let last;document.querySelectorAll('.shard').forEach((e,i)=>{
+  const b=e.getBBox(),cx=b.x+b.width/2,dx=(cx-w/2)*.5+(i%5-2)*16;
+  e.style.transformBox='fill-box';e.style.transformOrigin='center';
+  last=e.animate([{transform:'none',opacity:1},{transform:`translate(${dx*.5}px,${-50-i%4*22}px) rotate(${(i%7-3)*16}deg) scale(.75)`,opacity:1,offset:.4},{transform:`translate(${dx}px,${150+i%5*30}px) rotate(${(i%7-3)*55}deg) scale(0)`,opacity:1}],{duration:700,delay:80,fill:'both',easing:'ease-out'})});
+ const wallNow=$('wall');last&&(last.onfinish=()=>{if(S.closed)wallNow.innerHTML=''});
+ const most=Math.max(1,...V.votes.tallies),gap=Math.min(45,700/most);
+ document.querySelectorAll('.theme').forEach(e=>{
+  const ps=e.querySelectorAll('.peb');
+  ps.forEach((p,i)=>p.animate([{transform:'translateY(-190px)',opacity:0},{opacity:1,offset:.2},{transform:p.style.transform}],{duration:300,delay:430+i*gap,fill:'backwards',easing:'cubic-bezier(.5,0,.8,1)'}));
+  e.querySelector('.tally').animate([{opacity:0},{opacity:1}],{duration:200,delay:730+most*gap,fill:'backwards'})});
+}
+function startTopic(t){
+ const was=spots();if(S.topic)S.discussed=[...new Set([...S.discussed,S.topic.theme])];
+ S.topic={theme:t,endsAt:Date.now()+TOPIC_MS};render();if(still())return;
+ slide(was);document.querySelector('.topic').animate([{transform:'translateY(60px) scale(.94)',opacity:0},{transform:'none',opacity:1}],{duration:400,easing:SPRING});
+}
+function endTopic(){const was=spots();S.discussed=[...new Set([...S.discussed,S.topic.theme])];S.topic=null;render();if(!still())slide(was)}
+/** Votes where third place is shared by every theme below the top two. */
+function makeTie(){
+ const mine=t=>S.mine.filter(x=>x===t).length,order=[...Array(S.n).keys()].sort((a,b)=>mine(b)-mine(a)||a-b),c=S.n>7?2:S.n===3?8:3;
+ const pile=order.flatMap((t,r)=>Array(Math.max(0,[9,8][r]??c)-mine(t)).fill(t));
+ S.mates=S.mates.map(()=>[]);pile.forEach((t,i)=>S.mates[i%S.mates.length].push(t));
+ S.topic=null;S.discussed=[];
+ if(S.closed){S.closed=false;render()}closeVoting();
+}
+
+/* ---- Input ---- */
+$('themes').onclick=e=>{const b=e.target.closest('button');if(!b)return;const t=+b.closest('.theme').dataset.t;
+ if('cast'in b.dataset)cast(t);else if('take'in b.dataset)take(t);else startTopic(t)};
+$('tray').onpointerdown=e=>{
+ const p=e.target.closest('.peb');if(!p||!p.dataset.p)return;e.preventDefault();
+ const g=p.cloneNode(true);g.removeAttribute('data-p');g.classList.replace('peb','ghost');document.body.append(g);p.style.opacity=.25;
+ const put=q=>g.style.transform=`translate(${q.clientX}px,${q.clientY}px)`;put(e);
+ const over=q=>document.elementFromPoint(q.clientX,q.clientY)?.closest('.theme');
+ const move=q=>{if(q.pointerId!==e.pointerId)return;put(q);const o=over(q);document.querySelectorAll('.theme.over').forEach(x=>x!==o&&x.classList.remove('over'));o?.classList.add('over')};
+ const done=q=>{if(q.pointerId!==e.pointerId)return;removeEventListener('pointermove',move);removeEventListener('pointerup',done);removeEventListener('pointercancel',done);
+  const o=q.type==='pointerup'&&over(q),from=g.getBoundingClientRect();g.remove();p.style.opacity='';document.querySelectorAll('.theme.over').forEach(x=>x.classList.remove('over'));
+  if(o)cast(+o.dataset.t,from)};
+ addEventListener('pointermove',move);addEventListener('pointerup',done);addEventListener('pointercancel',done);
+};
+const say=t=>$('note').textContent='Lab note: '+t;
+const START='only your own pebbles and the one room count reach this screen while voting is open.';
+$('mate').onclick=()=>{const done=mateCasts();render();say(done?'a teammate dropped their last pebble, so the room count went up by one. Nothing else moved.':'a teammate dropped a pebble and still holds some, so nothing on the screen moved.')};
+$('rest').onclick=()=>{while(S.mates.some(m=>m.length<PEBBLES))mateCasts();render();say('all 11 teammates voted. Only the room count moved.')};
+$('close').onclick=()=>{closeVoting();say('the wall is the only thing that breaks. Every pebble in the stacks looks the same, yours included.')};
+$('tie').onclick=()=>{makeTie();say(V.votes.agenda.kind==='pick'?'too many themes tie for third place, so the facilitator picks. Tick "I am the facilitator" to pick on the plinths.':'the tie for third place fits in five topics, so every tied theme is discussed.')};
+$('next').onclick=()=>startTopic(nextTopic(V));$('end').onclick=endTopic;$('skip').onclick=()=>{S.topic.endsAt-=120e3;tick()};
+const reset=()=>{fresh();render();say(START)};
+$('reset').onclick=reset;$('n').onchange=()=>{$('n').value=num('n',3,10);reset()};$('max').onchange=()=>{$('max').value=num('max',1,3);reset()};
+$('fac').onchange=render;$('still').onchange=render;
+$('still').checked=matchMedia('(prefers-reduced-motion:reduce)').matches;
+reset();
+let seen=$('stage').clientWidth;new ResizeObserver(()=>{const w=$('stage').clientWidth;if(w!==seen){seen=w;render()}}).observe($('stage'));
+document.fonts?.ready.then(()=>scene());
+</script>
+</body>
+</html>

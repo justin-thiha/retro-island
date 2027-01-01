@@ -1,5 +1,5 @@
 import { createRef, Suspense, useEffect, useState } from 'react';
-import { Canvas, useThree } from '@react-three/fiber';
+import { Canvas, useThree, type RootState } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import { PALETTE, PALETTE_NAMES } from '../../net/protocol';
 import { InkHull, noInk } from '../look/InkHull';
@@ -7,6 +7,7 @@ import { HouseHead, type HouseHeadHandle, type OneShot } from './HouseHead';
 import { ACTS } from './idle';
 import { STILL, type Locomotion, type Motion } from './locomotion';
 import { IDLE, PRESETS } from './preset';
+import { Smoke } from './Smoke';
 
 declare global {
   interface Window {
@@ -44,6 +45,9 @@ function Framing({ view }: { view: View }) {
   return <OrbitControls key={view} target={CAMERAS[view].target} />;
 }
 
+/** On the renderer, not `scene.background`: a colour there makes three.js clear before InkHull's ink pass too, wiping the painted one. */
+const paintSky = ({ gl }: RootState) => gl.setClearColor('#AEDDF3');
+
 const BUTTON = { font: '500 13px system-ui, sans-serif', padding: '4px 10px', borderRadius: 999, border: '1px solid #c9d6d2', background: '#fff', cursor: 'pointer' } as const;
 const PRESSED = { ...BUTTON, background: '#237A76', color: '#fff', borderColor: '#237A76' } as const;
 
@@ -73,8 +77,7 @@ export function CharacterLab() {
 
   return (
     <main style={{ position: 'fixed', inset: 0, background: '#EEF3F1' }}>
-      <Canvas data-testid="character-lab" flat camera={{ fov: 35, near: 0.05, far: 200 }}>
-        <color attach="background" args={['#AEDDF3']} />
+      <Canvas data-testid="character-lab" flat camera={{ fov: 35, near: 0.05, far: 200 }} onCreated={paintSky}>
         <hemisphereLight args={['#fff6e8', '#9fc2b8', 1.4]} />
         <directionalLight position={[5, 10, 6]} intensity={1.8} />
         <mesh rotation-x={-Math.PI / 2} onUpdate={noInk}>
@@ -85,7 +88,8 @@ export function CharacterLab() {
           <Lineup loop={loop} scheduler={scheduler} solo={view === 'close'} onReady={() => setReady(true)} />
         </Suspense>
         <Framing view={view} />
-        <InkHull />
+        <Smoke />
+        <InkHull ink />
       </Canvas>
       <nav style={{ position: 'absolute', left: 16, top: 16, right: 16, display: 'flex', flexWrap: 'wrap', gap: 6 }}>
         {LOOP_NAMES.map((l) => (

@@ -1,4 +1,4 @@
-import type { Column, Phase } from '../retro/types';
+import type { Phase } from '../retro/types';
 
 /** Generic retrospective copy (D1). Display order comes from PHASES. */
 export const PHASE_INFO: Readonly<Record<Phase, { readonly label: string; readonly goal: string }>> = {
@@ -12,7 +12,7 @@ export const PHASE_INFO: Readonly<Record<Phase, { readonly label: string; readon
   },
   gather: {
     label: 'Gather reflections',
-    goal: 'Write cards on what went well, what to improve and what to ask. They stay face down until the reveal.',
+    goal: 'Write a card for anything worth raising, in the column it fits. Cards stay face down until the reveal.',
   },
   cluster: {
     label: 'Cluster and clarify',
@@ -24,19 +24,10 @@ export const PHASE_INFO: Readonly<Record<Phase, { readonly label: string; readon
   },
   actions: {
     label: 'Agree actions',
-    goal: 'Turn the discussion into actions, each with an owner and a due date.',
+    goal: 'Turn the discussion into actions. Each one needs only its outcome.',
   },
   done: {
     label: 'Retro finished',
     goal: 'The notes are printed at the summit. The facilitator keeps the file.',
   },
-};
-
-/** The three card columns: the question each asks, its colour, and a darker shade for edges. */
-export const COLUMN_INFO: Readonly<
-  Record<Column, { readonly question: string; readonly colour: string; readonly shade: string }>
-> = {
-  well: { question: 'What went well?', colour: '#1A7A42', shade: '#125C31' },
-  improve: { question: 'What could be improved?', colour: '#C93F27', shade: '#96301E' },
-  ask: { question: 'What questions remain?', colour: '#2459B8', shade: '#1A4289' },
 };

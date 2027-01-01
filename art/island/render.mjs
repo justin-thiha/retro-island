@@ -1,5 +1,5 @@
 // Re-renders the island references from lab.html with the look in look.json.
-// Usage, from the repo root: node art/island/render.mjs
+// Usage, from the repo root: node art/island/render.mjs, or with `outcomes` for only the summit's flags, drafts and lanterns (T90, T93).
 // The lab loads three.js r169 from jsDelivr, so this needs network access.
 import { chromium } from 'playwright';
 import fs from 'node:fs';
@@ -26,11 +26,27 @@ async function shoot(view, minute, file) {
   await page.waitForTimeout(2500);
   await (await page.$('#view')).screenshot({ path: path.join(dir, file) });
 }
-await shoot('island', null, look.references.island);
-await shoot('trail', 15, look.references.trail);
-for (const [id, s] of Object.entries(look.stations)) await shoot(id, null, s.reference);
-for (const [i, m] of [0, 30, 60].entries()) await shoot('trail', m, look.references.sky[i]);
+const wider = Object.entries(look.stations.meadow.references);
+const only = process.argv[2] === 'outcomes';
+if (!only) {
+  await shoot('island', null, look.references.island);
+  await shoot('trail', 15, look.references.trail);
+  await shoot('throwables', null, look.references.throwables);
+  for (const [id, s] of Object.entries(look.stations)) await shoot(id, null, s.reference);
+  for (const [count, file] of wider) {
+    await page.evaluate((n) => window.__lab.setColumns(n), Number(count));
+    await shoot('meadow', null, file);
+  }
+  await page.evaluate(() => window.__lab.setColumns(3));
+  for (const [i, m] of [0, 30, 60].entries()) await shoot('trail', m, look.references.sky[i]);
+}
+// The summit with a usual number of outcomes, then with the most a retro is designed for.
+const outcomes = look.stations.summit.references;
+for (const [file, pick] of [[outcomes.outcomes, { flags: 5, insights: 3 }], [outcomes.full, { flags: 16, insights: 24 }], [outcomes.drafts, { flags: 6, drafts: 3, insights: 2 }]]) {
+  await page.evaluate((p) => window.__lab.setOutcomes({ drafts: 0, ...p }), pick);
+  await shoot('outcomes', null, file);
+}
 
 await browser.close();
 if (errors.length) { console.error(errors.join('\n')); process.exit(1); }
-console.log('rendered', 5 + Object.keys(look.stations).length, 'images');
+console.log('rendered', 3 + (only ? 0 : 6 + Object.keys(look.stations).length + wider.length), 'images');

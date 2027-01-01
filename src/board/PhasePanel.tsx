@@ -2,11 +2,10 @@ import type { ComponentType } from 'react';
 import { useRetro } from '../app/store';
 import type { Phase } from '../retro/types';
 import { ContextPanel } from './ContextPanel';
-import { ActionsPanel } from './phases/actions/ActionsPanel';
 import { ClusterPanel } from './phases/cluster/ClusterPanel';
-import { FinishedPanel } from './phases/done/FinishedPanel';
 import { GatherPanel } from './phases/gather/GatherPanel';
 import { ReviewPanel } from './phases/review/ReviewPanel';
+import { SummitPanel } from './phases/summit/SummitPanel';
 import { VotePanel } from './phases/vote/VotePanel';
 
 /** Each phase ticket (T10 to T15) registers its board controls here. */
@@ -16,8 +15,8 @@ export const PANELS: Partial<Record<Phase, ComponentType>> = {
   gather: GatherPanel,
   cluster: ClusterPanel,
   vote: VotePanel,
-  actions: ActionsPanel,
-  done: FinishedPanel,
+  actions: SummitPanel,
+  done: SummitPanel,
 };
 
 export function PhasePanel() {

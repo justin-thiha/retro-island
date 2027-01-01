@@ -1,9 +1,12 @@
-import { useId, type CSSProperties } from 'react';
+import { useId } from 'react';
 import { useRetro } from '../app/store';
+import type { Format } from '../retro/formats';
 import type { PublicCard } from '../retro/project';
+import { AuthorPlate } from './AuthorPlate';
+import { columnStyle } from './columnStyle';
 import { clusterGroups } from './phases/cluster/cluster';
-import { COLUMN_INFO } from './phases';
 import { ProjectButton } from './ProjectButton';
+import { Reactions } from './Reactions';
 
 /** Every revealed card, grouped by theme, each one a click from the crystal. */
 export function CrystalPanel() {
@@ -21,12 +24,14 @@ export function CrystalPanel() {
         <p data-crystal-now={projected?.id ?? ''}>
           {projected ? (
             <>
-              On the crystal: <strong>{projected.text}</strong>
+              On the crystal: <strong>{projected.text}</strong> {projected.author && <AuthorPlate author={projected.author} />}
             </>
           ) : (
             'The crystal is empty. Project a card so everyone on the island can read it.'
           )}
         </p>
+        {/* While a topic runs, reactions count for it, in the banner. */}
+        {view.topic === null && <Reactions />}
         <button
           type="button"
           className="btn small"
@@ -45,7 +50,7 @@ export function CrystalPanel() {
             <h3>{g.name}</h3>
             <ul>
               {g.cards.map((c) => (
-                <PickerCard key={c.id} card={c} />
+                <PickerCard key={c.id} card={c} format={view.format} />
               ))}
             </ul>
           </section>
@@ -55,12 +60,12 @@ export function CrystalPanel() {
   );
 }
 
-function PickerCard({ card }: { card: PublicCard }) {
+function PickerCard({ card, format }: { card: PublicCard; format: Format }) {
   const textId = useId();
-  const info = COLUMN_INFO[card.column];
   return (
-    <li className="crystal-card" data-picker-card={card.id} style={{ '--col': info.colour } as CSSProperties}>
+    <li className="crystal-card" data-picker-card={card.id} style={columnStyle(format, card.column)}>
       <p id={textId}>{card.text}</p>
+      {card.author && <AuthorPlate author={card.author} />}
       <ProjectButton card={card.id} describedBy={textId} />
     </li>
   );

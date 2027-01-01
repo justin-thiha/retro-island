@@ -6,11 +6,15 @@
 // site deploys by hand.
 
 import type { PlayerView } from '../retro/project';
-import { parseInitials } from '../retro/rules';
-import { PHASES, type CardId, type Initials, type PlayerEvent, type PlayerId, type Rejection } from '../retro/types';
-import type { ToyRef } from '../toys/model';
+import { NEW_ITEM, parseInitials } from '../retro/rules';
+import { formatOf } from '../retro/formats';
+import { PHASES, type CardId, type Initials, type PlayerEvent, type PlayerId, type Rejection, type ThemeId } from '../retro/types';
+import { parseExtras, parseExtrasPatch, type Extras } from '../toys/extras';
+import { PLANE_IDS, type PlaneId, type ToyRef } from '../toys/model';
+import { isReaction, REACTIONS, type Reaction, type ReactionCounts, type ReactionTarget } from '../toys/reactions';
 import type { Vec3 } from '../world/vec3';
-import { FAIL, id } from './codec';
+import { FAIL, id, isFields } from './codec';
+import { fromLegacy, toLegacy, upgradeEvent } from './legacyAction';
 import { playerEvent } from './retroCodecs';
 
 declare const brand: unique symbol;
@@ -44,6 +48,19 @@ export const PALETTE_NAMES: Readonly<Record<Colour, string>> = {
 };
 
 export const NAME_MAX = 24;
+/**
+ * The join's protocol number. The server admits MIN_PROTOCOL and up, a number above PROTOCOL
+ * included (a newer page on an older server; changes are additive). A join without the field is
+ * protocol 1: every page deployed before T112.
+ */
+export const PROTOCOL = 3;
+/**
+ * Not raised with PROTOCOL: the site deploys by hand after the Worker, so until it does the live
+ * page may send no protocol at all, and a higher minimum would lock every room.
+ */
+export const MIN_PROTOCOL = 1;
+/** The first protocol whose pages draw a format's own columns (T82). Older ones know only the classic three and crash on others. A page from before T112 cannot read `outdated` either: it stays on Connecting until someone reloads it. */
+export const FORMATS_PROTOCOL = 3;
 /** join and pos. */
 const CLIENT_FRAME_MAX = 512;
 /**
@@ -95,7 +112,9 @@ export type ToyRejection =
    */
   | { readonly code: 'player-unavailable' }
   /** A throw or set-down from someone whose head carries nobody, or naming a rider that is not the top. */
-  | { readonly code: 'not-carrying' };
+  | { readonly code: 'not-carrying' }
+  /** A second reaction within REACTION_GAP_MS, on the island or the board. */
+  | { readonly code: 'too-soon' };
 
 export type WireReason = Rejection | { readonly code: 'malformed' } | ToyRejection;
 
@@ -123,7 +142,8 @@ export type WireCarry =
 /**
  * Why a join got no session. Every refusal closes the socket. `room-closed` also covers a room
  * that was never created: the two cannot be told apart without a tombstone. `replaced` goes to
- * the older socket when the same token joins again. `free` lists, in palette order, the colours
+ * the older socket when the same token joins again, `reclaimed` when another browser resumed the
+ * player through the facilitator link. `free` lists, in palette order, the colours
  * the same join would be admitted with.
  */
 export type Refusal =
@@ -131,7 +151,16 @@ export type Refusal =
   | { readonly reason: 'room-closed' }
   | { readonly reason: 'removed' }
   | { readonly reason: 'replaced' }
+  | { readonly reason: 'reclaimed' }
+  /** The page's protocol is below MIN_PROTOCOL, or below what the room's format needs: it must reload to get the current build. */
+  | { readonly reason: 'outdated' }
   | { readonly reason: 'colour-taken'; readonly free: readonly Colour[] };
+
+/**
+ * A refusal as the client reads it. `unrecognised` is a reason this page does not know, from a
+ * newer server; it is final like the rest. Client-only: no ServerMessage carries it.
+ */
+export type ClientRefusal = Refusal | { readonly reason: 'unrecognised' };
 
 /** A stop on the island, as a point on the ground plane. */
 export interface Point {
@@ -140,13 +169,21 @@ export interface Point {
 }
 
 export type ClientMessage =
-  /** A returning token ignores `name`, `initials` and `colour`: the room keeps what it admitted first. */
+  /**
+   * A returning token ignores `name`, `initials` and `colour`: the room keeps what it admitted first.
+   * `facToken` settles only who you are: a token new to the room comes back as the one player who has
+   * claimed with the facilitator link. The role still takes a claim. `reconnect` marks a socket the
+   * client reopened by itself, which never takes the player back from another browser.
+   */
   | {
       readonly type: 'join';
+      readonly protocol: number;
       readonly token: PlayerToken;
       readonly name: string;
       readonly initials: Initials;
       readonly colour: Colour;
+      readonly facToken?: FacToken;
+      readonly reconnect?: true;
     }
   | ({ readonly type: 'pos' } & Pose)
   | { readonly type: 'event'; readonly id: EventId; readonly event: PlayerEvent }
@@ -160,9 +197,9 @@ export type ClientMessage =
   | { readonly type: 'drop'; readonly id: EventId }
   /** Throw what you hold. The server computes where it lands. */
   | { readonly type: 'throw'; readonly id: EventId; readonly from: Vec3; readonly v: Vec3 }
-  /** Facilitator only: the dock kill flag. Off sends every toy home and refuses grabs. */
-  | { readonly type: 'grabbing'; readonly id: EventId; readonly on: boolean }
-  /** Lift a player onto your head, with their whole stack. Covered by the grabbing flag. */
+  /** Facilitator only: switch some of the room's extras (D18). Booleans only; an extra switched off drops everything of its kind. */
+  | { readonly type: 'extras'; readonly id: EventId; readonly extras: Partial<Extras> }
+  /** Lift a player onto your head, with their whole stack. Covered by the throwPlayers extra. */
   | { readonly type: 'grabPlayer'; readonly id: EventId; readonly target: PlayerId }
   /** Throw the top of your stack. `target` names it, so a stale throw is refused rather than throwing someone else. */
   | { readonly type: 'throwPlayer'; readonly id: EventId; readonly target: PlayerId; readonly v: Vec3 }
@@ -172,6 +209,8 @@ export type ClientMessage =
   | { readonly type: 'struggle'; readonly id: EventId }
   /** Land on the roof of the top of a stack and ride it. */
   | { readonly type: 'climb'; readonly id: EventId; readonly onto: PlayerId }
+  /** A quick reaction (T68): over your own head, or into the board's count without your name. Never both (D5). */
+  | { readonly type: 'react'; readonly id: EventId; readonly reaction: Reaction; readonly on: 'head' | 'board' }
   /**
    * Whether this player may be grabbed: sent on every change and on every socket open.
    * Busy means typing, on the board, respawning, in flight or just landed. Unknown counts as busy.
@@ -207,16 +246,20 @@ export type ServerMessage =
    */
   | {
       readonly type: 'toys';
-      readonly on: boolean;
+      readonly extras: Extras;
       readonly carried: readonly WireCarry[];
       /** Sorted by rider id; absent when nobody rides anybody. */
       readonly riders?: readonly WireRider[];
+      /** Room totals for the board's current topic or crystal card, naming nobody; absent while there are none. */
+      readonly reactionCounts?: ReactionCounts;
     }
   /**
    * An impulse for one player's body (T41, D11): a throw, a set-down or a wriggle hop.
    * Sent to everyone; only that player's own client applies it, simulating its own flight.
    */
-  | { readonly type: 'launch'; readonly player: PlayerId; readonly v: Vec3 };
+  | { readonly type: 'launch'; readonly player: PlayerId; readonly v: Vec3 }
+  /** A reaction over its sender's head (T68). It says nothing of the board: no topic, card or count (D5). */
+  | { readonly type: 'reaction'; readonly player: PlayerId; readonly reaction: Reaction };
 
 /**
  * What the server can receive. `malformed` is an event envelope with a readable
@@ -224,7 +267,10 @@ export type ServerMessage =
  */
 export type Inbound = ClientMessage | { readonly type: 'malformed'; readonly id: EventId };
 
-const FINAL_REFUSALS: readonly string[] = ['room-full', 'room-closed', 'removed', 'replaced'] satisfies readonly Exclude<
+/** What the client can receive: every ServerMessage, and a refusal it does not recognise. */
+export type Received = ServerMessage | ({ readonly type: 'refused' } & ClientRefusal);
+
+const FINAL_REFUSALS: readonly string[] = ['room-full', 'room-closed', 'removed', 'replaced', 'reclaimed', 'outdated'] satisfies readonly Exclude<
   Refusal['reason'],
   'colour-taken'
 >[];
@@ -235,17 +281,20 @@ const REASON_CODES: Readonly<Record<WireReason['code'], true>> = {
   'wrong-phase': true, 'no-next-phase': true, 'no-previous-phase': true, 'invalid-text': true,
   'invalid-date': true, 'invalid-duration': true, 'no-such-card': true, 'card-locked': true, 'no-such-theme': true,
   'no-such-action': true, 'no-such-previous': true, 'no-such-player': true, 'nothing-to-reveal': true, 'no-batch-yet': true,
-  'batch-too-small': true, 'not-finishable': true, 'pebbles-spent': true, 'no-pebble-there': true, 'moods-closed': true,
-  'voting-closed': true, 'voting-open': true, 'not-on-agenda': true, 'not-plantable': true, 'owner-not-present': true, 'nobody-to-pick': true,
+  'batch-too-small': true, 'pebbles-spent': true, 'no-pebble-there': true, 'moods-closed': true, 'answers-closed': true,
+  'health-locked': true, 'invalid-statements': true, 'no-such-statement': true,
+  'voting-closed': true, 'voting-open': true, 'owner-not-present': true, 'nobody-to-pick': true,
   'timer-state': true, 'no-topic': true, 'room-full': true, 'colour-taken': true, removed: true,
-  'self-target': true, 'too-many-previous': true, 'theme-capped': true, 'rules-locked': true, 'invalid-rules': true, malformed: true,
+  'self-target': true, 'too-many-previous': true, 'too-many-cards': true, 'too-many-themes': true, 'too-many-actions': true, 'theme-capped': true, 'rules-locked': true, 'invalid-rules': true,
+  'format-locked': true, 'no-such-column': true, malformed: true,
   'toys-off': true, 'toy-unavailable': true, 'hands-full': true, 'not-holding': true, 'bad-throw': true,
-  'player-unavailable': true, 'not-carrying': true,
+  'player-unavailable': true, 'not-carrying': true, 'too-soon': true,
 };
 
 type Fields = Record<string, unknown>;
 
 const cardId = id<CardId>();
+const themeId = id<ThemeId>();
 
 function parseFrame(raw: unknown, maxLength: number): Fields | null {
   if (typeof raw !== 'string' || raw.length > maxLength) return null;
@@ -313,7 +362,8 @@ export function isEventId(v: unknown): v is EventId {
 
 function eventMessage(f: Fields): Inbound | null {
   if (!isEventId(f.id)) return null;
-  const event = playerEvent.decode(f.event);
+  // upgradeEvent reads the action patch of a site built before T88. It goes once the site is deployed with T88.
+  const event = playerEvent.decode(upgradeEvent(f.event));
   return event === FAIL ? { type: 'malformed', id: f.id } : { type: 'event', id: f.id, event };
 }
 
@@ -331,9 +381,12 @@ export function parseClientMessage(raw: unknown): Inbound | null {
     case 'join': {
       const name = cleanName(f.name);
       const initials = typeof f.initials === 'string' ? parseInitials(f.initials) : null;
-      return typeof f.token === 'string' && isPlayerToken(f.token) && name !== null && initials !== null && isColour(f.colour)
-        ? { type: 'join', token: f.token, name, initials, colour: f.colour }
-        : null;
+      const protocol = f.protocol === undefined ? 1 : f.protocol;
+      if (typeof protocol !== 'number' || !Number.isSafeInteger(protocol) || protocol < 0) return null;
+      if (typeof f.token !== 'string' || !isPlayerToken(f.token) || name === null || initials === null || !isColour(f.colour)) return null;
+      // A malformed facToken is dropped, not refused: the join still stands without it.
+      const facToken = typeof f.facToken === 'string' && isFacToken(f.facToken) ? { facToken: f.facToken } : {};
+      return { type: 'join', protocol, token: f.token, name, initials, colour: f.colour, ...facToken, ...(f.reconnect === true ? { reconnect: true } : {}) };
     }
     case 'pos': {
       const p = pose(f);
@@ -355,8 +408,10 @@ export function parseClientMessage(raw: unknown): Inbound | null {
       const from = vec3(f.from), v = vec3(f.v);
       return isEventId(f.id) && from && v ? { type: 'throw', id: f.id, from, v } : null;
     }
-    case 'grabbing':
-      return isEventId(f.id) && typeof f.on === 'boolean' ? { type: 'grabbing', id: f.id, on: f.on } : null;
+    case 'extras': {
+      const extras = parseExtrasPatch(f.extras);
+      return isEventId(f.id) && extras ? { type: 'extras', id: f.id, extras } : null;
+    }
     case 'grabPlayer':
       return isEventId(f.id) && isPlayerId(f.target) ? { type: 'grabPlayer', id: f.id, target: f.target } : null;
     case 'throwPlayer': {
@@ -369,6 +424,10 @@ export function parseClientMessage(raw: unknown): Inbound | null {
       return isEventId(f.id) ? { type: 'struggle', id: f.id } : null;
     case 'climb':
       return isEventId(f.id) && isPlayerId(f.onto) ? { type: 'climb', id: f.id, onto: f.onto } : null;
+    case 'react':
+      return isEventId(f.id) && isReaction(f.reaction) && (f.on === 'head' || f.on === 'board')
+        ? { type: 'react', id: f.id, reaction: f.reaction, on: f.on }
+        : null;
     case 'busy':
       return typeof f.busy === 'boolean' ? { type: 'busy', busy: f.busy } : null;
     default:
@@ -379,9 +438,21 @@ export function parseClientMessage(raw: unknown): Inbound | null {
 function toyRef(v: unknown): ToyRef | null {
   if (typeof v !== 'object' || v === null) return null;
   const f = v as Fields;
-  const card = cardId.decode(f.id);
-  return f.kind === 'card' && card !== FAIL ? { kind: 'card', id: card } : null;
+  switch (f.kind) {
+    case 'card': {
+      const card = cardId.decode(f.id);
+      return card !== FAIL ? { kind: 'card', id: card } : null;
+    }
+    case 'ball':
+      return f.id === 'ball' ? { kind: 'ball', id: 'ball' } : null;
+    case 'plane':
+      return isPlaneId(f.id) ? { kind: 'plane', id: f.id } : null;
+    default:
+      return null;
+  }
 }
+
+const isPlaneId = (v: unknown): v is PlaneId => (PLANE_IDS as readonly unknown[]).includes(v);
 
 function vec3(v: unknown): Vec3 | null {
   if (typeof v !== 'object' || v === null) return null;
@@ -410,21 +481,48 @@ function wireRider(v: unknown): WireRider | null {
   return isPlayerId(f.rider) && isPlayerId(f.mount) && f.rider !== f.mount ? { rider: f.rider, mount: f.mount } : null;
 }
 
+function reactionTargetOf(v: unknown): ReactionTarget | null {
+  if (!isFields(v)) return null;
+  if (v.kind === 'topic') {
+    const theme = themeId.decode(v.theme);
+    return theme === FAIL ? null : { kind: 'topic', theme };
+  }
+  if (v.kind !== 'crystal') return null;
+  const card = cardId.decode(v.card);
+  return card === FAIL ? null : { kind: 'crystal', card };
+}
+
+/** Null for counts this client cannot place. A reaction it does not know, or a bad number, is skipped. */
+function reactionCounts(v: unknown): ReactionCounts | null {
+  if (!isFields(v) || !isFields(v.counts)) return null;
+  const target = reactionTargetOf(v.target);
+  if (!target) return null;
+  const counts: Partial<Record<Reaction, number>> = {};
+  for (const r of REACTIONS) {
+    const n = v.counts[r];
+    if (typeof n === 'number' && Number.isSafeInteger(n) && n > 0) counts[r] = n;
+  }
+  return { target, counts };
+}
+
 /** An entry this client cannot read (a toy kind from a newer server) is skipped, not fatal. */
 function toysMessage(f: Fields): ServerMessage | null {
-  if (typeof f.on !== 'boolean' || !Array.isArray(f.carried)) return null;
+  const extras = parseExtras(f.extras);
+  if (!extras || !Array.isArray(f.carried)) return null;
   const carried: WireCarry[] = [];
   for (const item of f.carried) {
     const c = wireCarry(item);
     if (c) carried.push(c);
   }
-  if (f.riders === undefined) return { type: 'toys', on: f.on, carried };
+  const reactions = reactionCounts(f.reactionCounts);
+  const rest = reactions ? { reactionCounts: reactions } : {};
+  if (f.riders === undefined) return { type: 'toys', extras, carried, ...rest };
   const riders = all(f.riders, wireRider);
-  return riders ? { type: 'toys', on: f.on, carried, riders } : null;
+  return riders ? { type: 'toys', extras, carried, riders, ...rest } : null;
 }
 
 /** Client boundary. Same rules on every field the client reads. */
-export function parseServerMessage(raw: unknown): ServerMessage | null {
+export function parseServerMessage(raw: unknown): Received | null {
   const f = parseFrame(raw, SERVER_FRAME_MAX);
   if (!f) return null;
   switch (f.type) {
@@ -455,7 +553,7 @@ export function parseServerMessage(raw: unknown): ServerMessage | null {
     }
     case 'view':
       return Number.isSafeInteger(f.version) && (f.version as number) >= 1 && isView(f.view)
-        ? { type: 'view', version: f.version as number, view: f.view }
+        ? { type: 'view', version: f.version as number, view: withActions(withLaterFields(withHands(f.view))) }
         : null;
     case 'nudge': {
       if (f.cardId === null) return { type: 'nudge', cardId: null };
@@ -468,6 +566,8 @@ export function parseServerMessage(raw: unknown): ServerMessage | null {
       const v = vec3(f.v);
       return isPlayerId(f.player) && v ? { type: 'launch', player: f.player, v } : null;
     }
+    case 'reaction':
+      return isPlayerId(f.player) && isReaction(f.reaction) ? { type: 'reaction', player: f.player, reaction: f.reaction } : null;
     default:
       return null;
   }
@@ -480,14 +580,16 @@ function point(v: unknown): Point | null {
   return x !== null && z !== null ? { x, z } : null;
 }
 
-function refusal(f: Fields): ServerMessage | null {
+// A reason this page does not know is still final, so the next reason a server adds cannot hang it.
+function refusal(f: Fields): Received | null {
   if (f.reason === 'colour-taken') {
     const free = all(f.free, (c) => (isColour(c) ? c : null));
     return free && free.length > 0 ? { type: 'refused', reason: 'colour-taken', free } : null;
   }
-  return typeof f.reason === 'string' && FINAL_REFUSALS.includes(f.reason)
+  if (typeof f.reason !== 'string') return null;
+  return FINAL_REFUSALS.includes(f.reason)
     ? ({ type: 'refused', reason: f.reason } as ServerMessage)
-    : null;
+    : { type: 'refused', reason: 'unrecognised' };
 }
 
 // Reasons and views are checked shallowly, then trusted: they come from our own
@@ -497,6 +599,29 @@ function isReason(v: unknown): v is WireReason {
   const code = (v as Fields).code;
   return typeof code === 'string' && Object.hasOwn(REASON_CODES, code);
 }
+
+/** A room server from before T69 sends no hands: read that as an empty queue, not a crash. */
+const withHands = (v: PlayerView): PlayerView => (Array.isArray(v.hands) ? v : { ...v, hands: [] });
+
+/** What a view from before a field existed leaves out: topic notes (T85), the wrap-up reads (T84), the health check (T83), the refresh time of the pending counts (T66), the dismissed nudge (T93; that server cannot dismiss it, so it stays away), a signpost's kind and age (T91), then the format (T82), which that server cannot change. */
+export const withLaterFields = (v: PlayerView): PlayerView => ({
+  ...v,
+  format: v.format ?? formatOf('classic'),
+  formatOpen: v.formatOpen ?? false,
+  pendingAt: v.pendingAt ?? null,
+  topicNotes: v.topicNotes ?? {},
+  confidence: v.confidence ?? { kind: 'open', answered: 0, mine: {} },
+  health: v.health ?? { kind: 'off' },
+  rating: v.rating ?? { kind: 'open', answered: 0, mine: null },
+  nudgeDismissed: v.nudgeDismissed ?? true,
+  previous: v.previous.map((p) => ({ ...NEW_ITEM, ...p })),
+});
+
+/** The room server sends actions in the shape from before T88 (see encode). One already in the new shape passes through. */
+const withActions = (v: PlayerView): PlayerView => ({
+  ...v,
+  actions: v.actions.map((a) => fromLegacy(a, { owner: { kind: 'none' }, due: { kind: 'none' } })),
+});
 
 function isView(v: unknown): v is PlayerView {
   if (typeof v !== 'object' || v === null || Array.isArray(v)) return false;
@@ -528,14 +653,18 @@ export function encode(msg: ClientMessage | ServerMessage): string {
     case 'toys':
       return JSON.stringify({
         type: 'toys',
-        on: msg.on,
+        extras: msg.extras,
         carried: msg.carried.map(roundCarry),
         ...(msg.riders?.length ? { riders: msg.riders } : {}),
+        ...(msg.reactionCounts ? { reactionCounts: msg.reactionCounts } : {}),
       });
     case 'throwPlayer':
       return JSON.stringify({ type: 'throwPlayer', id: msg.id, target: msg.target, v: roundVec(msg.v) });
     case 'launch':
       return JSON.stringify({ type: 'launch', player: msg.player, v: roundVec(msg.v) });
+    case 'view':
+      // For clients built before T88, which render an action's owner and due as text. Goes once the site is deployed with T88.
+      return JSON.stringify({ ...msg, view: { ...msg.view, actions: msg.view.actions.map(toLegacy) } });
     default:
       return JSON.stringify(msg);
   }
@@ -591,6 +720,19 @@ export function parseCreateRequest(raw: string): FacToken | null {
 
 export function encodeCreateRequest(facToken: FacToken): string {
   return JSON.stringify({ facToken });
+}
+
+/** What a GET on a room answers before anyone joins. `taken` is in palette order, so it says nothing about who joined when. */
+export interface RoomCheck {
+  readonly open: boolean;
+  /** Every colour the room will not give a newcomer. */
+  readonly taken: readonly Colour[];
+}
+
+export function parseRoomCheck(raw: string): RoomCheck | null {
+  const f = parseFrame(raw, SERVER_FRAME_MAX);
+  const taken = f && all(f.taken, (c) => (isColour(c) ? c : null));
+  return taken && typeof f.open === 'boolean' ? { open: f.open, taken } : null;
 }
 
 /** 12 random base64url characters: player ids and every id the reducer mints through Ctx.ids. */

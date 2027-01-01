@@ -275,15 +275,16 @@ describe('stepped pending counts', () => {
     expect(viewsIn(r.tick(10 + 29_999))).toEqual([]);
   });
 
-  test('after a draft and a due tick, every other viewer gets one view and the author none', () => {
+  test('after a draft and a due tick, every viewer gets one view, the author included', () => {
     const { r, send, toGather } = threeInRoom();
     toGather();
     r.tick(10);
     const added = send('c2', { type: 'card/add', column: 'well', text: 'ben draft' });
     expect(viewsIn(added).map((d) => d.to)).toEqual([['c2']]);
     const out = r.tick(10 + 30_000);
-    expect(viewsIn(out).map((d) => d.to)).toEqual([['c1'], ['c3']]);
+    expect(viewsIn(out).map((d) => d.to)).toEqual([['c1'], ['c2'], ['c3']]);
     expect(lastViewTo(out, 'c1')!.pending).toEqual({ well: 1, improve: 0, ask: 0 });
+    for (const c of ['c1', 'c2', 'c3']) expect(lastViewTo(out, c)!.pendingAt).toBe(10 + 30_000);
     expect(viewsIn(r.tick(10 + 30_100))).toEqual([]);
   });
 });

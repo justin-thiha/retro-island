@@ -31,7 +31,7 @@ Preconditions: none; the script launches `dev:all`. There is no `--url` mode, be
 - **Setup.** Through `window.__retro.dispatch`, B advances to gather; A adds three cards (one with accents), B adds three (one with an emoji). A tries to place its own draft and a made-up id (`refused`). B reveals, advances to cluster and creates two themes, `Release flow` holding X and `Signal` holding Y. Both worlds must draw X and Y in towers; their positions are kept as home.
 - **Station.** A takes pointer lock, faces the crystal from `window.__stations()` and walks in, then the `station` checks and `a-picker.png`.
 - **Project.** A projects X, then the `project` checks. A closes the board and, still in the station, runs the `eye-level` checks. Both shoot the projection (`a-projected-x.png`, `b-projected-x.png`).
-- **Replace.** B presses Tab and projects Y from the cluster board, then the `replace` checks, closes the board, and both shoot (`a-projected-y.png`, `b-projected-y.png`).
+- **Replace.** B presses Tab, opens the theme `Signal` on the cluster board and projects Y from it, then the `replace` checks, closes the board, and both shoot (`a-projected-y.png`, `b-projected-y.png`).
 - **Clear.** The `clear` checks, then shots `a-cleared.png`, `b-cleared.png`.
 - **Evidence.** `frames-a.json`, `frames-b.json`, `requests-a.json`, `requests-b.json` (requests and page errors, written even when a step fails), `result.json` and the screenshots above.
 

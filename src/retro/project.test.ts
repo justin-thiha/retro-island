@@ -23,7 +23,7 @@ import {
 } from './testkit';
 import { PHASES, type Author, type CardId, type PlayerId, type RetroState, type ThemeId } from './types';
 
-const ANONYMOUS = ['pending', 'myCards', 'cards', 'themes', 'mood', 'votes'] as const;
+const ANONYMOUS = ['pending', 'myCards', 'cards', 'themes', 'mood', 'health', 'votes', 'confidence', 'rating'] as const;
 const json = (v: unknown) => JSON.stringify(v);
 const section = (v: PlayerView) => json(ANONYMOUS.map((k) => v[k]));
 
@@ -322,6 +322,24 @@ describe('stepped pending counts', () => {
     expect(s.pendingSnapshot).toEqual({ at: 1_000, byAuthor: {} });
   });
 
+  test('every viewer sees when the counts were refreshed, and no draft moves that time', () => {
+    const { ctx, s: d } = drafted();
+    const seen = (s: RetroState) => EVERYONE.map((v) => project(s, v).pendingAt);
+    expect(seen(d)).toEqual(EVERYONE.map(() => null));
+    let s = play(d, ctx, tick);
+    ctx.now += 20_000;
+    s = play(s, ctx, add(C, 'cyd new'), tick);
+    expect(seen(s)).toEqual(EVERYONE.map(() => 1_000));
+    ctx.now += 10_000;
+    s = play(s, ctx, tick);
+    expect(seen(s)).toEqual(EVERYONE.map(() => 31_000));
+    ctx.now += 5_000;
+    s = play(s, ctx, reveal);
+    expect(seen(s)).toEqual(EVERYONE.map(() => 36_000));
+    expect(seen(goTo(s, ctx, 'cluster'))).toEqual(EVERYONE.map(() => 36_000));
+    expect(seen(goTo(s, ctx, 'vote'))).toEqual(EVERYONE.map(() => null));
+  });
+
   test('a removed player drafts keep counting after the next refresh', () => {
     const { ctx, s: d } = drafted();
     let s = play(d, ctx, add(C, 'cyd draft'), tick);
@@ -445,6 +463,28 @@ describe('removal and players', () => {
     const pick = (v: PlayerView) => [v.pending, v.mood, v.votes, v.cards];
     expect(pick(project(removed, A))).toEqual(pick(project(s, A)));
     expect(project(removed, A).players.map((p) => p.id)).toEqual([F, A, B]);
+  });
+});
+
+describe('hands up', () => {
+  test('every viewer gets the same queue, and the queue is the only place it names anyone', () => {
+    const { ctx, s: e, t2 } = everything();
+    const s = play(e, ctx, [as(F), { type: 'topic/start', theme: t2 }], [as(C), { type: 'hand/raise' }], [as(A), { type: 'hand/raise' }]);
+    for (const viewer of EVERYONE) expect(project(s, viewer).hands, viewer).toEqual([C, A]);
+    // Raising a hand changes nothing in the anonymous surface (D5).
+    const before = play(e, ctx, [as(F), { type: 'topic/start', theme: t2 }]);
+    for (const viewer of EVERYONE) expect(section(project(s, viewer))).toBe(section(project(before, viewer)));
+  });
+});
+
+describe('topic notes', () => {
+  test('every viewer reads the same notes, and nothing says who wrote them', () => {
+    const { ctx, s: e, t2 } = everything();
+    const running = play(e, ctx, [as(F), { type: 'topic/start', theme: t2 }]);
+    const s = play(running, ctx, [as(F), { type: 'topic/note', theme: t2, text: 'Try it for a week' }]);
+    for (const viewer of EVERYONE) {
+      expect(project(s, viewer)).toEqual({ ...project(running, viewer), topicNotes: { [t2]: 'Try it for a week' } });
+    }
   });
 });
 

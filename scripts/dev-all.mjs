@@ -5,6 +5,8 @@
 // ROOM_TTL_MS overrides how long a room lives. ROOM_HOST_KIND=node runs the
 // Node room server in place of wrangler, with its rooms in .wrangler/node-rooms
 // so they survive a restart as wrangler's do.
+// Wrangler's inspector gets port 0, so the kernel picks one: left to itself, wrangler looks for a
+// free port from 9229 up before binding it, and two stacks starting at once pick the same one.
 import { spawn } from 'node:child_process';
 import { devPorts, HOST } from './ports.mjs';
 
@@ -66,7 +68,7 @@ if (kind === 'node') {
   });
 } else if (kind === 'worker') {
   const ttl = process.env.ROOM_TTL_MS ? ['--var', `ROOM_TTL_MS:${process.env.ROOM_TTL_MS}`] : [];
-  start('room', ['npx', 'wrangler', 'dev', '--ip', HOST, '--port', String(roomPort), '--persist-to', '.wrangler/state', ...ttl], {
+  start('room', ['npx', 'wrangler', 'dev', '--ip', HOST, '--port', String(roomPort), '--inspector-port', '0', '--persist-to', '.wrangler/state', ...ttl], {
     WRANGLER_SEND_METRICS: 'false',
   });
 } else throw new Error(`ROOM_HOST_KIND must be "worker" or "node", not "${kind}"`);

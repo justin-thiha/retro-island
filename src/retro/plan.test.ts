@@ -4,7 +4,7 @@ import { describe, expect, test } from 'vitest';
 import { initialState } from './initial';
 import { DEFAULT_MINUTES, DEFAULT_RULES, PLAN_PRESETS, PRESET_LENGTHS, presetOf, totalMinutes } from './plan';
 import { project } from './project';
-import { A, as, attempt, B, clustered, F, goTo, outcome, play, room, testCtx } from './testkit';
+import { A, as, attempt, B, clustered, F, goTo, outcome, play, room, testCtx, ownedBy, dueOn } from './testkit';
 import { OPEN_PHASES, type PhaseMinutes, type RetroState, type ThemeId, type VoteRules } from './types';
 
 const MIN = 60_000;
@@ -47,19 +47,29 @@ describe('agenda/set', () => {
     expect(s.plan.minutes).toEqual(PLAN_PRESETS[90]);
   });
 
-  test('each phase timer starts from its agenda minutes after phase/advance and phase/back', () => {
+  test('phase/advance starts each timer from its agenda minutes, and phase/back finds it as it was left', () => {
     const ctx = testCtx();
     const plan = { context: 2, review: 3, gather: 4, cluster: 6, vote: 7, actions: 8 };
     let s = play(room(ctx), ctx, [as(F), { type: 'agenda/set', minutes: plan }]);
     for (const phase of OPEN_PHASES.slice(1)) {
       s = play(s, ctx, [as(F), { type: 'phase/advance' }]);
       expect(s.phase).toBe(phase);
-      expect(s.timer).toEqual({ kind: 'idle', durationMs: plan[phase] * MIN });
+      expect(s.timer).toEqual({ kind: 'running', durationMs: plan[phase] * MIN, endsAt: ctx.now + plan[phase] * MIN });
     }
+    const last = s;
     for (const phase of [...OPEN_PHASES].reverse().slice(1)) {
       s = play(s, ctx, [as(F), { type: 'phase/back' }]);
-      expect(s.timer).toEqual({ kind: 'idle', durationMs: plan[phase] * MIN });
+      expect(s.timer).toEqual(last.timers[phase]?.timer);
+      expect(s.timer.durationMs).toBe(plan[phase] * MIN);
     }
+  });
+
+  test('retunes the unstarted timer of a phase left behind, and leaves a started one alone', () => {
+    const ctx = testCtx();
+    const s = play(room(ctx), ctx, [as(F), { type: 'phase/advance' }], [as(F), { type: 'phase/advance' }], [as(F), { type: 'agenda/set', minutes: minutes({ context: 9, review: 9 }) }]);
+    const review = play(s, ctx, [as(F), { type: 'phase/back' }]);
+    expect(review.timer).toMatchObject({ kind: 'running', durationMs: DEFAULT_MINUTES.review * MIN });
+    expect(play(review, ctx, [as(F), { type: 'phase/back' }]).timer).toEqual({ kind: 'idle', durationMs: 9 * MIN });
   });
 
   test('is facilitator only, and refuses a minute count out of range or not whole', () => {
@@ -198,14 +208,14 @@ describe('topics and topic minutes follow the rules', () => {
     expect(s.topic).toEqual({ theme: c.t1, endsAt: ctx.now + 9 * MIN, durationMs: 9 * MIN });
   });
 
-  test('one topic on the agenda leaves the second theme off it', () => {
+  test('one topic on the agenda leaves the second theme off it, and it can still start', () => {
     const ctx = testCtx();
     const c = clustered(ctx);
     let s = goTo(withRules(c.s, ctx, { topics: 1 }), ctx, 'vote');
     s = play(s, ctx, [as(A), { type: 'vote/cast', theme: c.t1 }], [as(A), { type: 'vote/cast', theme: c.t1 }], [as(B), { type: 'vote/cast', theme: c.t2 }], [as(F), { type: 'voting/close' }]);
     const view = project(s, F);
     expect(view.votes.kind === 'closed' && view.votes.agenda).toEqual({ kind: 'clear', topics: [c.t1] });
-    expect(outcome(attempt(s, ctx, as(F), { type: 'topic/start', theme: c.t2 }))).toBe('not-on-agenda');
+    expect(outcome(attempt(s, ctx, as(F), { type: 'topic/start', theme: c.t2 }))).toBe('ok');
   });
 });
 
@@ -226,8 +236,8 @@ describe('a carried due that is not a date', () => {
     const [loose, dated] = s.previous;
     s = play(s, ctx, [as(A), { type: 'previous/mark', id: loose!.id, status: { kind: 'carried' } }], [as(A), { type: 'previous/mark', id: dated!.id, status: { kind: 'carried' } }]);
     expect(s.actions.map(({ outcome, due, dueHint }) => ({ outcome, due, dueHint }))).toEqual([
-      { outcome: 'Write the runbook', due: null, dueHint: 'next sprint' },
-      { outcome: 'Pair on deploys', due: '2026-10-20', dueHint: '' },
+      { outcome: 'Write the runbook', due: { kind: 'next-retro' }, dueHint: 'next sprint' },
+      { outcome: 'Pair on deploys', due: dueOn('2026-10-20'), dueHint: '' },
     ]);
   });
 
@@ -238,7 +248,7 @@ describe('a carried due that is not a date', () => {
     s = play(s, ctx, [as(A), { type: 'previous/mark', id: s.previous[0]!.id, status: { kind: 'carried' } }]);
     s = goTo(s, ctx, 'actions');
     const id = s.actions[0]!.id;
-    s = play(s, ctx, [as(A), { type: 'action/edit', id, patch: { owner: A, due: '2026-12-31' } }], [as(A), { type: 'action/plant', id }]);
-    expect(s.actions[0]).toMatchObject({ stage: 'planted', due: '2026-12-31', dueHint: 'next sprint' });
+    s = play(s, ctx, [as(A), { type: 'action/edit', id, patch: { owner: ownedBy(A), due: dueOn('2026-12-31') } }], [as(A), { type: 'action/plant', id }]);
+    expect(s.actions[0]).toMatchObject({ stage: 'planted', due: dueOn('2026-12-31'), dueHint: 'next sprint' });
   });
 });

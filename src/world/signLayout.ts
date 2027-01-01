@@ -8,6 +8,9 @@ export interface SignSpot {
   readonly ry: number;
 }
 
+/** A done post on the ground: tipped back from upright, and raised so its boards rest on the grass. */
+export const FLAT = { lean: -Math.PI / 2, lift: 0.12 } as const;
+
 /** Up to this many share one ring; more split into an inner and an outer ring. */
 const ONE_RING = 6;
 const RING = { single: 5, inner: 4, outer: 7 } as const;

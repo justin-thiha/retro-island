@@ -57,7 +57,26 @@ The local body's animation mixer keeps running while hidden in first person; `sk
 
 ## Weak laptop projection (guess)
 
-An Intel UHD 620 class GPU at a tenth of the M4's throughput on a 1080p screen: about 25 to 30 ms of GPU a frame today, at the 33 ms floor before a video call takes its share, and about 10 to 15 ms in the low tier. Only a run on a real laptop settles this, and T74 should include one.
+An Intel UHD 620 class GPU at a tenth of the M4's throughput on a 1080p screen: about 25 to 30 ms of GPU a frame today, at the 33 ms floor before a video call takes its share, and about 10 to 15 ms in the low tier. Only a run on a real laptop of that class settles this. The maintainer waived that run on 28 December 2026 (T97), because most laptops the game is expected to run on are MacBooks like the maintainer's, so this stays a guess.
+
+### Recent integrated graphics, during a call (measured)
+
+Run on 28 December 2026 for T97 at `cead501`, before #138 cut the scenery's draw calls. This is not a weak laptop, so it does not settle the projection above.
+
+- **Machine:** ASUS ROG Flow Z13, i9-13900H, 16 GB, on its Intel Iris Xe graphics (`ANGLE (Intel, Intel(R) Iris(R) Xe Graphics (0x0000A7A0) Direct3D11 vs_5_0 ps_5_0, D3D11)`), Windows 11, plugged in on Best performance, 165 Hz screen. The game ran headless at 1920 by 1080, device scale 1.
+- **Call:** a live Zoom meeting sharing its screen. The camera was not confirmed to be on, and traffic was too low for camera video for most of the runs.
+- **Load:** 13% to 32% of the CPU and 12% to 15% of the Intel GPU's 3D engine, sampled before and after each run.
+
+High, four runs in the order 3, 12, 12, 3 players, each value the median of four 4 second windows, in ms:
+
+| Players | Median frame | Mean frame | p95 frame | CPU | GPU |
+|---|---|---|---|---|---|
+| 3 | 6.1, 6.1 | 7.0, 7.2 | 12.2, 12.3 | 2.5, 2.6 | 3.2, 3.2 |
+| 12 | 6.2, 6.3 | 9.0, 9.4 | 18.2, 18.2 | 3.8, 4.0 | 3.6, 3.8 |
+
+At 165 Hz a refresh is about 6.1 ms. With 3 players the refresh sets the median frame, though p95 still misses one. With 12 players the work no longer fits every refresh, so the mean is the honest figure and the median only shows the refresh step. With the cap removed and 12 players, the main thread is 97% busy and looks like the limit, at a median of 7.1 to 7.3 ms. In single uncapped runs, shadows off gave 3.8 ms, half resolution each way 5.6 ms, other players hidden 5.7 ms and ink off 6.2 ms. Some of that CPU time may be waiting on the GPU, since lowering the resolution also cut it.
+
+Shadows saved more than resolution here, the reverse of the M4's step-down order in D17. One run per lever on one machine does not overturn that order, but T58 should check it.
 
 ## Reproduce
 

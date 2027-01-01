@@ -16,6 +16,7 @@ describe('command bar copy matches art/facilitator/spec.json', () => {
     ['strip.more', bar.stripCopy.more, C.strip.more],
     ['strip.less', bar.stripCopy.less, C.strip.less],
     ['drawer.sayHeading', bar.drawerCopy.sayHeading, C.drawer.sayHeading],
+    ['drawer.handsHeading', bar.drawerCopy.handsHeading, C.drawer.handsHeading],
     ['drawer.roomHeading', bar.drawerCopy.roomHeading, C.drawer.roomHeading],
     ['toast.ready', bar.toast.ready, C.toast.ready],
     ['toast.readyButton', bar.toast.readyButton, C.toast.readyButton],
@@ -25,6 +26,8 @@ describe('command bar copy matches art/facilitator/spec.json', () => {
     ...Object.entries(C.tools)
       .filter(([k]) => k !== 'peopleMenu')
       .map(([k, v]): [string, unknown, unknown] => [`roomTools.${k}.label`, spec.roomTools[k]?.label, v]),
+    ['roomTools.reopen.line', spec.roomTools.reopen?.line, C.toolLines.reopen],
+    ['roomTools.downloadNotes.draftLine', spec.roomTools.downloadNotes.draftLine, C.toolLines.downloadDraft],
     ...Object.entries(C.irreversible).map(([k, v]): [string, unknown, unknown] => [`irreversible.${k}`, spec.irreversible[k], v]),
     ...Object.entries(C.confirm).flatMap(([k, c]) =>
       Object.entries(c).map(([f, v]): [string, unknown, unknown] => [`confirm.${k}.${f}`, spec.confirm[k]?.[f], v]),

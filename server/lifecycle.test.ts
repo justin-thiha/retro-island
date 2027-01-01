@@ -5,7 +5,7 @@ import type { PlayerEvent } from '../src/retro/types';
 import { PHASE_STOP, STOPS } from '../src/world/ground/stops';
 import { DEFAULT_ROOM_TTL_MS, playerIdOf, roomIdOfSync, roomTtl, RoomCore, type Delivery, type Step } from './core';
 import { decodeRecord } from './record';
-import { DAY, FAC, idOf, joinFrame, openRoom, otherFac, ROOM, tokenOf } from './roomkit';
+import { DAY, FAC, idOf, joinFrame, linkJoinFrame, openRoom, otherFac, ROOM, tokenOf } from './roomkit';
 
 const TTL = 60_000;
 let eventCount = 0;
@@ -116,6 +116,42 @@ describe('refresh mid-gather (verify 1)', () => {
     expect(after.players).toHaveLength(2);
   });
 
+  test('refreshing buys no extra author, seat, role or pebble (issue 13)', () => {
+    const core = gathering();
+    let conn = 'c1';
+    const refresh = (n: number) => {
+      const next = `a${n}`;
+      const step = core.receive(next, joinFrame('ana', 'Ana', 0), 3);
+      core.disconnect(conn, 3);
+      conn = next;
+      return lastView(step, next)!;
+    };
+    const send = (event: PlayerEvent) => {
+      const step = core.receive(conn, ev(event), 3);
+      const last = msgsTo(step, conn).at(-1);
+      return { code: last?.type === 'reject' ? last.reason.code : last?.type, view: lastView(step, conn) };
+    };
+
+    for (let n = 0; n < 3; n++) {
+      expect(send({ type: 'card/add', column: 'well', text: `card ${n}` }).code).toBe('ack');
+      const view = refresh(n);
+      expect(view.you).toMatchObject({ id: idOf('ana'), isFacilitator: true });
+      expect(view.players).toHaveLength(2);
+    }
+    expect(send({ type: 'cards/reveal', force: false }).code).toBe('batch-too-small');
+    const revealed = send({ type: 'cards/reveal', force: true }).view!;
+    send({ type: 'phase/advance' });
+    const theme = send({ type: 'theme/create', name: 'Flow', cards: [revealed.cards[0]!.id] }).view!.themes[0]!.id;
+    send({ type: 'phase/advance' });
+
+    const casts = [];
+    for (let n = 3; n < 7; n++) {
+      casts.push(send({ type: 'vote/cast', theme }).code);
+      refresh(n);
+    }
+    expect(casts).toEqual(['ack', 'ack', 'ack', 'pebbles-spent']);
+  });
+
   test('a returning token whose colour is now taken is admitted with its own colour', () => {
     const core = gathering();
     core.disconnect('c2', 3);
@@ -130,6 +166,153 @@ describe('refresh mid-gather (verify 1)', () => {
     expect(core.receive('c9', joinFrame('ben', 'Ben', 9), 4).out).toEqual([
       { to: ['c9'], msg: { type: 'refused', reason: 'removed' }, close: true },
     ]);
+  });
+});
+
+describe('reclaim through the facilitator link (T65)', () => {
+  const welcomed = (step: Step, conn: string) => msgsTo(step, conn).find((m) => m.type === 'welcome')?.you;
+  const refusedWith = (step: Step, conn: string) => msgsTo(step, conn).find((m) => m.type === 'refused')?.reason;
+  const restart = (step: Step) => {
+    const core = new RoomCore({ roomId: ROOM, ttlMs: DAY });
+    core.load(savedRecord(step), 50);
+    return core;
+  };
+  /** Ana claimed through the link and wrote a card; Ben is a player with one of his own. */
+  const room = () => {
+    const core = gathering();
+    core.receive('c1', ev({ type: 'card/add', column: 'well', text: 'Ana wrote this' }), 3);
+    core.receive('c2', ev({ type: 'card/add', column: 'ask', text: 'Ben wrote this' }), 3);
+    return core;
+  };
+
+  test('a fresh browser resumes the link player: same roster, own cards, and nobody else sees a join or a leave', () => {
+    const core = room();
+    const step = core.receive('c9', linkJoinFrame('laptop', 'Someone', 5), 4);
+    expect(step.out[0]).toEqual({ to: ['c1'], msg: { type: 'refused', reason: 'reclaimed' }, close: true });
+    expect(welcomed(step, 'c9')).toBe(idOf('ana'));
+    const view = lastView(step, 'c9')!;
+    expect(view.players.map((p) => [p.id, p.name, p.colour])).toEqual([
+      [idOf('ana'), 'Ana', PALETTE[0]],
+      [idOf('ben'), 'Ben', PALETTE[1]],
+    ]);
+    expect(view.myCards.map((c) => c.text)).toEqual(['Ana wrote this']);
+    expect(msgsTo(step, 'c2')).toEqual([]);
+    expect(core.disconnect('c1', 5).out).toEqual([]);
+    expect(view.you.isFacilitator).toBe(true);
+  });
+
+  test('works when the old session has already gone', () => {
+    const core = room();
+    core.disconnect('c1', 4);
+    const step = core.receive('c9', linkJoinFrame('laptop', 'Someone', 5), 5);
+    expect(welcomed(step, 'c9')).toBe(idOf('ana'));
+    expect(lastView(step, 'c9')!.players).toHaveLength(2);
+    expect(step.out.some((d) => d.msg.type === 'refused')).toBe(false);
+  });
+
+  test('the link still resumes its player after a restart, and so does a resumed browser without it', () => {
+    const core = room();
+    const afterRestart = restart(core.receive('c2', ev({ type: 'card/add', column: 'well', text: 'x' }), 4));
+    const resumed = afterRestart.receive('c9', linkJoinFrame('laptop', 'Someone', 5), 51);
+    expect(welcomed(resumed, 'c9')).toBe(idOf('ana'));
+    const again = restart(resumed).receive('d9', joinFrame('laptop', 'Someone', 5), 52);
+    expect(welcomed(again, 'd9')).toBe(idOf('ana'));
+    expect(lastView(again, 'd9')!.players).toHaveLength(2);
+  });
+
+  test('a token for another room is an ordinary join', () => {
+    const core = room();
+    const step = core.receive('c9', linkJoinFrame('laptop', 'Someone', 5, otherFac('x')), 4);
+    expect(welcomed(step, 'c9')).toBe(idOf('laptop'));
+    expect(lastView(step, 'c9')!.players).toHaveLength(3);
+    expect(refusedWith(step, 'c1')).toBeUndefined();
+  });
+
+  test('before anyone has claimed, the link is an ordinary join', () => {
+    const core = openRoom();
+    core.receive('c1', joinFrame('ana', 'Ana', 0), 1);
+    expect(welcomed(core.receive('c9', linkJoinFrame('laptop', 'Someone', 5), 2), 'c9')).toBe(idOf('laptop'));
+  });
+
+  test('after a handover the link resumes the player who claimed, never the one holding the role', () => {
+    const core = room();
+    core.receive('c1', ev({ type: 'facilitator/handover', to: idOf('ben') }), 4);
+    const step = core.receive('c9', linkJoinFrame('laptop', 'Someone', 5), 5);
+    expect(welcomed(step, 'c9')).toBe(idOf('ana'));
+    expect(refusedWith(step, 'c2')).toBeUndefined();
+    expect(lastView(step, 'c9')!.you.isFacilitator).toBe(false);
+  });
+
+  test('a player opening the link stays themself and takes the role, never the cards of the one who claimed before', () => {
+    const core = room();
+    core.receive('c9', linkJoinFrame('laptop', 'Someone', 5), 4);
+    const steps = [core.receive('c3', linkJoinFrame('ben', 'Ben', 1), 5), core.receive('c3', claim(), 6)];
+    expect(welcomed(steps[0]!, 'c3')).toBe(idOf('ben'));
+    expect(refusedWith(steps[0]!, 'c2')).toBe('replaced');
+    expect(lastView(steps[1]!, 'c3')!.you).toMatchObject({ id: idOf('ben'), isFacilitator: true });
+    expect(JSON.stringify(steps.map((s) => msgsTo(s, 'c3')))).not.toContain('Ana wrote this');
+
+    // The browser that resumed Ana is still Ana.
+    const back = core.receive('c10', linkJoinFrame('laptop', 'Someone', 5), 7);
+    expect(welcomed(back, 'c10')).toBe(idOf('ana'));
+    expect(refusedWith(back, 'c9')).toBe('replaced');
+  });
+
+  test('once two players have claimed, the link names neither: a new browser joins as itself and sees no one\'s cards', () => {
+    const core = room();
+    core.receive('c3', linkJoinFrame('ben', 'Ben', 1), 4);
+    const saved = core.receive('c3', claim(), 5);
+    for (const c of [core, restart(saved)]) {
+      const step = c.receive('c11', linkJoinFrame('tablet', 'Someone', 6), 60);
+      expect(welcomed(step, 'c11')).toBe(idOf('tablet'));
+      expect(step.out.some((d) => d.msg.type === 'refused')).toBe(false);
+      expect(lastView(step, 'c11')!.myCards).toEqual([]);
+    }
+  });
+
+  test('a tab that reconnects by itself is told it was reclaimed, and the browser that resumed stays', () => {
+    const reconnect = JSON.stringify({ ...JSON.parse(linkJoinFrame('ana', 'Ana', 0)), reconnect: true });
+    const core = room();
+    core.disconnect('c1', 4);
+    core.receive('c9', linkJoinFrame('laptop', 'Someone', 5), 5);
+    expect(core.receive('c10', reconnect, 6)).toEqual({
+      persist: { kind: 'none' },
+      out: [{ to: ['c10'], msg: { type: 'refused', reason: 'reclaimed' }, close: true }],
+    });
+    // With the other browser gone, or only its own dead socket in the way, it comes back.
+    core.disconnect('c9', 7);
+    expect(welcomed(core.receive('c12', reconnect, 8), 'c12')).toBe(idOf('ana'));
+    const again = core.receive('c13', reconnect, 9);
+    expect(welcomed(again, 'c13')).toBe(idOf('ana'));
+    expect(refusedWith(again, 'c12')).toBe('replaced');
+  });
+
+  test('the first browser takes its player back by joining again, and the resumed one is told', () => {
+    const core = room();
+    core.receive('c9', linkJoinFrame('laptop', 'Someone', 5), 4);
+    const step = core.receive('c10', linkJoinFrame('ana', 'Ana', 0), 5);
+    expect(welcomed(step, 'c10')).toBe(idOf('ana'));
+    expect(refusedWith(step, 'c9')).toBe('reclaimed');
+  });
+
+  test('once the link player is removed, the link joins a new player and the removed browser stays out', () => {
+    const core = room();
+    core.receive('c1', ev({ type: 'facilitator/handover', to: idOf('ben') }), 4);
+    core.receive('c2', ev({ type: 'player/remove', player: idOf('ana') }), 5);
+    expect(welcomed(core.receive('c9', linkJoinFrame('laptop', 'Someone', 5), 6), 'c9')).toBe(idOf('laptop'));
+    expect(refusedWith(core.receive('c10', linkJoinFrame('ana', 'Ana', 0), 7), 'c10')).toBe('removed');
+  });
+
+  test('no frame carries the link, its player or the resumed ids', () => {
+    const core = room();
+    const steps = [
+      core.receive('c9', linkJoinFrame('laptop', 'Someone', 5), 4),
+      core.receive('c9', claim(), 5),
+      core.receive('c2', ev({ type: 'card/add', column: 'well', text: 'x' }), 6),
+    ];
+    const frames = steps.flatMap((s) => s.out).map((d) => encode(d.msg)).join('\n');
+    for (const secret of [FAC, idOf('laptop'), 'claimants', 'resumed', 'facToken']) expect(frames).not.toContain(secret);
+    expect(savedRecord(steps[2]!)).not.toContain(FAC);
   });
 });
 
@@ -169,6 +352,23 @@ describe('persistence and restart (verify 2)', () => {
     ]);
     const ana = lastView(restarted.receive('c8', joinFrame('ana', 'Ana', 0), 12), 'c8')!;
     expect(ana.you.isFacilitator).toBe(true);
+  });
+
+  test('after a restart the count says when it was refreshed, and neither it nor the count tells of a hidden write', () => {
+    const countedAt = (hiddenEdit: boolean) => {
+      const core = gathering();
+      let stored = savedRecord(core.receive('c2', ev({ type: 'card/add', column: 'well', text: 'x' }), 3));
+      core.tick(31_000);
+      const { id } = decodeRecord(stored).retro.drafts[0]!;
+      if (hiddenEdit) stored = savedRecord(core.receive('c2', ev({ type: 'card/edit', card: { kind: 'draft', id }, text: 'y' }), 32_000));
+      const restarted = new RoomCore({ roomId: ROOM, ttlMs: DAY });
+      restarted.load(stored, 40_000);
+      const joined = lastView(restarted.receive('c8', joinFrame('ana', 'Ana', 0), 40_050), 'c8')!;
+      const ticked = lastView({ persist: { kind: 'none' }, out: restarted.tick(40_100) }, 'c8')!;
+      return [joined.pendingAt, joined.pending.well, ticked.pendingAt, ticked.pending.well];
+    };
+    expect(countedAt(false)).toEqual([null, 1, 40_100, 1]);
+    expect(countedAt(true)).toEqual([null, 1, 40_100, 1]);
   });
 
   test('loading the same record twice converges on the same record', () => {

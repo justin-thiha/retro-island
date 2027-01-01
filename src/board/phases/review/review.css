@@ -1,77 +1,595 @@
+/* The review phase's signpost trail (art/review/lab.html), on top of scene/scene.css. */
+
 .review {
-  display: grid;
-  gap: 12px;
+  position: relative;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
 }
 
-.review-note {
+/* The scene keeps its own height; whatever is left over above it is sky. */
+.trail-room {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+
+.trail {
+  position: relative;
+}
+
+.trail-land {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.trail-line {
+  stroke: var(--ink);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+}
+
+.trail-shade {
+  fill: color-mix(in srgb, var(--pal-cliff) 86%, var(--pal-cave));
+}
+
+.trail-sun {
+  transition: transform 1s cubic-bezier(0.3, 1.1, 0.5, 1);
+}
+
+.trail-stone {
+  stroke: var(--ink);
+  fill: color-mix(in srgb, var(--pal-alpine) 70%, var(--pal-trunk));
+  transition: fill 0.5s;
+}
+
+.trail-stone[data-lit='true'] {
+  fill: var(--pal-path);
+}
+
+.trail-summit {
+  position: absolute;
   margin: 0;
-  color: var(--muted);
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.review-list {
-  display: grid;
-  gap: 10px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.signpost {
-  display: grid;
-  gap: 6px;
-  padding: 10px 12px;
+  padding: 3px 12px;
+  transform: translateX(-50%);
   border: 3px solid var(--ink);
+  border-radius: 10px;
+  background: var(--paper);
+  font: 600 15px/1.3 var(--display);
+  white-space: nowrap;
+}
+
+/* A signpost. Its box is the ground footprint: the middle of its bottom edge is where the pole meets the trail. */
+.board .trail-post {
+  position: absolute;
+  height: var(--post-height);
+  padding: 0;
+  border: 0;
   border-radius: 12px;
+  background: none;
+  text-align: left;
+}
+
+.trail-pole {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  box-sizing: border-box;
+  width: 16px;
+  height: 100%;
+  margin-left: -8px;
+  border: 3px solid var(--ink);
+  border-radius: 4px;
+  background: var(--pal-wood);
+  transform-origin: 50% calc(100% - 8px);
+  transition: transform 0.55s cubic-bezier(0.5, 0, 0.6, 1.35);
+}
+
+.trail-plank {
+  position: absolute;
+  inset: 8px 0 auto;
+  box-sizing: border-box;
+  padding: 5px 9px 6px;
+  border: 3px solid var(--ink);
+  border-radius: 9px;
+  background: var(--paper);
+  box-shadow: 0 4px 0 var(--ink);
+  font: 600 15px/1.25 var(--body);
+  transition: transform 0.55s cubic-bezier(0.5, 0, 0.6, 1.35), background 0.3s;
+}
+
+.trail-words {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.trail-plank b {
+  font: 600 16px/1 var(--display);
+}
+
+.trail-mark {
+  display: block;
+  margin-top: 2px;
+  font: 600 15px/1.25 var(--display);
+}
+
+.trail-mark b,
+.trail-mark svg {
+  display: none;
+}
+
+.mark-icon {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  stroke: var(--ink);
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.trail-post[aria-current='true'] .trail-plank {
   background: #fff;
 }
 
-.signpost[data-signpost-status='done'] {
-  opacity: 0.7;
+@media (hover: hover) {
+  .trail-post:hover .trail-plank {
+    background: #fff;
+  }
 }
 
-.signpost p {
+.trail-post[aria-current='true'] .trail-plank {
+  outline: 4px solid var(--sun);
+  outline-offset: 3px;
+}
+
+/* The selected post leans towards the mark whose button is hovered or focused. */
+.trail-post:is([data-hint='done'], [data-hint='dropped']) :is(.trail-pole, .trail-plank) {
+  transform: rotate(7deg);
+}
+
+.trail-post[data-hint='carried'] .trail-plank {
+  transform: translateY(-9px);
+}
+
+.trail-post[data-hint='rescope'] .trail-plank {
+  transform: rotate(-4deg);
+}
+
+.trail-post[data-signpost-status='done'] .trail-pole {
+  transform: rotate(var(--fall));
+}
+
+/* Down to the foot of the pole, whatever the plank's own height. */
+.trail-post[data-signpost-status='done'] .trail-plank {
+  transform: translateY(calc(var(--post-height) - 100% - 10px)) rotate(-3deg);
+  background: color-mix(in srgb, var(--pal-alpine) 40%, var(--pal-snow));
+}
+
+.trail-post[data-signpost-status='carried'] .trail-plank {
+  border-style: dashed;
+  background: color-mix(in srgb, var(--pal-flag) 20%, var(--pal-snow));
+  box-shadow: none;
+}
+
+.trail-post[data-signpost-status='carried'] .trail-words {
+  -webkit-line-clamp: 1;
+}
+
+.trail-post[data-signpost-status='rescoped'] .trail-plank {
+  background: var(--pal-path);
+}
+
+.trail-plank[data-swap] {
+  animation: trail-swap 0.6s cubic-bezier(0.3, 1.5, 0.5, 1);
+}
+
+@keyframes trail-swap {
+  0% {
+    transform: translateY(60px) rotate(24deg);
+    opacity: 0;
+  }
+  55% {
+    transform: translateY(-8px) rotate(-5deg);
+    opacity: 1;
+  }
+}
+
+.trail-flag {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 34px;
+  height: 56px;
+  margin: -56px 0 0 -6px;
+  pointer-events: none;
+  transition: transform 0.4s cubic-bezier(0.3, 1.4, 0.5, 1);
+}
+
+.trail-flag svg {
+  display: block;
+  overflow: visible;
+}
+
+.trail-flag[data-new] svg {
+  transform-origin: 6px 100%;
+  animation: trail-unfurl 0.45s 0.9s cubic-bezier(0.3, 1.6, 0.5, 1) both;
+}
+
+@keyframes trail-unfurl {
+  from {
+    transform: scale(0);
+  }
+}
+
+.trail-flag-edge {
+  stroke: var(--ink);
+  stroke-width: 7px;
+  stroke-linecap: round;
+}
+
+.trail-flag-pole {
+  stroke: var(--pal-wood);
+  stroke-width: 2.5px;
+}
+
+/* A draft's cloth has a dashed edge, like the plank of a post still in play. */
+.trail-flag-cloth {
+  fill: color-mix(in srgb, var(--pal-flag) 66%, var(--pal-snow));
+  stroke: var(--ink);
+  stroke-width: 2.5px;
+  stroke-dasharray: 5 3;
+}
+
+.trail-flag text {
+  fill: var(--ink);
+  font: 600 16px var(--display);
+  text-anchor: middle;
+}
+
+/* Dust and ghost play once and are nothing at rest, so reduced motion leaves no trace of them. */
+.trail-dust {
+  position: absolute;
+  box-sizing: border-box;
+  width: 120px;
+  height: 26px;
+  margin: -13px 0 0 -60px;
+  border: 5px solid var(--pal-path);
+  border-radius: 50%;
+  opacity: 0;
+  pointer-events: none;
+  animation: trail-dust 0.5s 0.3s ease-out;
+}
+
+@keyframes trail-dust {
+  from {
+    transform: scale(0.2);
+    opacity: 0;
+  }
+  30% {
+    opacity: 1;
+  }
+  to {
+    transform: scale(1.5);
+    opacity: 0;
+  }
+}
+
+/* The post's number, carried up the trail to its flag. */
+.trail-ghost {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 5;
+  opacity: 0;
+  pointer-events: none;
+  offset-path: var(--walk);
+  offset-rotate: 0deg;
+  offset-anchor: 50% 100%;
+  animation: trail-ghost 0.95s ease-in-out;
+}
+
+@keyframes trail-ghost {
+  from {
+    offset-distance: var(--from);
+    opacity: 1;
+  }
+  99% {
+    opacity: 1;
+  }
+  to {
+    offset-distance: 100%;
+    transform: scale(0.65);
+  }
+}
+
+.trail-ghost span {
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 30px;
+  margin-bottom: 22px;
+  border: 3px solid var(--ink);
+  border-radius: 8px;
+  background: var(--paper);
+  font: 600 16px var(--display);
+  animation: trail-hop 0.08s 12 alternate;
+}
+
+@keyframes trail-hop {
+  to {
+    transform: translateY(-7px);
+  }
+}
+
+/* Marks the selected post. It stands for no player. */
+.trail-walker {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 4;
+  width: 38px;
+  height: 42px;
+  margin: -42px 0 0 -19px;
+  fill: var(--ink);
+  pointer-events: none;
+  transition: transform 0.6s cubic-bezier(0.4, 0.1, 0.3, 1);
+}
+
+.trail-walker-body {
+  stroke: var(--ink);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+
+/* The tray: the count, the way to the next post, and the selected post up close. */
+
+.review-tray {
+  padding: 12px 16px 16px;
+  text-align: left;
+}
+
+.review-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 1040px;
+  margin: 0 auto;
+  padding-bottom: 10px;
+}
+
+.review-count {
+  flex: 1;
   margin: 0;
 }
 
-.signpost-text {
-  font-weight: 600;
+.review-count b {
+  font: 600 16px var(--display);
 }
 
-.signpost-meta,
-.signpost-flag {
-  color: var(--muted);
-  font-size: 14px;
+.board .review-nav {
+  width: 44px;
+  padding: 0;
+  font-size: 22px;
+  line-height: 1;
+}
+
+.review-detail {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 216px;
+  align-items: start;
+  gap: 18px;
+  max-width: 1040px;
+  min-height: 166px;
+  margin: 0 auto;
+}
+
+.review-detail[hidden] {
+  display: none;
+}
+
+.review-detail:has(> .signpost-rescope) {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+.review-post h3 {
+  margin: 0 0 2px;
+  font-size: 15px;
+}
+
+.review-post p {
+  margin: 6px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.review-post .signpost-text {
+  margin: 0;
+  font: 600 19px/1.3 var(--body);
+}
+
+.signpost-ask {
+  margin-left: 8px;
 }
 
 .signpost-choices {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.signpost-choices .btn[aria-pressed='true'] {
-  box-shadow: 0 0 0 3px var(--paper), 0 0 0 6px var(--ink);
-}
-
-.signpost-rescope {
   display: grid;
   gap: 8px;
 }
 
+.signpost-choices .btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+}
+
+.board :is(.signpost-choices, .signpost-form-actions) .btn {
+  font: 600 16px var(--display);
+}
+
+.board .signpost-choices .btn[aria-pressed='true'],
+.board .signpost-form-actions .btn.primary {
+  background: var(--sun);
+}
+
+.signpost-rescope {
+  display: grid;
+  grid-template-columns: 2fr 1fr 170px;
+  gap: 10px;
+}
+
 .signpost-rescope label {
   display: grid;
+  align-content: start;
   gap: 4px;
+  min-width: 0;
   font-weight: 600;
 }
 
 .signpost-rescope input {
-  min-height: 32px;
-  padding: 0 8px;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 44px;
+  padding: 0 10px;
   border: 3px solid var(--ink);
   border-radius: 10px;
   background: #fff;
-  font: inherit;
-  font-weight: 400;
+  color: var(--ink);
+  font: 400 16px var(--body);
+}
+
+.signpost-form-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 8px;
+}
+
+@container scene (width >= 990px) {
+  .trail-words {
+    -webkit-line-clamp: 3;
+  }
+}
+
+/* The tray is pinned only where a whole post fits above it (178px with its margins), so it is measured against the board body.
+   The gutter keeps a scrollbar from changing the width the trail is laid out for. */
+.board-body:has(.trail) {
+  container: board-body / size;
+  scrollbar-gutter: stable;
+}
+
+/* A phone scrolls the whole board, whose body then has no height of its own to measure against. */
+@media (pointer: coarse) and (max-width: 480px), (pointer: coarse) and (max-height: 480px) {
+  .board-body:has(.trail) {
+    container: none;
+  }
+}
+
+/* A long trail scrolls behind the tray, so the selected post's marks stay in reach. A phone has no room for both. */
+@container scene (width >= 600px) {
+  @container board-body (height >= 430px) {
+    .review {
+      --tray-height: max(45cqh, 252px);
+    }
+
+    .review:has(.review-detail:not([hidden]) .signpost-rescope) {
+      --tray-height: max(45cqh, 350px);
+    }
+
+    .review-tray {
+      position: sticky;
+      bottom: 0;
+      z-index: 6;
+      box-sizing: border-box;
+      max-height: var(--tray-height);
+      overflow-y: auto;
+    }
+
+    .review-tray .review-bar {
+      position: sticky;
+      top: -12px;
+      z-index: 1;
+      margin-top: -12px;
+      padding-top: 12px;
+      background: var(--paper);
+    }
+
+    /* Clear of the tray at its tallest, with room for the walker's feet. */
+    .board .trail-post {
+      scroll-margin: 12px 0 calc(var(--tray-height) + 30px);
+    }
+  }
+
+  /* The form's taller tray needs a taller board. */
+  @container board-body (height < 528px) {
+    .review-tray:has(.review-detail:not([hidden]) .signpost-rescope) {
+      position: relative;
+      max-height: none;
+    }
+  }
+}
+
+/* A phone's post shows its number and its mark; the words are in the tray. */
+@container scene (width < 600px) {
+  .trail-plank {
+    padding: 6px 2px;
+    text-align: center;
+  }
+
+  .trail-words,
+  .trail-mark span {
+    display: none;
+  }
+
+  .trail-mark b {
+    display: inline;
+    font-size: 19px;
+  }
+
+  .trail-mark svg {
+    display: inline;
+    width: 22px;
+    height: 22px;
+  }
+
+  .review-tray {
+    padding: 10px 12px 14px;
+  }
+
+  .review-detail {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .review-post .signpost-text {
+    font-size: 18px;
+  }
+
+  .signpost-choices {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .signpost-choices .btn {
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+    min-height: 66px;
+    padding: 4px;
+  }
+
+  .board .signpost-choices .btn {
+    font-size: 15px;
+  }
+
+  .signpost-rescope {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

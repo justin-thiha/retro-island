@@ -1,16 +1,22 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useClientStore } from '../../app/clientStore';
 import { useRetro } from '../../app/store';
+import { columnStyle } from '../columnStyle';
+import { FORMAT_IDS, formatOf, FORMATS } from '../../retro/formats';
 import { shuffleIcebreaker } from '../../retro/icebreakers';
 import { PLAN_PRESETS, PRESET_LENGTHS, presetOf, validRules } from '../../retro/plan';
-import { formatPrevious, parsePrevious } from '../../retro/previous';
+import { formatPrevious, parseHealth, parsePrevious, samePrevious } from '../../retro/previous';
 import type { PlayerView } from '../../retro/project';
 import { can, LIMITS } from '../../retro/rules';
-import { OPEN_PHASES, type PreviousInput, type VoteRules } from '../../retro/types';
+import { OPEN_PHASES, type VoteRules } from '../../retro/types';
 import { cycle } from '../focus';
 import { PHASE_INFO } from '../phases';
 import { pasteError } from '../pasteErrors';
-import { fill, SETUP_COPY as C, SHOWN_STEPS } from './copy';
+import { draftStatements, healthDraft, type HealthDraft, HealthHistory, healthOpen, HealthPicker, sameStatements } from '../health/HealthSetup';
+import { ExtrasToggles } from '../../facilitator/ExtrasToggles';
+import { EXTRAS_COPY } from '../../facilitator/copy';
+import { ElsewhereLine } from '../../facilitator/ElsewhereLine';
+import { fill, SETUP_COPY as C } from './copy';
 import { withRule, type RuleDraft } from './ruleDraft';
 import './setup.css';
 
@@ -42,19 +48,16 @@ function parseRules(d: RuleDraft): VoteRules | null {
 
 const sameRules = (a: VoteRules, b: VoteRules) => RULE_KEYS.every((k) => a[k] === b[k]);
 
-/** The paste would put up exactly the signposts that are up: nothing to replace. */
-const samePrevious = (a: readonly PreviousInput[], b: readonly PreviousInput[]) =>
-  a.length === b.length && a.every((p, i) => p.text === b[i]!.text && p.ownerHint === b[i]!.ownerHint && p.due === b[i]!.due);
-
 /**
- * The facilitator's setup (D16): purpose and icebreaker, last retro's actions, the
- * agenda's minutes and the vote rules, then the invite. Every step is optional.
+ * The facilitator's setup (D16): the format, purpose, icebreaker and health check, last retro's actions, the
+ * agenda's minutes and the vote rules, the room's extras, then the invite. Every step is optional.
  * Opens on the load that created the room and from Edit setup. It mounts only while
  * open, so each opening starts from the room's current values. Shows room totals only.
  */
 export function Setup({ links }: { links: SetupLinks }) {
   const open = useClientStore((s) => s.setupOpen);
   const facilitating = useRetro((s) => s.view.you.isFacilitator);
+  const phone = useClientStore((s) => s.phone);
   // Losing the role closes setup, or the HUD and command bar stay hidden behind a screen that no
   // longer draws. Only on losing it: the creating load opens setup before its claim lands.
   const wasFacilitating = useRef(facilitating);
@@ -63,24 +66,14 @@ export function Setup({ links }: { links: SetupLinks }) {
     wasFacilitating.current = facilitating;
   }, [facilitating]);
   if (!open || !facilitating) return null;
-  return <SetupScreen links={links} />;
+  return phone ? <PhoneSetup link={links.facilitator} /> : <SetupScreen links={links} />;
 }
 
-function SetupScreen({ links }: { links: SetupLinks }) {
-  const view = useRetro((s) => s.view);
-  const dispatch = useRetro((s) => s.dispatch);
-  const root = useRef<HTMLDivElement>(null);
-  const dialog = useRef<HTMLElement>(null);
-  const [step, setStep] = useState(0);
-  const [purpose, setPurpose] = useState(view.purpose);
-  const [icebreaker, setIcebreaker] = useState(view.icebreaker);
-  const [paste, setPaste] = useState(() => formatPrevious(view.previous));
-  const [replacing, setReplacing] = useState<number | null>(null);
-  const [rules, setRules] = useState(() => ruleDraft(view.rules));
-  const present = view.players.filter((p) => p.present).length;
-
-  // Setup owns the keyboard while it is up: the avatar, the station keys and the board's
-  // Tab and Escape stand down (input mode setup), and Tab moves only through setup.
+/**
+ * Setup owns the keyboard while it is up: the avatar, the station keys and the board's
+ * Tab and Escape stand down (input mode setup), and Tab moves only through setup.
+ */
+function useModal(root: RefObject<HTMLElement | null>, dialog: RefObject<HTMLElement | null>) {
   useLayoutEffect(() => {
     const input = useClientStore.getState();
     input.dispatchInput({ type: 'setupOpened' });
@@ -96,6 +89,56 @@ function SetupScreen({ links }: { links: SetupLinks }) {
       useClientStore.getState().dispatchInput({ type: 'setupClosed' });
     };
   }, []);
+}
+
+/** Setup on a phone: where to set the retro up instead, and the way on. */
+function PhoneSetup({ link }: { link: string | null }) {
+  const root = useRef<HTMLDivElement>(null);
+  const dialog = useRef<HTMLElement>(null);
+  useModal(root, dialog);
+  const toBoard = () => {
+    const { dispatchInput, openBoard, setSetupOpen } = useClientStore.getState();
+    dispatchInput({ type: 'setupClosed' });
+    openBoard('phase');
+    setSetupOpen(false);
+  };
+  return (
+    <div ref={root} className="setup-screen" data-setup="phone">
+      <div className="setup-scrim" />
+      <section ref={dialog} tabIndex={-1} className="setup setup-phone chip" role="dialog" aria-modal="true" aria-label={C.heading}>
+        <h2 className="setup-title">{C.heading}</h2>
+        <ElsewhereLine link={link} />
+        <button type="button" className="btn primary" data-setup-action="open" onClick={toBoard}>
+          {C.toBoard}
+        </button>
+      </section>
+    </div>
+  );
+}
+
+function SetupScreen({ links }: { links: SetupLinks }) {
+  const view = useRetro((s) => s.view);
+  const dispatch = useRetro((s) => s.dispatch);
+  const root = useRef<HTMLDivElement>(null);
+  const dialog = useRef<HTMLElement>(null);
+  const [step, setStep] = useState(0);
+  const [purpose, setPurpose] = useState(view.purpose);
+  const [icebreaker, setIcebreaker] = useState(view.icebreaker);
+  const [paste, setPaste] = useState(() => formatPrevious(view.previous));
+  const [replacing, setReplacing] = useState<number | null>(null);
+  const [rules, setRules] = useState(() => ruleDraft(view.rules));
+  // Null until this page edits the statements, so a check someone else set shows here and is never sent back as it was.
+  const [healthEdit, setHealthEdit] = useState<HealthDraft | null>(null);
+  const health = healthEdit ?? healthDraft(view);
+  const lastHealth = useClientStore((s) => s.lastHealth);
+  const body = useRef<HTMLDivElement>(null);
+  // The panel scrolls on a short window, and each step starts at its title.
+  useLayoutEffect(() => {
+    body.current?.scrollTo(0, 0);
+  }, [step]);
+  const present = view.players.filter((p) => p.present).length;
+
+  useModal(root, dialog);
 
   const parsed = useMemo(() => parsePrevious(paste), [paste]);
   // Measured against the signposts that are up now, so a list this setup already put up is not a change.
@@ -104,7 +147,8 @@ function SetupScreen({ links }: { links: SetupLinks }) {
   // The room's own phase and lock (a pebble down or voting closed), carried by the view.
   const rulesOpen = view.you.isFacilitator && view.rulesOpen;
   // An invalid draft holds the step, so an edit is never silently dropped.
-  const rulesInvalid = step === 2 && rulesOpen && parseRules(rules) === null;
+  const statements = draftStatements(health);
+  const invalid = (step === 2 && rulesOpen && parseRules(rules) === null) || (step === 0 && healthOpen(view) && statements === null);
 
   const commitText = () => {
     if (!can(view, 'room/purpose').ok) return;
@@ -115,14 +159,27 @@ function SetupScreen({ links }: { links: SetupLinks }) {
     const r = parseRules(rules);
     if (r !== null && !sameRules(r, view.rules) && rulesOpen) void dispatch({ type: 'rules/set', rules: r });
   };
+  const commitHealth = () => {
+    if (healthEdit !== null && statements !== null && !sameStatements(statements, view) && healthOpen(view)) void dispatch({ type: 'health/set', statements });
+    setHealthEdit(null);
+  };
+  const changePaste = (text: string) => {
+    setPaste(text);
+    const last = parseHealth(text);
+    // Reopened, the box holds the actions alone, so editing them keeps the totals. Emptying it drops them.
+    if (last !== null || text.trim() === '') useClientStore.getState().setLastHealth(last);
+  };
   const putUpPrevious = () => {
     if (parsed.ok) void dispatch({ type: 'previous/set', items: parsed.value });
   };
 
   /** Leaves the current step for `to` (a step, or null to open the island), saving what it holds. A replace waits for its confirm. */
   const go = (to: number | null) => {
-    if (rulesInvalid) return;
-    if (step === 0) commitText();
+    if (invalid) return;
+    if (step === 0) {
+      commitText();
+      commitHealth();
+    }
     if (step === 2) commitRules();
     // A paste with errors is kept as typed, not put up; its step shows why.
     if (step === 1 && previousOpen && pasteChanged) {
@@ -140,8 +197,8 @@ function SetupScreen({ links }: { links: SetupLinks }) {
     else setStep(to);
   };
 
-  const last = step === SHOWN_STEPS.length - 1;
-  const blocked = (step === 1 && previousOpen && !parsed.ok) || rulesInvalid;
+  const last = step === C.steps.length - 1;
+  const blocked = (step === 1 && previousOpen && !parsed.ok) || invalid;
 
   return (
     <div ref={root} className="setup-screen" data-setup={step}>
@@ -152,22 +209,32 @@ function SetupScreen({ links }: { links: SetupLinks }) {
       <section ref={dialog} tabIndex={-1} className="setup chip" role="dialog" aria-modal="true" aria-label={C.heading}>
         <nav>
           <h2>{C.heading}</h2>
-          {SHOWN_STEPS.map((label, i) => (
-            <button key={label} type="button" aria-current={i === step ? 'step' : 'false'} data-setup-nav={i} disabled={rulesInvalid && i !== step} onClick={() => i !== step && go(i)}>
+          {C.steps.map((label, i) => (
+            <button key={label} type="button" aria-current={i === step ? 'step' : 'false'} data-setup-nav={i} disabled={invalid && i !== step} onClick={() => i !== step && go(i)}>
               <span className={`setup-tick ${i < step ? 'on' : ''}`}>{i < step ? '✓' : i + 1}</span>
               {label}
             </button>
           ))}
           <p className="setup-eyebrow setup-foot-note">{C.foot}</p>
         </nav>
-        <div className="setup-body">
-          <h3 className="setup-title">{SHOWN_STEPS[step]}</h3>
+        <div ref={body} className="setup-body">
+          <h3 className="setup-title">{C.steps[step]}</h3>
           {step === 0 && (
-            <PurposeStep purpose={purpose} icebreaker={icebreaker} onPurpose={setPurpose} onIcebreaker={setIcebreaker} onBlur={commitText} />
+            <>
+              <FormatPicker view={view} />
+              <PurposeStep purpose={purpose} icebreaker={icebreaker} onPurpose={setPurpose} onIcebreaker={setIcebreaker} onBlur={commitText} />
+              <HealthPicker view={view} draft={health} onDraft={setHealthEdit} />
+            </>
           )}
-          {step === 1 && <PreviousStep paste={paste} onPaste={setPaste} parsed={parsed} open={previousOpen} />}
+          {step === 1 && (
+            <>
+              <PreviousStep paste={paste} onPaste={changePaste} parsed={parsed} open={previousOpen} />
+              {lastHealth !== null && lastHealth.length > 0 && <HealthHistory view={view} last={lastHealth} />}
+            </>
+          )}
           {step === 2 && <AgendaStep view={view} rules={rules} rulesOpen={rulesOpen} onRules={setRules} onBlur={commitRules} />}
-          {step === 3 && <InviteStep links={links} />}
+          {step === 3 && <ExtrasStep />}
+          {step === 4 && <InviteStep links={links} />}
           {replacing !== null && (
             <div className="setup-confirm" role="alertdialog" data-setup-confirm="replaceSignposts">
               <p>{fill(C.replaceSignposts.text, { count: view.previous.length })}</p>
@@ -199,7 +266,7 @@ function SetupScreen({ links }: { links: SetupLinks }) {
           )}
           <div className="setup-foot">
             {step > 0 ? (
-              <button type="button" className="btn ghost" data-setup-action="back" disabled={rulesInvalid} onClick={() => go(step - 1)}>
+              <button type="button" className="btn ghost" data-setup-action="back" disabled={invalid} onClick={() => go(step - 1)}>
                 {C.back}
               </button>
             ) : (
@@ -212,7 +279,7 @@ function SetupScreen({ links }: { links: SetupLinks }) {
               disabled={blocked}
               onClick={() => go(last ? null : step + 1)}
             >
-              {last ? C.start : fill(C.next, { step: SHOWN_STEPS[step + 1] ?? '' })}
+              {last ? C.start : fill(C.next, { step: C.steps[step + 1] ?? '' })}
             </button>
           </div>
         </div>
@@ -227,6 +294,34 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
       {label} {hint && <span className="setup-hint">{hint}</span>}
       {children}
     </label>
+  );
+}
+
+/** Applies at once, like the agenda's presets. */
+function FormatPicker({ view }: { view: PlayerView }) {
+  const dispatch = useRetro((s) => s.dispatch);
+  const open = view.formatOpen && can(view, 'format/set').ok;
+  const labelId = useId();
+  return (
+    <div className="setup-formats" role="group" aria-labelledby={labelId} data-setup-formats={open ? 'open' : 'locked'}>
+      <p className="setup-field" id={labelId}>
+        <span>
+          {C.format.label} <span className="setup-hint">{open ? C.format.hint : C.format.locked}</span>
+        </span>
+      </p>
+      {FORMAT_IDS.map((id) => (
+        <button key={id} type="button" aria-pressed={view.format.id === id} disabled={!open} data-setup-format={id} onClick={() => void dispatch({ type: 'format/set', format: id })}>
+          {FORMATS[id].name}
+          <span className="setup-format-columns">
+            {FORMATS[id].columns.map((c) => (
+              <span key={c.id} style={columnStyle(formatOf(id), c.id)}>
+                {c.label}
+              </span>
+            ))}
+          </span>
+        </button>
+      ))}
+    </div>
   );
 }
 
@@ -334,6 +429,16 @@ function useCopy() {
     );
   const note = (which: string) => (state?.which === which ? (state.ok ? C.invite.copied : C.invite.copyFailed) : '');
   return { copy, note };
+}
+
+/** Switches apply to the room at once, so there is nothing to save on leaving the step. */
+function ExtrasStep() {
+  return (
+    <>
+      <ExtrasToggles />
+      <span className="setup-hint">{EXTRAS_COPY.hint}</span>
+    </>
+  );
 }
 
 function InviteStep({ links }: { links: SetupLinks }) {

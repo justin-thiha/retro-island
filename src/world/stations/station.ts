@@ -1,5 +1,7 @@
-// The pure half of the station registry: no React, no three.js, so it unit-tests in node.
+// The pure half of the station registry: no React, no three.js, so it unit-tests in node and the
+// prompts and the board read it without loading the 3D world.
 
+import { PHASE_INFO } from '../../board/phases';
 import type { PlayerView } from '../../retro/project';
 import { OPEN_PHASES, type Phase } from '../../retro/types';
 import { PHASE_STOP, STOPS, type StopId } from '../ground/stops';
@@ -40,6 +42,19 @@ export const SPOTS: readonly StationSpot[] = [
 export function openFor(phase: Phase, view: Pick<PlayerView, 'phase'>): StationOpen {
   return PHASE_STOP[view.phase] === PHASE_STOP[phase] ? { kind: 'board' } : { kind: 'closed', opensIn: phase };
 }
+
+/** What a spot opens. The board follows this too (T86), so it stays free of the 3D components in the registry. */
+export function openAt(spot: StationSpot, view: Pick<PlayerView, 'phase'>): StationOpen {
+  return spot.phase === null ? { kind: 'crystal' } : openFor(spot.phase, view);
+}
+
+export function spotById(id: StationId): StationSpot {
+  const spot = SPOTS.find((s) => s.id === id);
+  if (!spot) throw new Error(`no station at ${id}`);
+  return spot;
+}
+
+export const labelOf = (spot: StationSpot): string => (spot.phase === null ? 'the crystal' : PHASE_INFO[spot.phase].label);
 
 /** The nearest station whose radius holds the point, or null between stations. */
 export function stationAt<S extends StationSpot>(point: { readonly x: number; readonly z: number }, stations: readonly S[]): S | null {

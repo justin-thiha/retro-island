@@ -1,0 +1,432 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Agree actions lab</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600&family=Fredoka:wght@500;600&display=swap">
+<style>
+:root{--ink:#1d2433;--paper:#fffdf6;--sun:#f5b800;--ask:#2459b8;--display:'Fredoka','Trebuchet MS',sans-serif;--body:'Figtree','Segoe UI',system-ui,sans-serif;--spring:cubic-bezier(.3,1.45,.5,1)}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;font:15px/1.4 var(--body)}
+button,select{font:600 15px var(--display);color:var(--ink);cursor:pointer}
+:is(button,input,textarea,select,a,summary,[tabindex]):focus-visible{outline:3px solid var(--ask);outline-offset:3px}
+h2,h3,h4,p,ul,ol{margin:0;padding:0}ul,ol{list-style:none}
+h3{font:600 19px/1.2 var(--display)}
+.btn{min-height:44px;padding:0 14px;border:3px solid var(--ink);border-radius:12px;background:#fff}
+.btn[aria-pressed=true],.btn.primary{background:var(--sun)}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.lab{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px;max-width:1400px;margin-inline:auto}
+.lab label{display:flex;align-items:center;gap:6px;min-height:44px}
+.lab input[type=number]{width:60px;height:44px;border:3px solid var(--ink);border-radius:12px;font:600 15px var(--display);padding:0 8px;background:#fff;color:var(--ink)}
+.panel{border:4px solid var(--ink);border-radius:22px;box-shadow:0 7px 0 var(--ink);background:var(--ink);color:var(--ink);max-width:1400px;margin:0 auto 12px;overflow:hidden}
+.panel>header{color:#fff;padding:12px 18px;font:600 22px var(--display)}
+.stage{position:relative;min-height:640px;display:flex;flex-direction:column;padding:16px 16px 0;overflow:hidden;border-radius:0 0 17px 17px;background:#FFB066;isolation:isolate}
+.stage.host{border-radius:0}
+#scene{position:absolute;inset:0;width:100%;height:100%;z-index:-1}
+.dusk{opacity:0;transition:opacity .9s}.done .dusk{opacity:1}
+
+/* capture */
+.paper{background:var(--paper);border:3px solid var(--ink);border-radius:16px;box-shadow:0 4px 0 var(--ink);padding:12px 14px}
+.add{width:100%;max-width:860px;margin:0 auto}
+.line{display:flex;gap:10px;align-items:flex-start;margin-top:8px}
+.field{display:block;width:100%;min-height:44px;padding:9px 12px;border:3px solid var(--ink);border-radius:12px;background:#fff;color:var(--ink);font:16px/1.35 var(--body)}
+textarea.field{resize:none;overflow:hidden}
+.line .field{flex:1;min-height:52px;padding:12px 14px;font-size:17px}
+.field::placeholder{color:#5b6275}
+.line .btn{min-height:52px;font-size:17px;white-space:nowrap}
+.under{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin-top:10px}
+.kinds{display:flex;gap:6px}
+.kinds .btn{display:flex;align-items:center;gap:6px;padding:0 11px}
+.kinds svg{width:18px;height:20px;flex:none}
+.head{display:flex;flex-wrap:wrap;gap:2px 14px;align-items:baseline;justify-content:space-between}.under .quiet{margin-left:auto}
+.quiet{border:0;background:none;text-decoration:underline;text-underline-offset:3px;min-height:44px;padding:0 4px}
+.quiet:disabled{opacity:.55;cursor:not-allowed}
+.nudge{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:8px;padding:4px 10px;min-height:44px;background:#FFE9B8;border:2px solid var(--ink);border-radius:10px}
+.warn{color:#8f2413;font-weight:600}
+
+/* flags */
+.flags{position:relative;z-index:1;display:flex;flex-wrap:wrap;justify-content:center;align-items:flex-end;gap:24px 16px;margin:auto auto 0;padding-top:36px;width:100%;max-width:1320px}
+.flag{--cloth:#FF6B8B;--fold:#E24E70;position:relative;flex:0 1 208px;min-width:0;padding:0 0 var(--stem,40px) 10px}
+.flag:nth-child(3n+2){--stem:54px}.flag:nth-child(4n){--stem:46px}
+.flag[data-kind=experiment]{--cloth:#2FCFC1;--fold:#1FAFA3}
+.pole{position:absolute;left:0;top:-13px;bottom:0;width:12px;background:#B5774A;border:3px solid var(--ink);border-radius:5px 5px 2px 2px}
+.mound{position:absolute;left:-15px;bottom:-9px;width:42px;height:17px}
+.cloth{position:relative;padding:15px 20px 17px 14px;min-height:92px;transform-origin:0 40%}
+.cloth>svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible;transform-origin:0 50%;animation:wave 2.8s ease-in-out infinite alternate}
+.flag:nth-child(even) .cloth>svg{animation-delay:-1.3s}
+@keyframes wave{from{transform:skewY(-.7deg)}to{transform:skewY(.9deg) scaleY(1.02)}}
+.words{position:relative}
+.kind{font:600 14px/1.2 var(--display);display:block}
+.what{display:block;width:100%;border:0;background:none;padding:0;text-align:left;font:600 16px/1.25 var(--body);color:var(--ink);overflow-wrap:anywhere;margin:2px 0 5px}
+button.what::after{content:'';position:absolute;inset:-12px -16px -14px -10px;border-radius:8px}
+button.what:focus-visible{outline:0}button.what:focus-visible::after{outline:3px solid var(--ask);outline-offset:4px}
+.facts{font-size:14px;font-weight:600;line-height:1.3;overflow-wrap:anywhere}
+.facts a{position:relative;z-index:1;color:inherit}
+.flag:not(.ro):hover .cloth{transform:rotate(-1.2deg)}.cloth{transition:transform .15s}
+.flag.on .cloth,.flag.on .tag{filter:drop-shadow(0 0 0 var(--sun)) drop-shadow(0 0 7px #fff)}
+/* a draft is a rolled flag with its words on a paper tag */
+.roll{position:absolute;left:-7px;top:-4px;width:30px;height:92px;z-index:1}
+.tag{position:relative;margin:8px 0 0 20px;padding:9px 11px 10px;background:var(--paper);border:3px dashed var(--ink);border-radius:10px}
+.tag .btn{position:relative;z-index:1;margin-top:6px;width:100%}
+.tag button.what::after{inset:-9px -11px -10px}
+.tag .facts{font-weight:400}
+/* an insight is a lantern: no pole, no cloth */
+.flag[data-kind=insight].up{padding-left:0}
+.lamp{position:relative;margin-left:50px;padding:9px 11px 10px;background:#FFE9B8;border:3px solid var(--ink);border-radius:10px}
+.lamp button.what::after{inset:-9px -11px -10px}
+.post{position:absolute;left:0;bottom:-3px;width:46px;height:116px}
+.drop .pole,.drop .mound{animation:drop .34s cubic-bezier(.5,0,.9,.6) backwards}
+.drop .cloth{animation:unfurl .5s .3s var(--spring) backwards}
+.drop .lamp,.drop .post{animation:pop .45s var(--spring) backwards}
+.unfurl .cloth{animation:unfurl .5s var(--spring) backwards}
+.unfurl .lamp,.unfurl .post{animation:pop .45s var(--spring) backwards}
+@keyframes drop{from{transform:translateY(-110px);opacity:0}}
+@keyframes unfurl{from{transform:scaleX(.06)}}
+@keyframes pop{from{transform:scale(.7);opacity:0}}
+.none{max-width:420px;margin:auto auto 0;text-align:center}
+
+/* the summit itself */
+.fore{display:flex;align-items:flex-end;justify-content:space-between;gap:10px;height:148px;padding-bottom:12px;flex:none;width:100%;max-width:1320px;margin:0 auto}
+.beacon{position:relative;flex:0 0 96px;height:134px}
+.beacon svg{position:relative;width:96px;height:134px;overflow:visible}
+.beacon::before{content:'';position:absolute;left:-190px;top:-190px;width:480px;height:420px;background:radial-gradient(closest-side,#FFD84Acc,#FF984655 45%,#FF984600);opacity:0;transition:opacity .9s}
+.done .beacon::before{opacity:1}
+.flame{transform:scale(0);transform-box:fill-box;transform-origin:50% 100%;transition:transform .6s var(--spring)}
+.done .flame{transform:none}
+.flick{animation:flick .7s ease-in-out infinite alternate;transform-box:fill-box;transform-origin:50% 100%}
+.flick.b{animation-duration:.43s}
+@keyframes flick{to{transform:scale(.93,1.08)}}
+.crew{display:flex;align-items:flex-end;justify-content:center;gap:4px;flex:1 1 0;min-width:0;height:74px;overflow:hidden}
+.crew svg{flex:0 1 46px;min-width:0;height:62px}
+.party .crew{overflow:visible}
+.party .crew svg{animation:hop .32s ease-out 5 alternate}.party .crew svg:nth-child(even){animation-delay:.12s}
+@keyframes hop{to{transform:translateY(-13px)}}
+.next{display:flex;align-items:flex-end;gap:8px;flex:none}
+.next svg{width:74px;height:78px;flex:none}
+.next .paper{padding:7px 12px;margin-bottom:14px;max-width:190px;overflow-wrap:anywhere}
+.next b{display:block;font:600 18px/1.2 var(--display)}
+#needle{transition:transform 1s cubic-bezier(.2,.8,.3,1);transform-origin:37px 22px}
+
+/* editor and confirms */
+.pop{position:absolute;z-index:5;width:min(470px,calc(100% - 24px));left:12px;display:grid;grid-template-columns:1fr 1fr;gap:10px 12px;box-shadow:0 6px 0 var(--ink)}
+.pop>*{grid-column:1/-1;min-width:0}.pop>.half{grid-column:auto}
+.pop label{display:block;font-weight:600}.pop label .field{margin-top:3px;font-weight:400}
+.pop select.field{font:600 15px var(--display)}
+.row{display:flex;flex-wrap:wrap;gap:8px}.row .far{margin-left:auto}
+.pop li{overflow-wrap:anywhere;padding-left:14px;position:relative}.pop li::before{content:'';position:absolute;left:1px;top:8px;width:6px;height:6px;background:var(--ink);border-radius:50%}
+#confirm{left:50%;transform:translateX(-50%);bottom:14px}
+
+/* finished */
+.end{width:100%;display:flex;flex-direction:column;align-items:center;position:relative;min-height:300px}
+.banner{text-align:center;max-width:600px;z-index:1}
+.banner h2{font:600 clamp(24px,4vw,34px)/1.1 var(--display);outline:0}
+.banner h2:focus-visible{outline:0}.banner p{margin-top:3px}
+.party .banner{margin-top:20px;animation:pop .45s var(--spring) backwards}
+.skip{margin-top:14px;z-index:3}
+.cloud{width:230px;height:78px;margin-top:12px;z-index:2;flex:none}
+.sheet{width:min(600px,100%);margin-top:-27px;display:grid;grid-template-rows:1fr;align-content:start}
+.sheet.print{animation:print .9s cubic-bezier(.3,0,.4,1) backwards}
+@keyframes print{from{grid-template-rows:0fr}}
+.roller{overflow:hidden;min-height:0;padding:0 8px}
+.notes{position:relative;background:var(--paper);border:3px solid var(--ink);border-top:0;padding:38px 20px 14px;max-height:282px;overflow:hidden;border-radius:0 0 6px 6px}
+.open .notes{max-height:none}
+.sheet:not(.open) .notes::after{content:'';position:absolute;inset:auto 0 0;height:92px;background:linear-gradient(#fffdf600,#fffdf6 62%)}
+.notes h3{font-size:22px}.notes h4{font:600 16px var(--display);margin:13px 0 2px}
+.notes li{overflow-wrap:anywhere;padding:2px 0}
+.notes pre{margin:8px 0 0;font:13px/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+.sheet .row{justify-content:center;margin-top:10px}
+.rocket{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:0;overflow:visible}
+
+/* facilitator strip, standing in for the command bar */
+.bar{display:flex;flex-wrap:wrap;gap:10px 8px;align-items:center;padding:12px 16px 14px;color:#fff}
+.bar .why{display:flex;align-items:center;gap:8px;max-width:330px;line-height:1.25}
+.bar .push{margin-left:auto}
+.bar label{display:flex;align-items:center;gap:8px;font-weight:600}
+.bar select{width:auto}
+.bar :focus-visible{outline-color:#fff}
+
+.still *,.still *::before{animation:none!important;transition:none!important}
+@media(min-width:1100px){.flag{flex-basis:236px}.flags{gap:26px 24px}}
+@media(max-width:560px){
+ .stage{padding:10px 10px 0}.line{flex-wrap:wrap}.line .field{flex:1 1 100%}.line .btn{flex:1}.kinds{width:100%}.kinds .btn{flex:1;justify-content:center;padding:0 5px}
+ .flags{gap:26px 12px}.flag{flex-basis:calc(50% - 6px)}.cloth{padding:14px 13px 16px 10px}.what{font-size:15px}.tag{margin-left:15px;padding-inline:8px}.lamp{margin-left:46px;padding-inline:8px}
+ .crew svg:nth-child(n+3){display:none}.beacon{flex-basis:70px;height:98px}.beacon svg{width:70px;height:98px}.next svg{width:54px;height:57px}.next .paper{padding:6px 9px;max-width:128px}.fore{gap:4px}
+ .pop{grid-template-columns:1fr}.pop>.half{grid-column:1/-1}.bar .push{margin-left:0}.bar .why{max-width:100%}.notes{padding-inline:13px}
+}
+</style>
+</head>
+<body>
+<div class="panel" id="panel">
+  <header id="title" role="status">Agree actions</header>
+  <div class="stage" id="stage">
+    <svg id="scene" aria-hidden="true"></svg>
+    <form class="paper add" id="add">
+      <div class="head"><h3><label for="text">What will we do next?</label></h3><p id="hint"></p></div>
+      <div class="line">
+        <textarea class="field" id="text" rows="1" maxlength="280" placeholder="What will be true when this is done?"></textarea>
+        <button class="btn primary" id="plant">Plant flag</button>
+      </div>
+      <div class="under">
+        <div class="kinds" id="kinds" role="group" aria-label="Kind"></div>
+        <button type="button" class="quiet" id="keep">Keep as draft</button>
+      </div>
+      <div class="nudge" id="nudge" role="status" hidden><span>Teams that pick one to three get more of them done.</span><button type="button" class="quiet" id="hush">Dismiss for the room</button></div>
+    </form>
+    <section class="end" id="end" aria-label="Retro finished" hidden></section>
+    <p class="paper none" id="none">No flags yet. A retro can end without one.</p>
+    <ul class="flags" id="flags" aria-label="Actions"></ul>
+    <div class="fore">
+      <div class="beacon" id="beacon" aria-hidden="true"></div>
+      <div class="crew" id="crew" aria-hidden="true"></div>
+      <div class="next"><p class="paper" role="status">Next facilitator<b id="next"></b></p><svg viewBox="0 0 74 78" id="compass" aria-hidden="true"></svg></div>
+    </div>
+    <form class="paper pop" id="edit" role="dialog" aria-label="Edit" hidden></form>
+    <form class="paper pop" id="confirm" role="dialog" aria-label="Confirm" hidden></form>
+  </div>
+  <div class="bar" id="bar" role="group" aria-label="Facilitator controls" hidden></div>
+</div>
+<div class="lab" role="group" aria-label="Lab controls">
+  <button class="btn" id="mate">Teammate plants an action</button>
+  <button class="btn primary" id="finish">Finish the retro</button>
+  <button class="btn" id="asPlayer">Player view</button>
+  <button class="btn" id="asHost">Facilitator view</button>
+  <button class="btn" id="reset">Reset</button>
+  <label>On the summit <input id="many" type="number" min="0" max="8" value="4"></label>
+  <label><input id="still" type="checkbox"> Reduced motion</label>
+</div>
+<script>
+const $=id=>document.getElementById(id),INK='#1d2433';
+const ln=`stroke="${INK}" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"`;
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const iso=days=>{const d=new Date(Date.now()+days*864e5);return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
+const LIMIT=280,PARTY_MS=1800;
+const CREW=[['You','#FF7EB9'],['Ana','#A57BE8'],['Ben','#2FCFC1'],['Cyd','#FF9846'],['Dev','#FFD84A'],['Eli','#7BE8C8']];
+const mini={
+ action:`<svg viewBox="0 0 18 20"><path d="M3 19V2" ${ln}/><path d="M4 3H16L13 7 16 11H4Z" fill="#FF6B8B" stroke="${INK}" stroke-width="2"/></svg>`,
+ experiment:`<svg viewBox="0 0 18 20"><path d="M3 19V2" ${ln}/><path d="M4 3H16L13 7 16 11H4Z" fill="#2FCFC1" stroke="${INK}" stroke-width="2"/></svg>`,
+ insight:`<svg viewBox="0 0 18 20"><path d="M9 1V4" ${ln}/><path d="M4 5H14L16 12 13 18H5L2 12Z" fill="#FFD84A" stroke="${INK}" stroke-width="2"/></svg>`};
+const KIND={action:'Action',experiment:'Experiment',insight:'Insight'};
+const PLANT={action:'Plant flag',experiment:'Plant flag',insight:'Light lantern'};
+const HINT={action:'Enter plants it for the team, due next retro.',experiment:'Something to try. Next retro checks how it went.',insight:'Something we learned. No owner, no date, nothing to do.'};
+const POOL=[
+ ['Cut the release checklist to one page','action'],['Pair on flaky tests every Tuesday','experiment'],['Send meeting notes the same day','action'],
+ ['Try two weeks with no meetings before noon','experiment'],['Book a demo slot for the new search page','action'],['Write down who answers alerts at the weekend','action'],
+ ['Agree what "ready for review" means, then pin it to the board','action'],['Rotate who runs planning, starting next month','action'],['Archive the channels nobody reads','action'],['Keep one afternoon a week free for small fixes','experiment']];
+
+let S,uid=0;
+const item=(text,kind='action',more={})=>({id:++uid,text,kind,stage:'up',owner:{k:'team'},due:{k:'next'},link:'',progress:'not started',from:false,dueHint:'',...more});
+const fresh=()=>({phase:'actions',host:S?.host??false,kind:'action',next:'Ben',hushed:false,party:false,open:false,plain:false,saved:false,closed:false,header:'',printed:false,
+ items:[item(POOL[0][0],'action',{owner:{k:'p',name:'Ana'},due:{k:'date',date:iso(12)}}),item(POOL[1][0],'experiment'),item('Trial runs go better when two people watch the same screen','insight'),
+ item('Update the onboarding guide with the new setup steps','action',{stage:'draft',from:true,owner:{k:'out',name:'Robin'},dueHint:'next sprint'})]});
+const still=()=>$('still').checked;
+const lead=()=>S.host?'You':'Ana';
+const ownerText=a=>({team:'the team',none:'no owner',out:a.owner.name,p:a.owner.name})[a.owner.k];
+const dueText=a=>({next:'next retro',none:'no date',date:a.due.date})[a.due.k];
+const clean=s=>s.replace(/\s+/g,' ').trim();
+const safeLink=s=>/^https?:\/\//i.test(s)&&URL.canParse(s);
+
+/* ---------- flags ---------- */
+const els=new Map();
+const clothArt=`<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d="M0 4Q25-3 50 4T99 3L96 50 100 96Q75 103 50 96T0 96Z" fill="var(--cloth)" stroke="${INK}" stroke-width="3" vector-effect="non-scaling-stroke"/><path d="M89 3.5 99 3 96 50 100 96 90 98 86 50Z" fill="var(--fold)"/><path d="M0 4Q25-3 50 4T99 3L96 50 100 96Q75 103 50 96T0 96Z" fill="none" stroke="${INK}" stroke-width="3" vector-effect="non-scaling-stroke"/></svg>`;
+const mound=`<svg class="mound" viewBox="0 0 42 17" aria-hidden="true"><path d="M1 16 9 6 19 3 31 5 41 16Z" fill="#fff" ${ln}/></svg>`;
+const roll=a=>`<svg class="roll" viewBox="0 0 30 92" aria-hidden="true"><path d="M8 4 22 2 26 24 23 48 26 74 18 90 7 86 5 60 8 34 4 16Z" fill="${{action:'#FF6B8B',experiment:'#2FCFC1',insight:'#FFD84A'}[a.kind]}" ${ln}/><path d="M6 28 25 24M5 62 25 58" stroke="#FFFDF5" stroke-width="5"/><path d="M14 6 13 24M15 34 14 56M16 66 15 84" stroke="${INK}" stroke-width="2" opacity=".5"/></svg>`;
+const post=`<svg class="post" viewBox="0 0 46 116" aria-hidden="true"><path d="M8 114V10H32" fill="none" stroke="${INK}" stroke-width="11" stroke-linejoin="round" stroke-linecap="round"/><path d="M8 114V10H32" fill="none" stroke="#B5774A" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/><path d="M30 12V22" ${ln}/><path d="M20 24H40L45 40 38 56H22L15 40Z" fill="#FFD84A" ${ln}/><path d="M30 31 35 43 30 49 25 43Z" fill="#FF6A2B"/></svg>`;
+function flagHTML(a){
+ const ro=S.phase==='done',what=(ro?`<p class="what">`:`<button type="button" class="what" data-edit="${a.id}" aria-label="Edit ${a.stage==='draft'?'draft':a.kind}: ${esc(a.text||'no text yet')}">`)+esc(a.text||'No text yet')+(ro?'</p>':'</button>');
+ if(a.stage==='draft')return`<span class="pole"></span>${mound}${roll(a)}<div class="tag"><div class="words"><span class="kind">Draft${a.from?', from last retro':''}</span>${what}${a.kind==='insight'?'':`<p class="facts">${esc(ownerText(a))} · ${dueText(a)}${a.dueHint?` (was: ${esc(a.dueHint)})`:''}</p>`}</div><button type="button" class="btn" data-plant="${a.id}" ${a.text?'':'disabled'} aria-label="Plant: ${esc(a.text)}">Plant</button></div>`;
+ if(a.kind==='insight')return`${post}<div class="lamp"><div class="words"><span class="kind">Insight</span>${what}</div></div>`;
+ return`<span class="pole"></span>${mound}<div class="cloth">${clothArt}<div class="words"><span class="kind">${KIND[a.kind]}</span>${what}<p class="facts">${esc(ownerText(a))} · ${dueText(a)}${a.progress==='in progress'?' · in progress':''}${a.link?` · ${safeLink(a.link)?`<a href="${esc(a.link)}" target="_blank" rel="noopener noreferrer">link</a>`:esc(a.link)}`:''}</p></div></div>`;
+}
+/** Keyed, so only what changed moves. A new flag lands the same way whoever planted it. */
+function drawFlags(quiet){
+ const was=new Map([...els].map(([id,e])=>[id,[e.offsetLeft,e.offsetTop+e.offsetHeight]])),list=$('flags'),ids=new Set(S.items.map(a=>a.id)),had=document.activeElement?.dataset?.edit;
+ for(const[id,e]of els)if(!ids.has(id)){e.remove();els.delete(id)}
+ S.items.forEach((a,i)=>{
+  let e=els.get(a.id);const sig=flagHTML(a),mode=a.stage==='draft'?'draft':'up';
+  if(!e){e=document.createElement('li');els.set(a.id,e);e.className='flag '+(quiet?'':'drop')}
+  else if(e.sig!==sig)e.className='flag '+(e.mode==='draft'&&mode==='up'&&!quiet?'unfurl':'');
+  if(e.sig!==sig){e.innerHTML=sig;e.sig=sig;e.mode=mode}
+  e.classList.toggle('up',mode==='up');e.classList.toggle('ro',S.phase==='done');e.dataset.kind=a.kind;
+  if(list.children[i]!==e)list.insertBefore(e,list.children[i]||null);
+ });
+ if(had)list.querySelector(`[data-edit="${had}"]`)?.focus({preventScroll:true});
+ $('none').hidden=S.items.length>0;list.hidden=!S.items.length;
+ if(!still()&&!quiet)for(const[id,e]of els){const w=was.get(id);if(!w)continue;const dx=w[0]-e.offsetLeft,dy=w[1]-e.offsetTop-e.offsetHeight;if(Math.hypot(dx,dy)>2&&Math.abs(dy)<400)e.animate([{transform:`translate(${dx}px,${dy}px)`},{transform:'none'}],{duration:400,easing:'cubic-bezier(.3,1.3,.5,1)'})}
+}
+
+/* ---------- scene: one snow terrace under each row of flags ---------- */
+function drawScene(){
+ const st=$('stage'),W=st.clientWidth,H=st.clientHeight,top=$('flags').offsetTop,rows=[];
+ for(const e of els.values()){const y=top+e.offsetTop+e.offsetHeight;if(!rows.some(r=>Math.abs(r-y)<12))rows.push(y)}
+ rows.sort((a,b)=>a-b);if(!rows.length)rows.push(H-158);
+ const b=rows[0],sea=b-74,tint=['#FFFFFF','#EFEAF8','#FFFFFF','#EFEAF8','#FFFFFF'];
+ const edge=(y,n)=>{const p=[];for(let i=0;i<=n;i++){const t=i/n,drop=Math.pow(Math.abs(t-.5)*2,4)*16;p.push(`${(t*W).toFixed(0)} ${(y-28+drop+((i*37)%5-2)*3).toFixed(0)}`)}return p};
+ const cloud=(x,y,s)=>`<path transform="translate(${x} ${y}) scale(${s})" d="M0 30 12 10 38 4 58-8 92 0 112 14 138 18 148 34 120 42 20 42Z" fill="#FFE0BE" ${ln}/>`;
+ const shadows=[...els.values()].map(e=>{const x=$('flags').offsetLeft+e.offsetLeft+9,y=top+e.offsetTop+e.offsetHeight;return`<path d="M${x} ${y}l74 15 4-5-72-15Z" fill="#BDB2DA" opacity=".75"/>`}).join('');
+ const stars=[...Array(46)].map((_,i)=>`<circle cx="${(i*.618%1*W).toFixed(0)}" cy="${(i*.377%1*Math.max(120,sea-20)).toFixed(0)}" r="${1+i%3*.7}" fill="#FFF3DA"/>`).join('');
+ $('scene').setAttribute('viewBox',`0 0 ${W} ${H}`);
+ $('scene').innerHTML=`<defs><linearGradient id="g" x2="0" y2="1"><stop stop-color="#5872CF"/><stop offset="1" stop-color="#FFB066"/></linearGradient><linearGradient id="n" x2="0" y2="1"><stop stop-color="#262d5e"/><stop offset=".7" stop-color="#6d5c94"/><stop offset="1" stop-color="#E88A6A"/></linearGradient></defs>
+ <path d="M0 0H${W}V${sea}H0Z" fill="url(#g)"/><circle cx="${W*.86}" cy="${sea-6}" r="38" fill="#FF7F3A"/>${cloud(W*.04,sea-128,.8)}${cloud(W*.74,sea-170,.9)}
+ <g class="dusk"><path d="M0 0H${W}V${sea}H0Z" fill="url(#n)"/>${stars}</g>
+ <path d="M0 ${sea}H${W}V${H}H0Z" fill="#2DB3D3"/>
+ <path class="dusk" d="M0 ${sea}H${W}V${H}H0Z" fill="#2E2440" fill-opacity=".45"/>
+ ${rows.map((y,i)=>{const p=edge(y,i?9:11);return`<path d="M-9 ${H+9}L-9 ${y} ${p.join(' ')} ${W+9} ${y} ${W+9} ${H+9}Z" fill="${tint[i%5]}" stroke="${i?'#C9BFE2':INK}" stroke-width="${i?3:4}" stroke-linejoin="round"/>`}).join('')}
+ <path d="M-9 ${H+9}V${H-112}L${W*.2} ${H-124} ${W*.5} ${H-116} ${W*.8} ${H-126} ${W+9} ${H-110}V${H+9}Z" fill="${tint[rows.length%5]}" stroke="#C9BFE2" stroke-width="3"/>${shadows}
+ <path class="dusk" d="M-9 ${H+9}L-9 ${b} ${edge(b,11).join(' ')} ${W+9} ${b} ${W+9} ${H+9}Z" fill="#6d5c94" fill-opacity=".42"/>`;
+}
+
+/* ---------- notes: the same sections and order as the printed notes, with T90's kinds ---------- */
+function sections(){
+ const list=k=>S.items.filter(a=>a.kind===k&&a.stage==='up'),row=a=>`${a.text} (${ownerText(a)}, ${dueText(a)}, ${a.progress})${a.link?' '+a.link:''}`;
+ const ex=list('experiment'),ac=list('action'),ins=list('insight');
+ return[['Purpose',['Ship smaller changes, with fewer surprises on release day.']],['Mood',['Rough: 0','Flat: 1','Okay: 2','Good: 2','Great: 1']],
+ ['Previous actions',['Update the onboarding guide (Robin, next sprint): carried']],['Themes',['Release flow (7 votes)','Working together (4 votes)']],['Discussed',['1. Release flow','2. Working together']],
+ ...(ex.length?[['Experiments',ex.map(row)]]:[]),
+ ['Actions',ac.length?ac.map(row):[ex.length?'None.':ins.length?`No actions or experiments, ${ins.length} insight${ins.length>1?'s':''}.`:'No actions agreed.']],
+ ...(ins.length?[['Insights',ins.map(a=>a.text)]]:[]),['Next facilitator',[S.next||'Not chosen.']]];
+}
+const plainNotes=draft=>['# Retro notes'+(draft?' (draft)':''),'',...(S.header?[S.header,'']:[]),'Date: '+iso(0),'',...sections().flatMap(([h,l])=>['## '+h,'',...l.map(x=>/^\d\./.test(x)?x:'- '+x),''])].join('\n');
+const notesBody=()=>`<h3>Retro notes</h3><p>${S.header?esc(S.header)+' · ':''}${iso(0)}</p>${sections().map(([h,l])=>`<h4>${h}</h4><ul>${l.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`).join('')}`;
+const cloudArt=`<svg class="cloud" viewBox="0 0 230 78" aria-hidden="true"><path d="M6 52 22 26 60 20 84 4 132 6 156 20 196 22 224 50 208 70 24 70Z" fill="#fff" ${ln}/><path d="M24 70 208 70 216 58 170 62 60 60 12 58Z" fill="#D9D1EC"/><path d="M34 60H196" stroke="${INK}" stroke-width="7" stroke-linecap="round"/><path d="M100 30v7M130 30v7M106 44Q115 52 124 44" fill="none" ${ln}/></svg>`;
+function drawEnd(){
+ const el=$('end');if(S.phase!=='done')return;
+ const lost=clean($('text').value);
+ const banner=`<div class="paper banner"><h2 tabindex="-1" id="fin">${S.closed?'Room closed':'Retro finished'}</h2><p>${S.closed?'The room and its notes are gone. Only downloaded files are left.':S.host?'Download the notes before you close the room. Nothing else is kept.':'The notes stay here until the facilitator closes the room.'}</p>${lost&&!S.closed?`<p><b>Not planted:</b> "${esc(lost)}". ${S.host?'Reopen':'Ask the facilitator to reopen'} to add it.</p>`:''}</div>`;
+ el.innerHTML=banner+(S.closed?'':S.party?`<button type="button" class="btn skip" id="skip">Skip</button><svg class="rocket" id="rocket" aria-hidden="true"></svg>`:
+ `${cloudArt}<div class="sheet ${S.open?'open':''} ${S.printed?'':'print'}"><div class="roller"><div class="notes" id="notes" data-notes>${S.plain?`<pre tabindex="0" aria-label="Retro notes as plain text">${esc(plainNotes())}</pre>`:notesBody()}</div></div><div class="row"><button type="button" class="btn" id="more" aria-expanded="${S.open}" aria-controls="notes">${S.open?'Roll the notes up':'Read all the notes'}</button><button type="button" class="btn" id="plain" aria-pressed="${S.plain}">Plain text</button></div></div>`);
+ if(!S.party)S.printed=true;
+ if($('skip'))$('skip').onclick=endParty;
+ if($('more'))$('more').onclick=()=>{S.open=!S.open;draw();$('more').focus({preventScroll:true})};
+ if($('plain'))$('plain').onclick=()=>{S.plain=!S.plain;S.open=true;draw();$('plain').focus({preventScroll:true})};
+}
+/** Three slow bursts, under two seconds in all and below three flashes a second. */
+function fireworks(){
+ const box=$('end').getBoundingClientRect(),W=box.width,r=$('rocket');r.setAttribute('viewBox',`0 0 ${W} ${box.height}`);
+ [[.14,120,'#FFD84A'],[.86,100,'#FF7EB9'],[.5,235,'#7BE8C8']].forEach(([fx,y,c],i)=>{for(let k=0;k<14;k++){
+  const d=document.createElementNS('http://www.w3.org/2000/svg','circle'),a=k/14*6.283,R=k%2?105:70;d.setAttribute('r',k%2?6:8);d.setAttribute('fill',c);d.setAttribute('stroke',INK);d.setAttribute('stroke-width',2);r.append(d);
+  const o=`translate(${fx*W}px,${y}px)`;d.animate([{transform:o+' scale(.2)',opacity:0},{transform:o+' scale(1)',opacity:1,offset:.08},{transform:`translate(${fx*W+Math.cos(a)*R}px,${y+Math.sin(a)*R}px)`,opacity:1,offset:.6,easing:'ease-in'},{transform:`translate(${fx*W+Math.cos(a)*R*1.08}px,${y+Math.sin(a)*R+34}px) scale(.3)`,opacity:0}],{duration:850,delay:i*450,fill:'both',easing:'cubic-bezier(.1,.8,.3,1)'})}});
+}
+let partyTimer;
+function finish(header=''){
+ if(S.phase==='done')return;
+ S.items=S.items.filter(a=>a.stage==='up'||a.text).map(a=>({...a,stage:'up'}));
+ Object.assign(S,{phase:'done',header,party:!still(),open:false,plain:false,printed:still(),saved:false});shut();draw();
+ $('fin').focus({preventScroll:true});
+ if(S.party){fireworks();clearTimeout(partyTimer);partyTimer=setTimeout(endParty,PARTY_MS)}
+}
+function endParty(){clearTimeout(partyTimer);if(!S.party)return;const f=$('end').contains(document.activeElement);S.party=false;draw();if(f)$('fin').focus({preventScroll:true})}
+
+/* ---------- capture ---------- */
+function grow(t){t.style.height='auto';t.style.height=t.scrollHeight+6+'px'}
+function add(stage){
+ const text=clean($('text').value);if(!text||S.phase==='done')return;
+ S.items.push(item(text,S.kind,{stage}));S.kind='action';S.saved=false;$('text').value='';grow($('text'));draw();$('text').focus({preventScroll:true});
+}
+const enterSends=(t,send)=>t.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();send()}});
+$('add').onsubmit=e=>{e.preventDefault();add('up')};
+enterSends($('text'),()=>add('up'));
+$('text').oninput=()=>{grow($('text'));drawAdd();drawScene()};
+$('keep').onclick=()=>add('draft');
+$('hush').onclick=()=>{S.hushed=true;draw();$('text').focus({preventScroll:true})};
+for(const k in KIND){const b=document.createElement('button');b.type='button';b.className='btn';b.dataset.k=k;b.innerHTML=mini[k]+KIND[k];b.onclick=()=>{S.kind=k;drawAdd();drawScene();$('text').focus({preventScroll:true})};$('kinds').append(b)}
+function drawAdd(){
+ const empty=!clean($('text').value);$('plant').disabled=$('keep').disabled=empty;$('plant').textContent=PLANT[S.kind];$('hint').textContent=HINT[S.kind];
+ document.querySelectorAll('[data-k]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.k===S.kind));
+ $('nudge').hidden=S.hushed||S.items.filter(a=>a.kind!=='insight').length<4;$('hush').hidden=!S.host;
+}
+
+/* ---------- editing a flag ---------- */
+let editing=null;
+function shut(back){const id=editing;editing=null;$('edit').hidden=$('confirm').hidden=true;$('stage').style.minHeight='';els.forEach(e=>e.classList.remove('on'));if(back&&id)$('flags').querySelector(`[data-edit="${id}"]`)?.focus({preventScroll:true})}
+function edit(id){
+ shut();editing=id;const a=S.items.find(x=>x.id===id),f=$('edit'),opt=(v,t,on)=>`<option value="${esc(v)}" ${on?'selected':''}>${esc(t)}</option>`;
+ const ok=a.owner.k==='p'?'p:'+a.owner.name:a.owner.k;
+ f.innerHTML=`<label>What will be true when this is done?<textarea class="field" name="text" rows="1" maxlength="${LIMIT}">${esc(a.text)}</textarea></label>
+ <label class="half">Kind<select class="field" name="kind">${Object.entries(KIND).map(([k,t])=>opt(k,t,k===a.kind)).join('')}</select></label>
+ <label class="half" data-act>Status<select class="field" name="progress">${['not started','in progress'].map(p=>opt(p,p,p===a.progress)).join('')}</select></label>
+ <label class="half" data-act>Owner<select class="field" name="owner">${opt('team','The team',ok==='team')}${CREW.slice(0,5).map(([n])=>opt('p:'+n,n,ok==='p:'+n)).join('')}${a.owner.name==='Eli'?opt('p:Eli','Eli (away)',true):''}${opt('out','Someone outside',ok==='out')}${opt('none','No owner',ok==='none')}</select></label>
+ <label class="half" data-act>Due<select class="field" name="due">${opt('next','Next retro',a.due.k==='next')}${opt('date','Pick a date',a.due.k==='date')}${opt('none','No date',a.due.k==='none')}</select></label>
+ <label data-out>Who outside?<input class="field" name="outside" maxlength="${LIMIT}" value="${esc(a.owner.k==='out'?a.owner.name:'')}"></label>
+ <label data-date>Date<input class="field" type="date" name="date" value="${a.due.date||iso(14)}"></label>
+ <p class="warn" role="status" data-past>That date has already passed. Keep it, or pick a later one.</p>
+ ${a.dueHint?`<p data-act>Last retro said: ${esc(a.dueHint)}</p>`:''}
+ <label data-act>Link (optional)<input class="field" name="link" maxlength="${LIMIT}" value="${esc(a.link)}"></label>
+ <p class="warn" role="alert" data-err hidden></p>
+ <div class="row">${a.stage==='draft'?`<button class="btn primary" value="plant">Plant</button><button type="button" class="btn" data-save>Save draft</button>`:`<button class="btn primary" value="save">Save</button>`}<button type="button" class="btn" data-close>Close</button><button type="button" class="btn far" data-remove>Remove</button></div>`;
+ const q=s=>f.querySelector(s),E=f.elements;
+ const sync=()=>{const act=E.kind.value!=='insight';f.querySelectorAll('[data-act]').forEach(x=>x.hidden=!act);q('[data-out]').hidden=!act||E.owner.value!=='out';q('[data-date]').hidden=!act||E.due.value!=='date';q('[data-past]').hidden=!act||E.due.value!=='date'||!E.date.value||E.date.value>=iso(0);place()};
+ const place=()=>{const li=els.get(id),st=$('stage'),lo=$('add').offsetTop+$('add').offsetHeight+12;st.style.minHeight=Math.max(640,lo+f.offsetHeight+18)+'px';f.style.top=Math.max(lo,Math.min($('flags').offsetTop+li.offsetTop-10,st.clientHeight-f.offsetHeight-18))+'px';f.style.left=Math.max(12,Math.min($('flags').offsetLeft+li.offsetLeft-14,st.clientWidth-f.offsetWidth-12))+'px';drawScene()};
+ const save=plant=>{
+  const text=clean(E.text.value),fail=t=>{q('[data-err]').hidden=false;q('[data-err]').textContent=t;place()};
+  const now=S.items.find(x=>x.id===id);if(!now)return shut();
+  if(!text&&(plant||now.stage==='up')){E.text.focus();return fail('An action needs its text.')}
+  const insight=E.kind.value==='insight',o=E.owner.value,out=clean(E.outside.value);
+  if(!insight&&o==='out'&&!out){E.outside.focus();return fail('Type a name for someone outside.')}
+  if(!insight&&E.due.value==='date'&&!E.date.value){E.date.focus();return fail('Pick a date, or choose Next retro.')}
+  Object.assign(now,{text,kind:E.kind.value,owner:insight?{k:'team'}:o==='out'?{k:'out',name:out}:o.startsWith('p:')?{k:'p',name:o.slice(2)}:{k:o},due:insight?{k:'next'}:E.due.value==='date'?{k:'date',date:E.date.value}:{k:E.due.value},progress:insight?'not started':E.progress.value,link:insight?'':clean(E.link.value)},plant?{stage:'up'}:{});
+  S.saved=false;shut();draw();$('flags').querySelector(`[data-edit="${id}"]`)?.focus({preventScroll:true});
+ };
+ f.onchange=sync;f.onsubmit=e=>{e.preventDefault();save(a.stage==='draft')};
+ if(q('[data-save]'))q('[data-save]').onclick=()=>save(false);
+ q('[data-close]').onclick=()=>shut(true);q('[data-remove]').onclick=()=>{S.items=S.items.filter(x=>x.id!==id);S.saved=false;shut();draw();$('text').focus({preventScroll:true})};
+ enterSends(E.text,()=>save(a.stage==='draft'));E.text.oninput=()=>{grow(E.text);place()};
+ f.hidden=false;grow(E.text);sync();els.get(id).classList.add('on');E.text.focus({preventScroll:true});E.text.select();
+}
+$('flags').onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.edit)edit(+b.dataset.edit);if(b.dataset.plant){shut();const id=+b.dataset.plant;S.items.find(a=>a.id===id).stage='up';S.saved=false;draw();$('flags').querySelector(`[data-edit="${id}"]`)?.focus({preventScroll:true})}};
+addEventListener('keydown',e=>{if(e.key!=='Escape')return;if(S.party)endParty();else if(!$('confirm').hidden||editing)shut(true)});
+
+/* ---------- facilitator strip ---------- */
+function file(text,name,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1e3)}
+function ask(html,yes){shut();const f=$('confirm');f.innerHTML=html;f.onsubmit=e=>{e.preventDefault();yes(f.elements)};f.querySelector('[data-no]').onclick=()=>shut();f.hidden=false;$('stage').style.minHeight=Math.max(640,f.offsetHeight+30)+'px';drawScene();(f.querySelector('input')||f.querySelector('button')).focus({preventScroll:true})}
+function askFinish(){
+ const drafts=S.items.filter(a=>a.stage==='draft'),go=drafts.filter(a=>a.text),drop=drafts.length-go.length;
+ ask(`<h3>Finish the retro?</h3>${go.length?`<div><p>${go.length===1?'This draft gets':'These drafts get'} planted:</p><ul>${go.map(a=>`<li>${esc(a.text)}</li>`).join('')}</ul></div>`:''}${drop?`<p>${drop} empty draft${drop>1?'s are':' is'} dropped.</p>`:''}<p>The notes print for everyone. You can reopen until the room closes.</p><label>Notes header (optional)<input class="field" name="header" maxlength="${LIMIT}"></label><div class="row"><button class="btn primary">Finish retro</button><button type="button" class="btn" data-no>Not yet</button></div>`,E=>finish(clean(E.header.value)));
+}
+function drawBar(){
+ const bar=$('bar');bar.hidden=!S.host||S.closed;$('stage').classList.toggle('host',!bar.hidden);if(bar.hidden){bar.innerHTML='';return}
+ const day=iso(0),on=(id,fn)=>bar.querySelector('#'+id).onclick=fn;
+ if(S.phase==='actions'){
+  bar.innerHTML=`<label>Next <select class="btn" id="pick" aria-label="Next facilitator"><option value="">Not chosen</option>${CREW.slice(1,5).map(([n])=>`<option ${n===S.next?'selected':''}>${n}</option>`).join('')}</select></label><button type="button" class="btn" id="spin">Spin</button><button type="button" class="btn" id="dl">Download draft notes</button><button type="button" class="btn primary push" id="fine">Finish retro</button>`;
+  $('pick').onchange=e=>{S.next=e.target.value||null;draw();$('pick').focus({preventScroll:true})};
+  on('spin',()=>{S.next=CREW[1+Math.floor(Math.random()*4)][0];turn+=720+Math.floor(Math.random()*300);draw();$('spin').focus({preventScroll:true})});
+  on('dl',()=>{file(plainNotes(true),`retro-notes-draft-${day}.md`,'text/markdown')});on('fine',askFinish);
+ }else{
+  bar.innerHTML=`<button type="button" class="btn primary" id="dl">Download notes</button><button type="button" class="btn" id="rep">Download report</button><button type="button" class="btn" id="copy">Copy notes</button><span class="why"><button type="button" class="btn" id="back">Reopen</button>Changes the notes everyone has downloaded.</span><button type="button" class="btn push" id="shut">Close room...</button>`;
+  on('dl',()=>{file(plainNotes(),`retro-notes-${day}.md`,'text/markdown');S.saved=true;$('dl').textContent='Notes downloaded'});
+  on('rep',()=>{file(`<!doctype html><meta charset="utf-8"><title>Retro notes</title>${notesBody()}`,`retro-report-${day}.html`,'text/html');S.saved=true});
+  on('copy',async()=>{try{await navigator.clipboard.writeText(plainNotes());$('copy').textContent='Copied'}catch{$('copy').textContent='Could not copy'}});
+  on('back',()=>{clearTimeout(partyTimer);Object.assign(S,{phase:'actions',party:false});draw();$('text').focus({preventScroll:true})});
+  on('shut',()=>ask(`<h3>Close the room?</h3><p>Cannot be undone. It ends the retro for everyone and deletes everything in the room.</p><p><b>${S.saved?'You have downloaded these notes.':'You have not downloaded these notes since the last change.'}</b></p><div class="row"><button class="btn primary">Close room</button><button type="button" class="btn" data-no>Keep it open</button></div>`,()=>{S.closed=true;S.party=false;S.items=[];S.next=null;shut();draw()}));
+ }
+}
+
+/* ---------- summit props ---------- */
+let turn=-35;
+$('beacon').innerHTML=`<svg viewBox="0 0 96 134"><g class="flame"><g class="flick"><path d="M48-14 64 18 74 34 66 58H30L22 32 36 16Z" fill="#FF6A2B" ${ln}/></g><path class="flick b" d="M48 14 58 34 61 46 56 58H39L36 42 44 32Z" fill="#FFD84A"/></g><path d="M26 52 70 60M28 61 68 51" stroke="${INK}" stroke-width="11" stroke-linecap="round"/><path d="M26 52 70 60M28 61 68 51" stroke="#B5774A" stroke-width="6" stroke-linecap="round"/><path d="M18 60H78L70 76H27Z" fill="#8A7A9C" ${ln}/><path d="M28 76H69L77 98H20Z" fill="#9C8AAF" ${ln}/><path d="M20 98H77L90 130H5Z" fill="#8A7A9C" ${ln}/><path d="M55 76H69L77 98H62ZM62 98H77L90 130H70Z" fill="#6f6085" opacity=".6"/></svg>`;
+$('crew').innerHTML=CREW.slice(0,5).map(([,c])=>`<svg viewBox="0 0 46 62"><path d="M14 38H32L36 58H27V52H19V58H10Z" fill="${c}" ${ln}/><path d="M31 5h6v12h-6Z" fill="#FFE9B8" ${ln}/><path d="M7 20H39V40H7Z" fill="${c}" ${ln}/><path d="M2 22 23 4 44 22Z" fill="#6d5c94" ${ln}/><path d="M13 26h7v8h-7ZM26 26h7v8h-7Z" fill="#FFF3C4" stroke="${INK}" stroke-width="2"/></svg>`).join('');
+$('compass').innerHTML=`<path d="M8 24H66V66L52 76H22L8 66Z" fill="#8A7A9C" ${ln}/><path d="M50 30H66V66L52 76Z" fill="#6f6085"/><ellipse cx="37" cy="22" rx="31" ry="15" fill="#FFE9B8" ${ln}/><g transform="translate(0 11) scale(1 .5)"><g id="needle"><path d="M37-2 43 22H31Z" fill="#FF6A2B" stroke="${INK}" stroke-width="2"/><path d="M37 46 43 22H31Z" fill="#fff" stroke="${INK}" stroke-width="2"/></g></g>`;
+
+/* ---------- draw ---------- */
+function draw(quiet){
+ if(S.next===lead())S.next=null;
+ const done=S.phase==='done',cl=$('panel').classList;document.body.classList.toggle('still',still());cl.toggle('done',done);cl.toggle('party',S.party);
+ $('title').textContent=done?'Retro finished':'Agree actions';$('add').hidden=done;$('end').hidden=!done;
+ drawFlags(quiet);drawAdd();drawEnd();drawBar();
+ if(S.closed)$('none').hidden=true;
+ $('next').textContent=S.next||'Not chosen yet';$('needle').style.transform=`rotate(${turn}deg)`;
+ $('mate').disabled=done||S.items.length>=8;$('finish').disabled=done;$('many').disabled=done;$('many').value=S.items.length;$('asPlayer').setAttribute('aria-pressed',!S.host);$('asHost').setAttribute('aria-pressed',S.host);
+ drawScene();
+}
+$('mate').onclick=()=>{const p=POOL.find(([t])=>!S.items.some(a=>a.text===t));if(p){S.items.push(item(...p));S.saved=false;draw()}};
+$('finish').onclick=()=>finish();
+$('asPlayer').onclick=()=>{S.host=false;shut();draw()};$('asHost').onclick=()=>{S.host=true;shut();draw()};
+$('reset').onclick=()=>{clearTimeout(partyTimer);shut();$('text').value='';grow($('text'));S=fresh();draw(true)};
+$('many').onchange=()=>{const n=Math.min(8,Math.max(0,+$('many').value||0));$('many').value=n;shut();S.items=POOL.slice(0,n).map(p=>item(...p));draw(true)};
+$('still').checked=matchMedia('(prefers-reduced-motion: reduce)').matches;$('still').onchange=()=>{if(still())endParty();draw(true)};
+S=fresh();draw(true);
+new ResizeObserver(()=>drawScene()).observe($('stage'));document.fonts?.ready.then(()=>{grow($('text'));drawScene()});
+</script>
+</body>
+</html>

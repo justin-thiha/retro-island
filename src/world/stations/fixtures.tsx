@@ -1,109 +1,87 @@
 // The station fixtures in the island look (art/island/look.json `stations`). The
 // placements they read stay in layout.ts.
 
-import { Suspense, useLayoutEffect, useMemo, useRef } from 'react';
+import { useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
-import { BoxGeometry, Color, CylinderGeometry, ExtrudeGeometry, type InstancedMesh, type Mesh } from 'three';
+import { BoxGeometry, CylinderGeometry, ExtrudeGeometry, Shape, Vector2, type InstancedMesh, type Mesh } from 'three';
 import { markInteractableInstances } from '../aim';
 import type { Ground } from '../ground/ground';
+import look from '../../../art/island/look.json';
 import { STOPS } from '../ground/stops';
-import { KitInstances, place } from '../look/KitInstances';
-import { COLUMN_ROLE, PALETTE } from '../look/palette';
-import { archShape, paintedParts, roundedBox } from '../look/shapes';
+import { place } from '../look/KitInstances';
+import { noInk } from '../look/InkHull';
+import { DEPTH } from '../look/meshKind';
+import type { PaletteRole } from '../look/palette';
+import type { Prop } from '../look/scenery';
+import { archShape, paintedParts } from '../look/shapes';
 import { toonMaterial } from '../look/toon';
+import { motionKey } from '../motion/diff';
+import { poseOf } from '../motion/playing';
 import { CAVE, MOUTH_AHEAD, ridgeBenches } from './cave';
 import { CardCubes, DraftBlocks, FaceDownBlocks } from './CardBlocks';
 import { cubePainter } from './cubeColour';
 import { capacityFor, useInstances } from './instances';
-import { flags, gatherBlocks, MONOLITHS } from './layout';
+import { flags, gatherBlocks, lanterns, type CardBlock, type Flag } from './layout';
+import { MonolithLabels } from './Monoliths';
 import type { StationProps } from './registry';
+import { coverPadProp } from './TallyCover';
+import { clothScale } from './unfurl';
 
-// The lab's monolith (2.4 by 5.4 by 1.3) scaled by 1.5, the ratio of the layout's spacing
-// to the lab's; layout heights are drawn at half, keeping their differences.
-const MONOLITH_WIDTH = 3.6;
-const MONOLITH_DEPTH = 2;
-const MONOLITH_HEIGHT = 8;
-const HEIGHT_SHARE = 0.5;
-const MONOLITH_GEOMETRY = roundedBox(MONOLITH_WIDTH, MONOLITH_HEIGHT, MONOLITH_DEPTH, 0.7);
+const flipping = (b: CardBlock) => poseOf(motionKey('flip', b.card));
 
-/** The three monoliths in one draw, each in its column's colour. */
-function Monoliths({ ground }: { ground: Ground }) {
-  const mesh = useRef<InstancedMesh>(null);
-  useLayoutEffect(() => {
-    const m = mesh.current;
-    if (!m) return;
-    const c = new Color();
-    MONOLITHS.forEach((mono, i) => {
-      m.setMatrixAt(i, place(mono.x, ground.heightAt(mono.x, mono.z) + (mono.height * HEIGHT_SHARE) / 2 - 0.4, mono.z, mono.yaw, [1, (mono.height * HEIGHT_SHARE) / MONOLITH_HEIGHT, 1]));
-      m.setColorAt(i, c.set(PALETTE[COLUMN_ROLE[mono.column]]));
-    });
-    m.instanceMatrix.needsUpdate = true;
-    if (m.instanceColor) m.instanceColor.needsUpdate = true;
-    m.computeBoundingSphere();
-  }, [ground]);
-  return <instancedMesh ref={mesh} args={[MONOLITH_GEOMETRY, toonMaterial('white'), MONOLITHS.length]} castShadow receiveShadow />;
-}
-
-/** The three column monoliths on rock plinths, face-down blocks for unrevealed cards and readable blocks for loose revealed ones. */
+/** The monoliths' names, face-down blocks for unrevealed cards and readable blocks for loose revealed ones. */
 export function Meadow({ view, ground, crystal }: StationProps) {
   const { faceDown, drafts, revealed } = useMemo(() => gatherBlocks(view, ground.heightAt), [view, ground]);
   const home = useMemo(() => revealed.filter((b) => !crystal.away.has(b.card)), [revealed, crystal.away]);
   const paint = useMemo(() => cubePainter(view), [view]);
-  const plinths = useMemo(
-    () => MONOLITHS.map((m) => place(m.x, ground.heightAt(m.x, m.z) - 0.3, m.z, m.yaw, [MONOLITH_WIDTH * 1.2, 2.4, MONOLITH_DEPTH * 1.8])),
-    [ground],
-  );
   return (
     <>
-      <Monoliths ground={ground} />
-      <Suspense fallback={null}>
-        <KitInstances piece="rockLow" at={plinths} />
-      </Suspense>
-      <FaceDownBlocks blocks={faceDown} />
-      <DraftBlocks blocks={drafts} paint={paint} />
-      <CardCubes name="cards-loose" blocks={home} paint={paint} />
+      <MonolithLabels format={view.format} ground={ground} />
+      <FaceDownBlocks blocks={faceDown} format={view.format} />
+      <DraftBlocks blocks={drafts} format={view.format} paint={paint} />
+      <CardCubes name="cards-loose" blocks={home} format={view.format} paint={paint} pose={flipping} />
     </>
   );
 }
 
-/** A worn floor of path stone where the towers will stand. */
-export function StackingGround({ ground }: StationProps) {
-  const { x, z, r } = STOPS.stack;
-  return (
-    <mesh position={[x, ground.heightAt(x, z), z]} material={toonMaterial('path')} receiveShadow>
-      <cylinderGeometry args={[r * 0.6, r * 0.6, 0.12, 24]} />
-    </mesh>
-  );
+/** The dark arched mouth you can walk up to, set into the cave's rock beside the trail (look.json). */
+export function caveMouthProp(ground: Ground): Prop {
+  const { yaw } = CAVE;
+  const [x, z] = [CAVE.x + Math.sin(yaw) * MOUTH_AHEAD, CAVE.z + Math.cos(yaw) * MOUTH_AHEAD];
+  return { shape: paintedParts([[new ExtrudeGeometry(archShape(1.2, 1.2), { depth: 0.3, bevelEnabled: false }), 'cave']]), at: [place(x, ground.heightAt(x, z) - 0.05, z, yaw)] };
 }
 
-/** The cave: a big rock with a dark arched mouth you can walk up to, beside the trail (look.json). */
-function Cave({ ground }: { ground: Ground }) {
-  const { x, z, yaw, scale } = CAVE;
-  const y = ground.heightAt(x, z);
-  const rock = useMemo(() => [place(x, y - 0.6, z, yaw, scale)], [x, y, z, yaw, scale]);
-  const mouth = useMemo(() => new ExtrudeGeometry(archShape(1.2, 1.2), { depth: 0.3, bevelEnabled: false }), []);
-  const [mx, mz] = [x + Math.sin(yaw) * MOUTH_AHEAD, z + Math.cos(yaw) * MOUTH_AHEAD];
-  return (
-    <>
-      <KitInstances piece="rockRound" at={rock} />
-      <mesh geometry={mouth} material={toonMaterial('cave')} position={[mx, ground.heightAt(mx, mz) - 0.05, mz]} rotation={[0, yaw, 0]} />
-    </>
-  );
-}
-
-/** Log benches round the ridge for the discussion, and the cave. */
-export function Ridge({ ground }: StationProps) {
-  const benches = useMemo(() => ridgeBenches().map((b) => place(b.x, ground.heightAt(b.x, b.z) - 0.2, b.z, b.yaw)), [ground]);
-  return (
-    <Suspense fallback={null}>
-      <KitInstances piece="log" at={benches} />
-      <Cave ground={ground} />
-    </Suspense>
-  );
-}
+/** Log benches round the ridge for the discussion, the cave's rock and the tally cover's pad. */
+export const ridgeProps = (ground: Ground): Prop[] => [
+  { shape: 'log', at: ridgeBenches().map((b) => place(b.x, ground.heightAt(b.x, b.z) - 0.2, b.z, b.yaw)) },
+  { shape: 'rockRound', at: [place(CAVE.x, ground.heightAt(CAVE.x, CAVE.z) - 0.6, CAVE.z, CAVE.yaw, CAVE.scale)] },
+  coverPadProp(ground),
+];
 
 // The cloth hangs to one side of its pole.
 const CLOTH = new BoxGeometry(1.1, 0.7, 0.06).translate(0.55, 0.2, 0);
+
+const TRY = look.stations.summit.experimentCloth;
+const NOTCHED_CLOTH = paintedParts([
+  [
+    new ExtrudeGeometry(new Shape(TRY.outline.map(([x, y]) => new Vector2(x, y))), { depth: TRY.depth, bevelEnabled: false }).translate(0, 0, -TRY.depth / 2),
+    TRY.roles.cloth as PaletteRole,
+  ],
+  [new BoxGeometry(TRY.stripe.width, TRY.stripe.height, TRY.stripe.depth).translate(TRY.stripe.x, 0, 0), TRY.roles.stripe as PaletteRole],
+]);
+
+const LANTERN = look.stations.summit.lantern;
+const tubes = (list: readonly number[][], role: string) =>
+  list.map(([top, bottom, height, y]) => [new CylinderGeometry(top, bottom, height, LANTERN.sides).translate(0, y!, 0), role as PaletteRole] as const);
+const LANTERN_STONE = paintedParts([
+  ...tubes(LANTERN.stone, LANTERN.roles.stone),
+  ...Array.from({ length: LANTERN.sides }, (_, i) => {
+    const { r, y, width, height } = LANTERN.bars;
+    return [new BoxGeometry(width, height, width).translate(0, y, r).rotateY((i / LANTERN.sides) * Math.PI * 2), LANTERN.roles.bars as PaletteRole] as const;
+  }),
+]);
+const LANTERN_LIGHT = paintedParts(tubes(LANTERN.light, LANTERN.roles.light));
+const PAINTED_INSTANCES = toonMaterial('white', { vertexColors: true, kind: 'instanced' });
 
 // Players arrive at the summit's centre and flags ring it from 3 m out, so the cairn and
 // the compass stand 6 m away, beyond the summit and to one side of the trail's end.
@@ -116,6 +94,13 @@ const CAIRN: readonly [number, number, number, number][] = [
   [-0.06, 1.1, 1.5, 0.95],
   [0.05, 1.5, 2.3, 0.6],
 ];
+
+/** The summit's stone cairn. */
+export function cairnProp(ground: Ground): Prop {
+  const [x, z] = [STOPS.summit.x + CAIRN_AT[0], STOPS.summit.z + CAIRN_AT[1]];
+  const y = ground.heightAt(x, z);
+  return { shape: 'rockRound', at: CAIRN.map(([dx, dy, yaw, s]) => place(x + dx, y + dy - 0.15, z, yaw, [s, s * 0.9, s])) };
+}
 
 const COMPASS = paintedParts([
   [new CylinderGeometry(0.8, 0.95, 1.2, 8).translate(0, 0.6, 0), 'rock'],
@@ -138,31 +123,43 @@ function Compass({ at }: { at: [number, number, number] }) {
   );
 }
 
-/** A stone cairn, the facilitator's compass, and one flag per planted action. */
+const planting = (f: Flag) => poseOf(motionKey('unfurl', f.action));
+const clothOf = (f: Flag) => clothScale(f.furled ? 0 : (planting(f)?.open ?? 1));
+
+/** The facilitator's compass, a flag per action or experiment, rolled while it is a draft, and a lantern per planted insight. */
 export function Summit({ view, ground }: StationProps) {
-  const planted = useMemo(() => flags(view, ground.heightAt), [view, ground]);
+  const all = useMemo(() => flags(view, ground.heightAt), [view, ground]);
+  const doing = useMemo(() => all.filter((f) => f.kind === 'action'), [all]);
+  const trying = useMemo(() => all.filter((f) => f.kind === 'experiment'), [all]);
+  const learned = useMemo(() => lanterns(view, ground.heightAt), [view, ground]);
   const poles = useRef<InstancedMesh>(null);
   const cloths = useRef<InstancedMesh>(null);
-  // Pole and cloth both name the flag's ActionId, so either one aims at it for T48's preview.
-  const tag = (m: InstancedMesh) => markInteractableInstances(m, 'flag', planted.map((f) => f.action));
-  useInstances(poles, planted, { lift: 1.3, tag });
-  useInstances(cloths, planted, { lift: 2.15, tag });
-  const capacity = capacityFor(planted.length);
+  const notched = useRef<InstancedMesh>(null);
+  const stones = useRef<InstancedMesh>(null);
+  const lights = useRef<InstancedMesh>(null);
+  // Every part names its outcome's ActionId, so any of them aims at it for the hover preview.
+  const tag = (of: readonly { action: string }[]) => (m: InstancedMesh) => markInteractableInstances(m, 'flag', of.map((f) => f.action));
+  useInstances(poles, all, { lift: 1.3, tag: tag(all), pose: planting });
+  useInstances(cloths, doing, { lift: 2.15, tag: tag(doing), scale: clothOf, pose: planting });
+  useInstances(notched, trying, { lift: TRY.height, tag: tag(trying), scale: clothOf, pose: planting });
+  useInstances(stones, learned, { tag: tag(learned) });
+  useInstances(lights, learned);
+  const capacity = capacityFor(all.length);
+  const lit = capacityFor(learned.length);
   const { x: sx, z: sz } = STOPS.summit;
-  const [cx, cz] = [sx + CAIRN_AT[0], sz + CAIRN_AT[1]];
-  const cy = ground.heightAt(cx, cz);
-  const cairn = useMemo(() => CAIRN.map(([dx, dy, yaw, s]) => place(cx + dx, cy + dy - 0.15, cz, yaw, [s, s * 0.9, s])), [cx, cy, cz]);
   const [px, pz] = [sx + COMPASS_AT[0], sz + COMPASS_AT[1]];
   return (
     <>
-      <Suspense fallback={null}>
-        <KitInstances piece="rockRound" at={cairn} />
-      </Suspense>
       <Compass at={[px, ground.heightAt(px, pz), pz]} />
-      <instancedMesh key={`p${capacity}`} ref={poles} args={[undefined, toonMaterial('wood'), capacity]} count={0} castShadow>
+      <instancedMesh key={`p${capacity}`} ref={poles} name="flags" args={[undefined, toonMaterial('wood', { kind: 'instanced' }), capacity]} count={0} customDepthMaterial={DEPTH.instanced} castShadow>
         <cylinderGeometry args={[0.06, 0.08, 2.6, 6]} />
       </instancedMesh>
-      <instancedMesh key={`c${capacity}`} ref={cloths} name="flags" args={[CLOTH, toonMaterial('flag'), capacity]} count={0} castShadow />
+      <group dispose={null}>
+        <instancedMesh key={`c${capacity}`} ref={cloths} name="action-cloths" args={[CLOTH, toonMaterial('flag', { kind: 'instanced' }), capacity]} count={0} customDepthMaterial={DEPTH.instanced} castShadow />
+        <instancedMesh key={`e${capacity}`} ref={notched} name="experiment-cloths" args={[NOTCHED_CLOTH, PAINTED_INSTANCES, capacity]} count={0} customDepthMaterial={DEPTH.instanced} castShadow />
+        <instancedMesh key={`l${lit}`} ref={stones} name="lanterns" args={[LANTERN_STONE, PAINTED_INSTANCES, lit]} count={0} customDepthMaterial={DEPTH.instanced} castShadow />
+        <instancedMesh key={`g${lit}`} ref={lights} args={[LANTERN_LIGHT, toonMaterial('flame', { emissive: 1, kind: 'instanced' }), lit]} count={0} onUpdate={noInk} />
+      </group>
     </>
   );
 }

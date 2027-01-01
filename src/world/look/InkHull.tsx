@@ -1,7 +1,10 @@
 import { useEffect, useMemo } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
-import { BackSide, Color, ShaderMaterial, UniformsLib, UniformsUtils, Vector2, type Material, type Mesh } from 'three';
+import { BackSide, Color, InstancedMesh, PlaneGeometry, ShaderMaterial, UniformsLib, UniformsUtils, Vector2, type Camera, type Material, type Mesh, type Scene } from 'three';
 import look from '../../../art/island/look.json';
+import { useClientStore } from '../../app/clientStore';
+import type { Choice, Recipe, Step } from '../../app/quality';
+import { mixedMaterials } from './meshKind';
 import { LOOK } from './palette';
 
 /** Objects only on this layer get no ink: water, sky, flames and the beacon. Layer 1 is the aim's. */
@@ -87,11 +90,19 @@ function hullMaterial() {
 interface RenderInfo {
   calls: number;
   triangles: number;
-  /** Calls by pass: the scene with its shadow map, then the ink hulls. */
-  passes: { scene: number; ink: number };
+  /** Shader programs linked and still held. One added by a first draw is a hitch (see ShaderWarmup). */
+  programs: number;
+  /** Calls by pass: the scene with its shadow map, then the ink hulls, then what covers them. */
+  passes: { scene: number; ink: number; over: number };
   /** Meshes drawn in the scene pass, and how many of them cast a shadow. */
   meshes: number;
   casters: number;
+  /** Materials drawn by more than one kind of visible mesh. Keep it at 0 (see meshKind.ts). */
+  mixed: number;
+  /** The running choice, how far Auto has stepped down, and what that draws. */
+  tier: Choice;
+  step: Step;
+  recipe: Recipe | null;
 }
 
 declare global {
@@ -103,47 +114,46 @@ declare global {
 /**
  * Renders each frame itself: the scene, then the ink hulls over it, as the lab's
  * OutlineEffect does. In dev, `window.__renderInfo()` reports the last whole frame's draw
- * calls and triangles, shadow and ink passes included.
+ * calls and triangles, shadow and ink passes included. Without `ink` it renders the scene alone. `over` draws on
+ * top of the finished frame.
  */
-export function InkHull() {
+export function InkHull({ ink, over }: { ink: boolean; over?: (camera: Camera) => void }) {
   const gl = useThree((s) => s.gl);
+  const get = useThree((s) => s.get);
   const material = useMemo(hullMaterial, []);
-  const last = useMemo<RenderInfo>(() => ({ calls: 0, triangles: 0, passes: { scene: 0, ink: 0 }, meshes: 0, casters: 0 }), []);
+  const last = useMemo<Omit<RenderInfo, 'programs' | 'mixed' | 'tier' | 'step' | 'recipe'>>(() => ({ calls: 0, triangles: 0, passes: { scene: 0, ink: 0, over: 0 }, meshes: 0, casters: 0 }), []);
 
   useEffect(() => {
     gl.info.autoReset = false;
-    if (import.meta.env.DEV) window.__renderInfo = () => ({ ...last });
+    if (import.meta.env.DEV) {
+      window.__renderInfo = () => {
+        const { choice, step, recipe } = useClientStore.getState();
+        return { ...last, programs: gl.info.programs?.length ?? 0, mixed: mixedMaterials(get().scene, get().camera.layers), tier: choice, step, recipe };
+      };
+    }
     return () => {
       gl.info.autoReset = true;
       delete window.__renderInfo;
       material.dispose();
     };
-  }, [gl, last, material]);
+  }, [gl, get, last, material]);
+
+  // Never drawn. The first mesh with instance colours may come long after the start, and its hull's program must
+  // not wait until then, so this one carries it for compileLit to link with the scene's own.
+  const tinted = useMemo(() => {
+    const mesh = new InstancedMesh(new PlaneGeometry(), material, 1);
+    mesh.setColorAt(0, new Color());
+    mesh.visible = false;
+    return mesh;
+  }, [material]);
 
   const hulls = useMemo(() => new WeakMap<Material, ShaderMaterial>(), []);
   const swapped = useMemo(() => [] as [Mesh, Material][], []);
 
-  useFrame(({ scene, camera }) => {
+  const drawHulls = (scene: Scene, camera: Camera) => {
     const u = material.uniforms as { buffer: { value: Vector2 }; pixelRatio: { value: number } };
     gl.getDrawingBufferSize(u.buffer.value);
     u.pixelRatio.value = gl.getPixelRatio();
-    gl.info.reset();
-    camera.layers.enable(NO_INK);
-    gl.render(scene, camera);
-    const sceneCalls = gl.info.render.calls;
-    if (import.meta.env.DEV) {
-      let meshes = 0;
-      let casters = 0;
-      scene.traverseVisible((o) => {
-        if ((o as Mesh).isMesh && o.layers.test(camera.layers)) {
-          meshes++;
-          if (o.castShadow) casters++;
-        }
-      });
-      last.meshes = meshes;
-      last.casters = casters;
-    }
-
     // OutlineEffect's swap: each material gets its own hull twin, so programs stay put.
     const { autoClear } = gl;
     const shadows = gl.shadowMap.autoUpdate;
@@ -170,9 +180,32 @@ export function InkHull() {
     camera.layers.enable(NO_INK);
     gl.shadowMap.autoUpdate = shadows;
     gl.autoClear = autoClear;
+  };
+
+  useFrame(({ scene, camera }) => {
+    gl.info.reset();
+    camera.layers.enable(NO_INK);
+    gl.render(scene, camera);
+    const sceneCalls = gl.info.render.calls;
+    if (import.meta.env.DEV) {
+      let meshes = 0;
+      let casters = 0;
+      scene.traverseVisible((o) => {
+        if ((o as Mesh).isMesh && o.layers.test(camera.layers)) {
+          meshes++;
+          if (o.castShadow) casters++;
+        }
+      });
+      last.meshes = meshes;
+      last.casters = casters;
+    }
+
+    if (ink) drawHulls(scene, camera);
+    const inked = gl.info.render.calls;
+    over?.(camera);
     last.calls = gl.info.render.calls;
     last.triangles = gl.info.render.triangles;
-    last.passes = { scene: sceneCalls, ink: last.calls - sceneCalls };
+    last.passes = { scene: sceneCalls, ink: inked - sceneCalls, over: last.calls - inked };
   }, 1);
-  return null;
+  return ink ? <primitive object={tinted} /> : null;
 }

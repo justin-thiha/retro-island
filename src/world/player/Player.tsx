@@ -1,22 +1,26 @@
 import { Suspense, useEffect, useRef, useState, type RefObject } from 'react';
 import { useFrame } from '@react-three/fiber';
 import type { Group } from 'three';
-import { useClientStore } from '../../app/clientStore';
+import { trailing, useClientStore } from '../../app/clientStore';
+import { heldStick, takeJump } from '../../app/gameInput';
 import { movementEnabled } from '../../app/inputMode';
 import type { MutablePose } from '../../net/interpolate';
 import type { Colour } from '../../net/protocol';
-import type { RoomClient } from '../../net/room';
+import { useRoomView, type RoomClient } from '../../net/room';
 import type { PlayerId } from '../../retro/types';
 import { climbTarget, mountOf, riderOf, type Riders } from '../../toys/stack';
 import type { Sea } from '../../retro/sea';
-import { HouseHead } from '../character/HouseHead';
+import { HouseHead, type HouseHeadHandle } from '../character/HouseHead';
 import { sameMotion, STILL, type Motion } from '../character/locomotion';
 import { PRESETS } from '../character/preset';
 import type { Ground } from '../ground/ground';
-import { teleportAlpha } from '../teleport';
+import { frameSeconds } from '../motion/frameSeconds';
 import { isBusy, riderFeet, stackHeads } from '../toys/bodies';
 import type { Vec3 } from '../vec3';
+import { useHands, useHolds, useReaction } from '../useRetroView';
 import type { Whirlpool } from '../whirlpool';
+import { LandingHold } from './landingHold';
+import { isThrow } from './thrown';
 import { carriedAt, dismount, fadeAlpha, hasDived, launch, step, type PlayerMode, type PlayerState } from './controller';
 
 declare global {
@@ -47,6 +51,8 @@ function useHeldKeys() {
     const enabled = () => movementEnabled(useClientStore.getState().input);
     const down = (e: KeyboardEvent) => {
       if (!enabled()) return;
+      // By touch the buttons can hold the focus of a keyboard, whose Space presses them.
+      if (e.code === 'Space' && useClientStore.getState().touch && e.target instanceof HTMLButtonElement) return;
       keys.add(e.code);
       if (SCROLL_KEYS.has(e.code)) e.preventDefault();
     };
@@ -73,11 +79,10 @@ interface PlayerProps {
   state: RefObject<PlayerState>;
   yaw: RefObject<number>;
   fade: RefObject<HTMLDivElement | null>;
-  /** performance.now() of the last gather teleport, or null. */
-  teleportedAt: RefObject<number | null>;
   room: RoomClient;
   colour: Colour;
   name: string;
+  oneTagOverlay: boolean;
   /** The retro's water rule for the current phase. */
   sea: Sea;
   whirlpool: Whirlpool;
@@ -108,12 +113,21 @@ function followStack(state: PlayerState, riders: Riders, you: PlayerId | null, f
   return dismount(state);
 }
 
-export function Player({ ground, state, yaw, fade, teleportedAt, room, colour, name, sea, whirlpool, onDive, motionOut }: PlayerProps) {
+export function Player({ ground, state, yaw, fade, room, colour, name, oneTagOverlay, sea, whirlpool, onDive, motionOut }: PlayerProps) {
   const body = useRef<Group>(null);
+  const head = useRef<HouseHeadHandle>(null);
+  const landing = useRef(new LandingHold()).current;
+  const thrown = useRef(false);
   const [motion, setMotion] = useState<Motion>(STILL);
   const ry = useRef(yawToRy(yaw.current));
   const held = useHeldKeys();
   const firstPerson = useClientStore((s) => s.cameraMode === 'first');
+  // Seen from the facilitator's side while following (T86), this player's own body has to be there.
+  const inside = useClientStore((s) => s.cameraMode === 'first' && !trailing(s));
+  const { you } = useRoomView(room);
+  const holds = useHolds(room, you);
+  const handUp = useHands(room).some((id) => id === you);
+  const reaction = useReaction(room, you);
   const landedAt = useRef(-Infinity);
   const climbedAt = useRef(-Infinity);
   // The player this one last rode, until it lands: a thrown or wriggling body falls past that roof.
@@ -123,6 +137,7 @@ export function Player({ ground, state, yaw, fade, teleportedAt, room, colour, n
   useEffect(() => {
     const apply = (v: Vec3) => {
       state.current = launch(state.current, v);
+      thrown.current = isThrow(v);
     };
     const offLaunch = room.onLaunch(apply);
     return offLaunch;
@@ -145,7 +160,7 @@ export function Player({ ground, state, yaw, fade, teleportedAt, room, colour, n
     };
   }, [state]);
 
-  useFrame((_, delta) => {
+  useFrame((root, delta) => {
     const keys = held.current;
     let forward = 0;
     let right = 0;
@@ -155,11 +170,14 @@ export function Player({ ground, state, yaw, fade, teleportedAt, room, colour, n
       forward += axis[0];
       right += axis[1];
     }
+    // Only the stick's direction, so a thumb walks and runs at the keys' two speeds.
+    const stick = heldStick();
+    const push = Math.hypot(stick.x, stick.y) || 1;
     const input = {
-      forward: Math.sign(forward),
-      right: Math.sign(right),
-      run: RUN_KEYS.some((k) => keys.has(k)),
-      jump: keys.has('Space'),
+      forward: Math.sign(forward) || -stick.y / push,
+      right: Math.sign(right) || stick.x / push,
+      run: stick.run || RUN_KEYS.some((k) => keys.has(k)),
+      jump: takeJump() || keys.has('Space'),
       yaw: yaw.current,
     };
     const now = performance.now();
@@ -175,13 +193,15 @@ export function Player({ ground, state, yaw, fade, teleportedAt, room, colour, n
     const was = state.current.mode.kind;
     state.current = step(state.current, input, ground, delta, seaNow.current, whirlpool);
     const mode = state.current.mode;
-    if (was === 'flung' && mode.kind === 'grounded') landedAt.current = now;
+    const landed = was === 'flung' && mode.kind === 'grounded';
+    if (landed) landedAt.current = now;
     room.setBusy(isBusy(useClientStore.getState().input, mode.kind, now - landedAt.current));
     useClientStore.getState().setCarry(mode.kind === 'carried' ? 'carried' : you && riderOf(riders, you) ? 'carrying' : null);
     if (you) leftMount.current = mountOf(riders, you) ?? (mode.kind === 'airborne' || mode.kind === 'flung' ? leftMount.current : null);
     // A slow frame can go from the air to the ground in one step, so the mode before it counts too.
     const falling = (k: PlayerMode['kind']) => k === 'airborne' || k === 'flung';
-    if (you && retro && (falling(was) || falling(mode.kind)) && now - climbedAt.current > CLIMB_RETRY_MS) {
+    const climbing = retro?.toys.get().extras?.throwPlayers === true;
+    if (you && retro && climbing && (falling(was) || falling(mode.kind)) && now - climbedAt.current > CLIMB_RETRY_MS) {
       const others = [...players.keys()].filter((p) => p !== you);
       const onto = climbTarget(from, state.current.position, stackHeads(riders, others, you, leftMount.current, feetOf));
       if (onto) {
@@ -200,22 +220,25 @@ export function Player({ ground, state, yaw, fade, teleportedAt, room, colour, n
     // First person faces where the player looks; the orbit body faces the way it last walked.
     if (firstPerson) ry.current = yawToRy(yaw.current);
     else if (walking) ry.current = Math.atan2(x - from.x, z - from.z);
-    body.current?.position.set(x, y, z);
-    body.current?.rotation.set(0, ry.current, 0);
+    if (landed && thrown.current) landing.land(ground, state.current.position, ry.current);
+    if (body.current) {
+      body.current.position.set(x, y, z);
+      body.current.rotation.set(0, ry.current, 0);
+      if (mode.kind === 'grounded' || mode.kind === 'airborne') landing.draw(body.current, head.current, frameSeconds(root, delta));
+      else landing.stop(head.current);
+    }
     const flying = mode.kind === 'airborne' || mode.kind === 'flung';
     const next = { moving: walking && mode.kind !== 'carried', running: walking && input.run, airborne: flying };
     motionOut.current = next;
     if (!sameMotion(next, motion)) setMotion(next);
     room.sendPose({ x, y, z, ry: ry.current, moving }, now);
-    // One overlay serves both fades, so it shows whichever is darker rather than the last writer.
-    const since = teleportedAt.current === null ? -1 : performance.now() - teleportedAt.current;
-    if (fade.current) fade.current.style.opacity = String(Math.max(fadeAlpha(state.current.mode), teleportAlpha(since)));
+    if (fade.current) fade.current.style.opacity = String(fadeAlpha(state.current.mode));
   });
 
   return (
-    <group ref={body} visible={!firstPerson}>
+    <group ref={body} visible={!inside}>
       <Suspense fallback={null}>
-        <HouseHead preset={PRESETS[colour]} name={name} tag={false} {...motion} />
+        <HouseHead ref={head} preset={PRESETS[colour]} name={name} tag={false} hand={handUp && !inside} reaction={inside ? null : reaction} oneTagOverlay={oneTagOverlay} playerId={you ?? undefined} holds={holds} hidden={inside} {...motion} />
       </Suspense>
     </group>
   );

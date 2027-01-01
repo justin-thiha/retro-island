@@ -4,10 +4,12 @@
 // until its row here agrees. Room events have no row, so a client can never
 // send player/join, player/presence or facilitator/claim.
 
+import { COLUMN_IDS, FORMAT_IDS } from '../retro/formats';
 import {
-  COLUMNS,
   MOODS,
-  SUGGESTED_OWNER,
+  OUTCOME_KINDS,
+  SCORES,
+  TODO_KINDS,
   type ActionId,
   type CardId,
   type DraftId,
@@ -16,6 +18,7 @@ import {
   type PlayerEventType,
   type PlayerId,
   type PrevId,
+  type StatementId,
   type ThemeId,
 } from '../retro/types';
 import {
@@ -43,6 +46,7 @@ const actionId = id<ActionId>();
 const playerId = id<PlayerId>();
 const none = struct({});
 const progress = oneOf(['not started', 'in progress'] as const);
+const outcomeKind = oneOf(OUTCOME_KINDS);
 const phaseMinutes = struct({ context: number, review: number, gather: number, cluster: number, vote: number, actions: number });
 const voteRules = struct({ pebbles: number, maxOnOneTheme: number, topics: number, topicMinutes: number });
 
@@ -53,13 +57,26 @@ const cardRef = union('kind', {
 
 const prevStatus = union('kind', {
   open: none,
-  done: none,
+  done: struct({ dropped: optional(boolean) }),
   carried: none,
   rescoped: struct({ outcome: string, ownerHint: string, due: nullable(string) }),
 });
 
+const actionOwner = union('kind', {
+  team: none,
+  player: struct({ id: playerId }),
+  outside: struct({ name: string }),
+  none,
+});
+
+const actionDue = union('kind', {
+  'next-retro': none,
+  date: struct({ date: string }),
+  none,
+});
+
 const PLAYER_EVENT_ROWS = {
-  'card/add': struct({ column: oneOf(COLUMNS), text: string }),
+  'card/add': struct({ column: oneOf(COLUMN_IDS), text: string }),
   'card/edit': struct({ card: cardRef, text: string }),
   'card/delete': struct({ card: cardRef }),
   'cards/reveal': struct({ force: boolean }),
@@ -70,6 +87,10 @@ const PLAYER_EVENT_ROWS = {
   'clarify/ping': struct({ card: cardId }),
   'mood/log': struct({ mood: oneOf(MOODS) }),
   'moods/close': none,
+  'health/set': struct({ statements: array(string) }),
+  // No player field, as for the wrap-up reads: a score is always the sender's own.
+  'health/score': struct({ statement: id<StatementId>(), score: oneOf(SCORES) }),
+  'health/close': none,
   'phase/advance': none,
   'phase/back': none,
   'timer/set': struct({ durationMs: number }),
@@ -81,7 +102,8 @@ const PLAYER_EVENT_ROWS = {
   'room/close': none,
   'agenda/set': struct({ minutes: phaseMinutes }),
   'rules/set': struct({ rules: voteRules }),
-  'previous/set': struct({ items: array(struct({ text: string, ownerHint: string, due: string })) }),
+  'format/set': struct({ format: oneOf(FORMAT_IDS) }),
+  'previous/set': struct({ items: array(struct({ text: string, ownerHint: string, due: string, kind: optional(oneOf(TODO_KINDS)), waited: optional(number) })) }),
   'previous/mark': struct({ id: id<PrevId>(), status: prevStatus }),
   'vote/cast': struct({ theme: themeId }),
   'vote/take': struct({ theme: themeId }),
@@ -89,19 +111,30 @@ const PLAYER_EVENT_ROWS = {
   'topic/start': struct({ theme: themeId }),
   'topic/extend': struct({ ms: number }),
   'topic/end': none,
-  'action/draft': struct({ outcome: string }),
+  'topic/note': struct({ theme: themeId, text: string }),
+  // No player field: the sender raises their own hand, and an extra field is dropped like any other.
+  'hand/raise': none,
+  'hand/lower': struct({ player: playerId }),
+  'action/draft': struct({ outcome: string, kind: optional(outcomeKind), owner: optional(actionOwner), due: optional(actionDue), plant: optional(boolean) }),
   'action/edit': struct({
     id: actionId,
     patch: struct({
+      kind: optional(outcomeKind),
       outcome: optional(string),
-      owner: optional(nullable(either(oneOf([SUGGESTED_OWNER] as const), playerId))),
-      due: optional(nullable(string)),
+      owner: optional(actionOwner),
+      due: optional(actionDue),
       link: optional(string),
       progress: optional(progress),
     }),
   }),
   'action/plant': struct({ id: actionId, progress: optional(progress) }),
   'action/remove': struct({ id: actionId }),
+  // No player field: the vote and the rating are always the sender's own.
+  'confidence/vote': struct({ action: actionId, score: oneOf(SCORES) }),
+  'confidence/close': none,
+  'rating/give': struct({ score: oneOf(SCORES) }),
+  'rating/close': none,
+  'nudge/dismiss': none,
   'next/set': struct({ player: nullable(playerId) }),
   'next/spin': none,
   'crystal/place': struct({ card: cardId }),

@@ -1,0 +1,5 @@
+/* Names, hands and reactions are drawn over the canvas, so a cover takes them away itself. */
+[data-covered] :is([data-name-tag], [data-hand-up], [data-reaction-over], [data-follow='tag']),
+[data-covered] ~ [data-tag-overlay] {
+  opacity: 0;
+}

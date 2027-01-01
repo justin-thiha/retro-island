@@ -12,7 +12,7 @@ import { ClockFace, ConfirmCard, DoneTools } from './CommandBar';
 import { BAR_COPY, CONSOLE_COPY, fill } from './copy';
 import { CheckRow, ExtrasPanel, PhaseTools, PickChooser, TimerPanel } from './Drawer';
 import { feedEvents, type FeedEvent } from './feed';
-import { allowed, WithLine, type BarActions, type Tool } from './parts';
+import { allowed, Hands, RunNudge, WithLine, type BarActions, type Tool } from './parts';
 import type { RelayRoom } from './relay';
 import '../board/board.css';
 import './commandBar.css';
@@ -26,8 +26,9 @@ const T = BAR_COPY.tools;
  * stops/ beside models/, so they never weigh on the script another site embeds.
  */
 const STOP_PICTURE: Record<Phase, string> = { context: 'fire', review: 'signs', gather: 'meadow', cluster: 'stack', vote: 'ridge', actions: 'summit', done: 'summit' };
-/** spec layouts.console.roomCopy.more: the room column lists this many people before "and N more". */
+/** spec layouts.console.roomCopy.more: the room column lists this many people before "and N more", fewer while hands are up, as in the lab. */
 const PEOPLE_SHOWN = 5;
+const PEOPLE_SHOWN_WITH_HANDS = 2;
 const FEED_KEPT = 8;
 
 /**
@@ -213,8 +214,8 @@ function SheetColumn({ actions, feed }: { actions: BarActions; feed: readonly Fe
           className={`btn big${sun.primary ? ' primary' : ''}`}
           data-command="primary"
           data-primary-type={primary.type}
-          disabled={primary.disabled !== null || needsPick || !allowed(view, primary.type)}
-          title={primary.disabled ?? (needsPick ? BAR_COPY.pickChooser : undefined)}
+          disabled={needsPick || !allowed(view, primary.type)}
+          title={needsPick ? BAR_COPY.pickChooser : undefined}
           onClick={() => void actions.primary(primary)}
         >
           {primary.label}
@@ -250,6 +251,7 @@ function SheetColumn({ actions, feed }: { actions: BarActions; feed: readonly Fe
           <CheckRow key={c.id} check={c} />
         ))}
       </div>
+      <RunNudge actions={actions} />
       <PhaseTools actions={actions} />
       <div className="console-actions">
         {sheet.pick.length > 0 ? (
@@ -262,12 +264,12 @@ function SheetColumn({ actions, feed }: { actions: BarActions; feed: readonly Fe
         )}
         {view.phase === 'done' && <DoneTools actions={actions} size=" big" />}
         {sheet.finish !== null ? (
-          <WithLine line={sheet.finish.irreversible} why={sheet.finish.disabled}>
+          <WithLine line={sheet.finish.irreversible}>
             <button
               type="button"
               className={`btn big${sun.next ? ' primary' : ''}`}
               data-command="finish"
-              disabled={sheet.finish.disabled !== null || !allowed(view, 'retro/finish')}
+              disabled={!allowed(view, 'retro/finish')}
               onClick={() => actions.ask({ kind: 'finish' })}
             >
               {sheet.finish.label}
@@ -338,13 +340,14 @@ function ConsoleTimer({ actions }: { actions: BarActions }) {
 }
 
 function RoomColumn({ actions, relay }: { actions: BarActions; relay: RelayRoom }) {
-  const { view, state, set } = actions;
+  const { view, sheet, state, set } = actions;
   const gather = useRetro((s) => s.gather);
   const [everyone, setEveryone] = useState(false);
   const [menu, setMenu] = useState<PlayerId | null>(null);
   const done = view.phase === 'done';
   const here = view.players.filter((p) => p.present);
-  const shown = everyone ? here : here.slice(0, PEOPLE_SHOWN);
+  const limit = sheet.hands.length > 0 ? PEOPLE_SHOWN_WITH_HANDS : PEOPLE_SHOWN;
+  const shown = everyone ? here : here.slice(0, limit);
   const prev = prevPhase(view.phase);
   const toggle = (tool: Tool) => () => set({ tool: state.tool === tool ? null : tool });
   const [handOver, remove] = T.peopleMenu;
@@ -398,12 +401,12 @@ function RoomColumn({ actions, relay }: { actions: BarActions; relay: RelayRoom 
           </li>
         ))}
       </ul>
-      {here.length > PEOPLE_SHOWN && !everyone && (
+      {here.length > limit && !everyone && (
         <button type="button" className="console-more command-eyebrow" data-command="more-people" onClick={() => setEveryone(true)}>
-          {fill(K.room.more, { count: here.length - PEOPLE_SHOWN })}
+          {fill(K.room.more, { count: here.length - limit })}
         </button>
       )}
-      {/* rules.handsOnlyInTopic: the hands-up slot waits for T69. */}
+      <Hands actions={actions} heading={<h3>{BAR_COPY.drawer.handsHeading}</h3>} />
       {!done && (
         <div className="console-tools">
           {state.tool === 'timerLength' && <TimerPanel key={view.timer.durationMs} actions={actions} />}

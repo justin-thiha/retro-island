@@ -48,7 +48,11 @@ export function dragOrbit(o: Orbit, dx: number, dy: number): Orbit {
 }
 
 export function zoomOrbit(o: Orbit, deltaY: number): Orbit {
-  return clampOrbit({ ...o, distance: o.distance * Math.exp(deltaY * ZOOM_RATE) });
+  return scaleOrbit(o, Math.exp(deltaY * ZOOM_RATE));
+}
+
+export function scaleOrbit(o: Orbit, ratio: number): Orbit {
+  return clampOrbit({ ...o, distance: o.distance * ratio });
 }
 
 export function orbitDirection(o: Orbit): Vec3 {
@@ -63,6 +67,15 @@ export function isBlocked(ground: Ground, p: Vec3): boolean {
       Math.hypot(p.x - c.x, p.z - c.z) < c.r + COLLIDER_MARGIN &&
       p.y < ground.heightAt(c.x, c.z) + COLLIDER_HEIGHT + TERRAIN_MARGIN,
   );
+}
+
+/** `p`, raised straight up until nothing blocks it: where a camera crossing the island in a line can be. */
+export function liftClear(ground: Ground, p: Vec3): Vec3 {
+  let y = Math.max(p.y, ground.heightAt(p.x, p.z) + TERRAIN_MARGIN);
+  for (const c of ground.colliders) {
+    if (Math.hypot(p.x - c.x, p.z - c.z) < c.r + COLLIDER_MARGIN) y = Math.max(y, ground.heightAt(c.x, c.z) + COLLIDER_HEIGHT + TERRAIN_MARGIN);
+  }
+  return { x: p.x, y, z: p.z };
 }
 
 export function along(from: Vec3, dir: Vec3, t: number): Vec3 {

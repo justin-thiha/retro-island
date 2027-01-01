@@ -9,6 +9,11 @@ export interface Font {
   readonly bold: boolean;
 }
 
+const FAMILY = 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
+
+/** The canvas `font` value for a layout font. */
+export const cssFont = (f: Font) => `${f.bold ? 700 : 400} ${f.size}px ${FAMILY}`;
+
 export type Measure = (text: string, font: Font) => number;
 
 /** One page in layout units; the painter scales it to pixels. Same proportions as the sheet. */
@@ -85,11 +90,12 @@ export function wrapInline(text: Inline, width: number, size: number, measure: M
     if (x + w <= width || line.length === 0) {
       if (x + w > width) {
         // Alone on the line and still too wide: keep as many characters as fit.
-        let n = word.length - 1;
-        while (n > 1 && measure(word.slice(0, n), font) > width) n--;
-        line.push({ text: word.slice(0, n), bold, x });
+        const chars = [...word];
+        let n = Math.max(1, chars.length - 1);
+        while (n > 1 && measure(chars.slice(0, n).join(''), font) > width) n--;
+        line.push({ text: chars.slice(0, n).join(''), bold, x });
         flush();
-        place(word.slice(n), bold);
+        if (n < chars.length) place(chars.slice(n).join(''), bold);
         return;
       }
       const prev = line[line.length - 1];
@@ -191,10 +197,17 @@ function layoutAt(blocks: readonly Block[], measure: Measure, k: number): Omit<S
       case 'list': {
         const markerW = Math.max(...block.items.map((item) => measure(item.marker, { size: body, bold: block.ordered })));
         const textX = left + INDENT * k + markerW + body * 0.45;
+        const bullet = { size: body, bold: false };
+        const underX = textX + measure('•', bullet) + body * 0.45;
         for (const item of block.items) {
           room(body * LEAD);
           text(left + INDENT * k, y + body * 1.02, item.marker, { size: body, bold: block.ordered });
           lines(item.text, textX, left + width - textX, body);
+          if (item.under) {
+            room(body * LEAD);
+            text(textX, y + body * 1.02, '•', bullet);
+            lines(item.under, underX, left + width - underX, body);
+          }
           y += body * 0.12;
         }
         y += body * 0.35;

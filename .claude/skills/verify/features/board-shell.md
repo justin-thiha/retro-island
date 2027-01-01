@@ -14,7 +14,8 @@ A HUD bar sits at the top of the window in the world and on the board: a Board c
 - `hold-still` movement keys do nothing while the board is open, and a key held while it opens does not carry on after it closes. Both follow from board mode turning movement off (T34's input mode).
 - `close` Escape or "Back to the island" hides the board, focuses the canvas and returns to explore unlocked; walking works again after a click locks the pointer.
 - `restore` reopening the board focuses the control that had focus when it closed.
-- `keep-input` the board stays mounted while closed, so typed field values survive (no fields exist until the phase tickets; not scripted yet).
+- `escape-typing` (T66) one Escape in a text field closes the board, and the text typed so far is still there.
+- `phone` (T66) at 390 by 844 the phase strip stays inside the screen, the board takes at least 60 percent of the height, and nothing scrolls sideways.
 - `width` no horizontal scroll at 1280 px; the board panel is at most 1400 px wide.
 - `layout` (T50) settings are closed behind the header's gear (`[data-settings-toggle]`), and the phase panel takes at least 60 percent of the board body's width; the command bar sits outside the board, which ends above its strip.
 - `scroll-top` (T50) a phase change scrolls `[data-board-body]` back to the top.
@@ -41,6 +42,8 @@ Preconditions:
 - **Layout.** It checks no `[data-settings]` is in the board and the gear is, and reads the widths of `.board-phase` and `[data-board-body]`, whether `[data-command-bar]` is inside the board, and the bottom of `.board-panel` against the top of the bar's strip.
 - **Scroll.** It shrinks the window to 420 px high so context overflows (the bar sits outside the board now), scrolls `[data-board-body]` to the bottom, sends `phase/advance` through `window.__retro.dispatch` (the page created the room, so it facilitates), waits for `review`, reads `scrollTop` and restores the window.
 - **Width.** It reads `document.documentElement.scrollWidth` and the board's scroll and client widths, and saves `board.png`.
+- **Phone.** It resizes to 390 by 844, reads the right edge of the last phase step, the board's height and the top of the bar's strip, saves `board-phone.png` and restores the window.
+- **Escape while typing.** It advances to gather, types into `[data-composer="well"]` and presses Escape once: the board must be hidden, the canvas focused, input explore, and the composer must still hold the text.
 - **Proof.** It asserts seven phase steps (six trail phases and done) with `context` current, an m:ss timer and a non-empty goal; the board hidden before Tab and focused after; every board and command bar control reached with an outline of at least 2 px and none outside them; Shift+Tab wraps; the timer dropped 1 to 3 seconds and the button now reads Pause; the open board was board mode without pointer lock; closing gave explore unlocked with "Click to explore"; the player moved at most 0.01 units with the board open or before the relocking click, and at least 2 after it; reopening focused the same control as before Escape; settings closed behind the gear, the phase panel at least 60 percent of the body, and the board ending above the bar's strip; the body scrolled away from the top before the advance and sat at 0 after it; no horizontal overflow; and no page errors occurred. `result.json` holds every reading.
 
 ## Gotchas

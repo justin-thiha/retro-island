@@ -17,6 +17,22 @@
   pointer-events: none;
 }
 
+/* On a phone it sits between the crosshair and the controls (T116). */
+@media (pointer: coarse) and (max-width: 480px), (pointer: coarse) and (max-height: 480px) {
+  .hover-preview {
+    top: calc(50% + 14px);
+    max-width: min(30ch, calc(100vw - 32px));
+    padding: 8px 12px 10px;
+    font-size: 15px;
+  }
+
+  .hover-preview .hover-preview-label,
+  .hover-preview .hover-preview-facts,
+  .hover-preview .hover-preview-note {
+    font-size: 13px;
+  }
+}
+
 .hover-preview header {
   display: flex;
   align-items: center;

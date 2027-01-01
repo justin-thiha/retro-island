@@ -1,0 +1,19 @@
+ts	phase	decision	why	evidence	result
+2026-12-27T10:41:23Z	T87	start	no blockers; the Release 2 gates do not hold T87	origin/main 90556aa	started
+2026-12-27T10:47:54Z	T87	effects are made of layers, one pooled draw each, instead of the prompt's one flat record	a ring, dust and stars have different counts, lives and blends	art/motion/fx-lab.html EFFECTS	chosen
+2026-12-27T10:47:54Z	T87	puffs shrink by default; dissolving is offered as an option	the ink hull swaps materials, so in the game an eroding puff would keep its whole black shell; in the lab, whose hull erodes too, ink still shows inside	art/motion/options/energy.png	for the maintainer
+2026-12-27T10:47:54Z	T87	the tally cover is offered as one at the station or one per tower, the first recommended	src/world/stations/layout.ts puts a voter's own pebbles on the tower tops while voting is open, where a cover per tower would hide them	art/motion/options/tally.png	for the maintainer
+2026-12-27T10:47:54Z	T87	masks are 8-bit and dithered, 512 by 288	a browser hands WebGL 8 bits even of a 16-bit PNG; the shader averages the dither	art/motion/fx-lab.html mask8	chosen
+2026-12-27T10:47:54Z	T87	three.quarks not adopted, on the recommended values	no ribbons, flipbooks or sub-emitters; shell times are known at the start	exportJSON quarks	proposed
+2026-12-27T10:47:54Z	T87	implementation written by the lead agent rather than a delegate	one page with its context already read; the adversarial review follows the pick	this log	chosen
+2026-12-27T10:47:54Z	T87	lab check at 1280 and 400 px	no console errors or sideways scroll, every effect plays, no frames while idle; peak added draws on High are 1 or 2 for confetti, sparks, tally break and fireworks, 4 or 5 for the poof and landings	node art/motion/fx-render.mjs check	pass
+2026-12-27T10:47:54Z	T87	pause	a new look needs the maintainer's pick; fx.json, masks/, the CLAUDE.md line and the adversarial review wait for it	art/motion/options	elapsed to the pick, interventions 1
+2026-12-27T22:35:00Z	T87	start	resumed after the maintainer's pick. Start time approximate	-	resumed
+2026-12-27T22:44:50Z	T87	the maintainer picked every recommended option, with all animation at 0.7x and the pebbles falling one at a time on each tower	the maintainer's reply of 28 December 2026	art/motion/fx.json; the option sheets this log cites were replaced by art/motion/renders/ and stay in the branch's first commit	chosen
+2026-12-27T22:44:50Z	T87	0.7x stretches times and lowers speeds, drag and gravity to match; the freeze stops at 100 ms and Low's fade stays at 150 ms	keeps every path's shape; D22 fixes those two	art/motion/fx-lab.html pace()	chosen
+2026-12-27T22:44:50Z	T87	D22, T71, T79 and T95 amended for the longer times and the staggered pebbles	the pick runs past their limits of 0.8 s, 2 s and 600 ms	docs/open-decisions.md D22; tickets.md; prompts/T71 and T79	amended
+2026-12-27T22:44:50Z	T87	typecheck, unit tests and build on origin/main 1ef2c31	merge bar 2	npm run typecheck; npm test, 2034 passed; npm run build	pass
+2026-12-27T22:44:50Z	T87	the lab page is the matching surface: nothing under src/ changes	merge bar 3	node art/motion/fx-render.mjs check	pass
+2026-12-27T22:44:50Z	T87	adversarial review on Claude Opus	merge bar 4: no blockers; five gaps in what fx.json and T79 told the builders, and the nits, fixed	art/motion/fx.json particleRules, coverRules	pass
+2026-12-27T22:46:33Z	T87	smoke run of the app	nothing under src/ changes; confirms the stack still runs	node .claude/skills/verify/scripts/verify.mjs walk-capsule --gpu	pass
+2026-12-27T22:46:33Z	T87	done	every acceptance criterion is met	art/motion/fx-lab.html; art/motion/fx.json; art/motion/masks/; art/motion/renders/	elapsed 18m, interventions 1

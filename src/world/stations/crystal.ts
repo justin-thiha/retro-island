@@ -3,7 +3,8 @@
 // can draw. No React or three.js, so it unit-tests in node.
 
 import type { PlayerView } from '../../retro/project';
-import type { CardId, Column } from '../../retro/types';
+import type { ColumnId } from '../../retro/formats';
+import type { CardId } from '../../retro/types';
 import { PROJECTION_GLYPHS } from './glyphs';
 import { gatherBlocks, towers, type HeightAt, type Point } from './layout';
 import { CRYSTAL } from './station';
@@ -85,7 +86,7 @@ export function cardHome(view: PlayerView, heightAt: HeightAt, card: CardId): Po
 
 export interface Flight {
   readonly card: CardId;
-  readonly column: Column;
+  readonly column: ColumnId;
   readonly from: Point;
   readonly to: Point;
   readonly startedAt: number;
